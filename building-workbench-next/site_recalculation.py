@@ -5,7 +5,7 @@ import re
 import tempfile
 
 from foundation import digest, loads, now, owned, read_json, sha, write_json
-from execution_inputs import OBSERVER, code_hashes, load_review, stage_observer
+from execution_inputs import OBSERVER, code_hashes, configure_warmup_record, load_review, stage_observer
 from schedule_sharing import share_files
 import output_storage
 
@@ -117,6 +117,8 @@ def submit(q, parent, index, attempt, step, purpose='recovery'):
     case['weather'] = rebound[case['weather']]
     case['dependencies'] = {rebound[p]:h for p,h in deps.items()}
     change_model_step(model, record, case['step_minutes'], step, purpose)
+    if case.get('warmup_observer'):
+        case['warmup_observer'] = configure_warmup_record(model)
     if case.get('stack_response') and step!=case['step_minutes']:
         from stack_response import change_step
         change_step(model,case,original['output_contract'])

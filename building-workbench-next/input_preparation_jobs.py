@@ -7,6 +7,11 @@ from foundation import read_json,write_json,digest,now
 import input_pipeline as pipeline
 from preparation_gate import slot
 
+class PreparationBusy(ValueError):
+ def __init__(self,message,job_id):
+  super().__init__(message)
+  self.job_id=job_id
+
 class Jobs:
  def __init__(self,root,source_bindings=None):
   self.source_bindings=source_bindings
@@ -72,10 +77,13 @@ class Jobs:
   key=digest([kind,digest(record),bundle_id,pipeline.code_identity(),output_contract])
   with self.lock:
    for j in self.jobs.values():
-    if j['key']==key and j['state'] in ('queued','running'):return self.public(j)
-    if (j['record_id'],j['revision'])==(record['id'],record['revision']) and j['state'] in ('queued','running'):
-     raise ValueError('此版本正在准备'+('逐日参考' if j['kind']=='daily' else '常规计算输入')+'，请重新打开计算安排查看进度。')
-   if any(j['state'] in ('queued','running') for j in self.jobs.values()):raise ValueError('已有输入准备正在进行；完成后再开始下一份，避免叠加内存。')
+    if j['state'] not in ('queued','running'):continue
+    if j['key']==key:return self.public(j)
+    if (j['record_id'],j['revision'])==(record['id'],record['revision']):
+     message='此版本正在准备'+('逐日参考' if j['kind']=='daily' else '常规计算输入')+'，请重新打开计算安排查看进度。'
+    else:
+     message='已有输入准备正在进行；完成后再开始下一份，避免叠加内存。'
+    raise PreparationBusy(message,j['id'])
    total=len(record['factors']['scope']['site_ids'])*(2 if record['factors']['condition']['operation']['mode']=='both' else 1)
    j=dict(id='job_'+uuid.uuid4().hex,key=key,kind=kind,record_id=record['id'],revision=record['revision'],record_name=record['name'],bundle_id=bundle_id,
        output_contract=output_contract,state='queued',phase='prepare' if kind=='prepare' else 'generate',stage='等待开始',completed=0,total=total,started_epoch=time.time(),created=now(),case_seconds=[],new_simulations=0)

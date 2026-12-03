@@ -10,6 +10,74 @@ executionView=function(){return S.execution?navigationExecutionView():`<section 
 S.queueQuery='';S.queueCategory='all';S.queueGroupOpen=new Set();
 const navigationBatchCards=executionBatches;
 function queueGroups(){const groups=new Map();for(const b of S.execution?.batches||[]){const owner=S.boot.records.find(r=>r.id===b.record_id)?.research_set;const key=JSON.stringify([b.record_id||b.record_name,b.revision,b.output_contract]);if(!groups.has(key))groups.set(key,{key,name:b.record_name,revision:b.revision,owner,batches:[]});groups.get(key).batches.push(b);}return [...groups.values()];}
+
+// Desktop links only open existing records. Submission and retry use the normal confirmation flow.
+async function openPanelDestination(params){
+ const kind=params.get('panel');
+ S.view='execution';render();
+ await loadExecution();
+ if(S.view!=='execution')return;
+ render();
+ if(kind==='budget'){
+  const review=params.get('review'),id=params.get('record'),revision=JSON.parse(params.get('revision'));
+  const submitted=S.execution.batches.find(b=>b.review===review);
+  if(submitted){revealPanelBatch(submitted);notice('这份预算已提交，已定位原批次。');return;}
+  const checksum=params.get('sha'),daily=params.get('daily');
+  notice('正在读取所选清单，核对保存版本和已有关联批次…');
+  const workflow=await api('/api/plan-workflow',{id,revision,defer_branch:true});
+  if(S.view!=='execution')return;
+  const history=workflow.preparation_history.find(r=>r.id===review);
+  if(history){
+   const ids=new Set(history.lifecycle.batches.map(b=>b.id));
+   const found=S.execution.batches.filter(b=>ids.has(b.id));
+   if(!found.length)throw Error('已有关联批次，请刷新计算队列重新查看。');
+   for(const b of found)revealPanelBatch(b);
+   notice('同一保存版本的这组算例已有 '+found.length+' 个关联批次，已在队列中展开。');return;
+  }
+  const entry=workflow.preparations.find(r=>r.id===review);
+  if(!entry?.valid)throw Error(entry?.note||'此预算已不在该保存版本的待提交清单中，请核对原方案。');
+  const plan=daily?await api('/api/reference-readiness/daily-restore',{id,revision,review_id:review,plan_sha256:checksum,record_sha256:daily}):
+                   await api('/api/plan-workflow/preparation',{id,revision,review});
+  if(plan.id!==review||plan.plan_sha256!==checksum||plan.record_id!==id||plan.revision!==revision)
+   throw Error('保存版本或预算已变化，请从控制面板重新打开。');
+  if(S.view!=='execution')return;
+  S.executionReview=plan;S.calculationBudget=null;S.budgetError='';
+  render();document.getElementById('execution-review')?.scrollIntoView();
+  notice('已打开原清单，正在读取预算与结果保存位置…');
+  await refreshCalculationBudget();
+  if(S.view!=='execution')return;
+  render();document.getElementById('execution-review')?.scrollIntoView();
+  notice(S.budgetError||'预算已读取，可核对后决定是否提交。',S.budgetError?'error':'status');return;
+ }
+ if(kind==='queue'){
+  if(params.get('scope')==='attention'){S.queueCategory='attention';render();}
+  if(params.get('scope')==='paused'){
+   const batch=S.execution.batches.find(b=>b.mode==='pause'&&b.jobs.some(j=>j.status==='pending'&&!j.manual_start));
+   if(batch){revealPanelBatch(batch);return;}
+  }
+  document.getElementById('execution-batches')?.scrollIntoView();return;
+ }
+ const batch=S.execution.batches.find(b=>b.id===params.get('batch'));
+ const raw=params.get('index'),job=batch&&/^\d+$/.test(raw||'')&&batch.jobs.find(j=>j.idx===Number(raw));
+ if(!job)throw Error('这条算例已不在当前队列，请核对批次或地点。');
+ revealPanelBatch(batch,job);
+ if(job.status==='review')await openReview(batch.id,job.idx,job.city);
+ else if(['failed','interrupted'].includes(job.status))await openFailureDiagnostic(batch.id,job.idx);
+}
+
+function revealPanelBatch(batch,job){
+ const article=document.getElementById('batch-'+batch.id);
+ if(!article)return;
+ const group=article.closest('details.queue-group');
+ if(group){group.open=true;S.queueGroupOpen.add(group.dataset.queueGroup);}
+ const cases=article.querySelector('details[data-queue-detail-kind="cases"]');
+ let target=article;
+ if(job&&cases){
+  cases.open=true;openQueueDetails.add(cases.dataset.queueDetail);
+  target=cases.querySelector('tbody')?.rows[batch.jobs.indexOf(job)]||article;
+ }
+ target.tabIndex=-1;target.focus({preventScroll:true});target.scrollIntoView({block:'center'});
+}
 executionBatches=function(){const groups=queueGroups(),q=S.queueQuery.trim().toLocaleLowerCase(),all=groups.filter(g=>(S.queueCategory==='all'||S.queueCategory==='research'&&g.owner||S.queueCategory==='other'&&!g.owner||S.queueCategory==='attention'&&g.batches.some(queueNeedsAttention))&&(!q||[g.name,...g.batches.flatMap(b=>b.jobs.map(j=>j.city))].join(' ').toLocaleLowerCase().includes(q)));
  const original=S.execution.batches;let content='';try{content=all.map(g=>{const counts=g.batches.reduce((c,b)=>{for(const [k,n] of Object.entries(b.counts))c[k]=(c[k]||0)+n;return c;},{}),n=g.batches.reduce((n,b)=>n+b.case_count,0),id=sectionHash(g.key),sites=new Set(g.batches.flatMap(b=>b.jobs.map(j=>j.site_id)));S.execution.batches=g.batches.filter(b=>!q||[g.name,...b.jobs.map(j=>j.city)].join(' ').toLocaleLowerCase().includes(q));let ci=0;const cards=navigationBatchCards().replace(/<h3>(.*?)<\/h3>/g,(_,title)=>{const b=S.execution.batches[ci++];return '<h4>'+esc(b.jobs.map(j=>j.city).join('、'))+' · '+title+'</h4>';});return `<details class="queue-group" data-queue-group="${esc(id)}"${S.queueGroupOpen.has(id)?' open':''}><summary><strong>${esc(g.name)}</strong><span>v${g.revision} · ${sites.size} 地点 · ${n} 条算例记录 · ${esc(batchCountSummary(counts))}</span></summary><p class="muted">按同一保存版本聚合 ${g.batches.length} 个底层批次；逐项来源、重试与核验记录保留。</p>${cards}</details>`;}).join('');}finally{S.execution.batches=original;}
  return `<div class="queue-filters"><label>任务范围<select id="queue-category">${options([['research','对比集研究任务'],['attention','运行与待处理'],['other','其他方案与历史记录'],['all','全部记录']],S.queueCategory)}</select></label><label>查找方案或地点<input id="queue-query" type="search" value="${esc(S.queueQuery)}" placeholder="如：昆明、W00"></label></div><p class="muted">显示 ${all.length} 组，共登记 ${groups.length} 组 / ${original.length} 个底层批次。展开后选择具体地点结果。尚未提交的成员在对比集中查看。</p><div id="queue-groups">${content||'<p>当前筛选没有任务。</p>'}</div>`;

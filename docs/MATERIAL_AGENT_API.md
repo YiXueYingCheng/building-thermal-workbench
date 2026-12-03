@@ -1,6 +1,6 @@
 # Agent 材料版本与核对接口
 
-适用版本：v0.73.11 公开预览版；仅本机服务。本说明对应现有接口，不授权绕过用户选择或直接修改数据库。物理含义见 [材料输入说明](MATERIAL_INPUTS.md)。
+适用于 v0.73.17 基线的本机服务。查询已有结果、配对和预算请从 [Agent 调用指南](AGENT_GUIDE.md) 进入。本说明对应现有接口，不授权绕过用户选择或直接修改数据库。物理含义见 [材料输入说明](MATERIAL_INPUTS.md)。
 
 ## 访问与版本规则
 
@@ -10,15 +10,15 @@
 
 ## 统一登记与能力判断
 
-`GET /api/material-library` 增加 `registration`：`modes` 描述三种计算方式，`models` 将已有模型映射为 optical/storage/resistance，`resistance_template` 提供不带 ECA 数值的等效热阻模板。界面说明不会改变原定义结构。
+读取 `GET /api/material-library` 的 registration.modes（计算方式、输入和能力）、registration.models（模型到计算方式的映射）和 support_paths（材料模型适用位置、物性和控制条件）。具体方案须通过设置初检、采用预览和模型输入核验。
 
-- optical：`optical_surface_v1`，仅改变覆盖后表面光学。
-- storage：`solid_layer_v1` 或 `solid_variable_v1`，完整物性，当前通用入口仍只支持各状态固定计算。
-- resistance：`equivalent_resistance_no_layer_storage`，沿用两态 A/B 等效热阻结构和已有建筑适配限制。不能添加仅为新模型定义的 category、property_source、solar_input、visible_absorptance 等字段。
+- 多层组合按室外到室内排列已保存的材料版本。参考界面的 `POST /api/components`：登记组合时可传 `assemble: true`，由服务解析各层版本。铺设位置和参与反馈的墙写入方案。可在条件满足时指定一层两态实体参与热阻反馈，最外层按地点日历切换 A/B。
+- PCM 需要实体热物性、相变温区和潜热依据。辐射界面材料区分覆盖层、发射层与常规宽带对照，按所选结构登记各自参数。
+- 仅表面光学、实体层、等效热阻各自的可用状态和控制见 modes。实体两态反馈需满足面质量和比热条件。固定态计算和反馈的可用性由模型和方案共同决定。
 
 材料形态、用途与来源填写在已有 `source_note` 中。状态名与形态不决定计算方式，两个状态也不意味着动态控制已开放。保存独立材料版本不改变任何方案。将已有材料改为另一种模型或状态数量，应复制为新材料并展示参数保留、缺失和移除情况，核对后再保存；不得静默改写旧身份。
 
-采用预览会拒绝将不计新增层蓄热的材料选入热学 feedback 方案，提示先另存并明确改为固定状态。计入蓄热的新模型继续受原 fixed-only 适配限制；不能绕过它。该拦截针对新选用，不删除或改写已有 Drawing26 历史方案、控制和结果；历史能力不是通用新版动态能力。
+采用预览会校验材料、建筑、目标墙与工况。仅表面光学或不计新增层蓄热的等效热阻，不能在新登记流程中直接采用到热阻反馈方案。
 
 旧等效热阻光学继续保存 `input_basis`、`reflectance`、`solar_absorptance`、`emissivity`。切换输入表示须保持同一物理吸收率；不能因为修改发射率而重解释太阳输入。切换由厚度/导热率计算为直接热阻时，先保留当前算得的热阻。
 
@@ -67,6 +67,6 @@
 5. `POST /api/material-library/optics-preview`，提交 `{id,revision,changes}` 核对本方案实际光学。audit 逐表面列出 `visible_absorptance.value/source/original_material/original_value`；来源分别为 `user_override`、`target_outer_layer`、`engine_default`。单层仅光学模型还列 `preserved_inside_optics`。
 6. 复用平台原输入生成、预算、核对及计算提交流程，不把保存材料当作启动计算。
 
-`changes` 为当前方案允许的修改对象；无草稿变更时用 `{}`。采用预览绑定原方案与所选组件版本，异步返回后若草稿改变应重做预览。通用新模型只接受固定状态与固定光学参数组，不能借用旧 ECA 动态控制字段。
+`changes` 为当前方案允许的修改对象；无草稿变更时用 `{}`。采用预览绑定原方案与所选组件版本，异步返回后若草稿改变应重做预览。组合材料控制请使用该模型对应的方案接口；核查实际参与控制的墙、层和已采用日历。
 
 新增元数据是可选字段，旧方案不会自动迁移。人的页面和上述接口共用材料校验、版本快照及计算适配路径。单层外侧光学修正只改变此类新生成输入；旧结果与旧 ECA 接法保留。

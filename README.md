@@ -2,10 +2,11 @@
 
 在 Windows 本机整理建筑、材料、作息和气象，核对输入后调用 EnergyPlus，比较不同工况下的建筑显热需求，并导出结果。
 
-**[下载 v0.73.16 公开预览版（ZIP）](https://github.com/YiXueYingCheng/building-thermal-workbench/releases/download/v0.73.16/building-workbench-v0.73.16.zip)** · [SHA-256 校验文件](https://github.com/YiXueYingCheng/building-thermal-workbench/releases/download/v0.73.16/building-workbench-v0.73.16.zip.sha256) · [本版更新](docs/RELEASE_NOTES.md)
+**[下载 v0.73.17 公开预览版（ZIP）](https://github.com/YiXueYingCheng/building-thermal-workbench/releases/download/v0.73.17/building-workbench-v0.73.17.zip)** · [SHA-256 校验文件](https://github.com/YiXueYingCheng/building-thermal-workbench/releases/download/v0.73.17/building-workbench-v0.73.17.zip.sha256) · [本版更新](docs/RELEASE_NOTES.md)
 
 - **第一次使用**　[安装工作台](docs/INSTALL.md)，然后按[首次试用指南](docs/FIRST_TRIAL.md)完成一个两日算例。
-- **升级已有工作区**　将新包解压到独立目录，从新包运行 `Upgrade Workbench.cmd`。支持的旧版本和备份步骤见[升级与恢复](docs/UPGRADE_TO_0_73_16.md)。
+- **升级已有工作区**　将新包解压到独立目录，从新包运行 `Upgrade Workbench.cmd`。支持的旧版本和备份步骤见[升级与恢复](docs/UPGRADE_TO_0_73_17.md)。
+- **手上已经有建筑、方案或结果**　[从当前这一步继续](docs/USER_GUIDE.md)。让 Agent 帮忙时可用[本机接口指南](docs/AGENT_GUIDE.md)。
 - **查操作或找源码**　按任务查[使用文档](docs/README.md)，按功能查[仓库目录与模块地图](building-workbench-next/MAP.md)。
 
 ![工作台的方案编辑界面与计算流程](docs/images/workbench-editor.jpg)
@@ -30,6 +31,8 @@ if (-not (Test-Path .\building-workbench-next\config.json)) { Copy-Item .\buildi
 </details>
 
 配置好以后，双击 `Start Workbench.cmd` 即可启动。默认地址为 `http://127.0.0.1:8776/`。需要检查后台或恢复暂停的批次时，见[启动与恢复](docs/START_AND_RECOVER.md)。
+
+在解压后的包根目录双击 **`Workbench Control Panel.cmd`** 打开控制面板。经常使用时，可在 Windows 资源管理器右键此文件，选择“显示更多选项 → 发送到 → 桌面快捷方式”，用工作区名称给快捷方式改名。面板的“运行详情”可核对工作区路径和端口。
 
 ## 许可与引用
 

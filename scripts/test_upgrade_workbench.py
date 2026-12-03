@@ -1,4 +1,5 @@
 import copy, importlib.util, json, shutil, sqlite3, tempfile, unittest
+from contextlib import closing
 from pathlib import Path, PureWindowsPath
 from unittest.mock import patch
 import upgrade_workbench as u
@@ -95,6 +96,22 @@ class UpgradeTests(unittest.TestCase):
         (self.new/'MANIFEST.sha256').write_text(original)
         with self.assertRaises(u.UpgradeError):u.plan(self.old,self.old)
         with self.assertRaises(u.UpgradeError):u.apply(self.new,self.old,self.old/'backup')
+    def test_only_paused_pending_jobs_without_a_manual_request_can_upgrade(self):
+        folder=self.old/'building-workbench-next/data/execution'
+        folder.mkdir(exist_ok=True)
+        path=folder/'queue.sqlite'
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript("CREATE TABLE batches(id,mode); CREATE TABLE jobs(batch,status,manual_start);"
+                             "INSERT INTO batches VALUES('b','pause'); INSERT INTO jobs VALUES('b','pending',NULL);")
+            u.queue_idle(self.old)
+            for row in [('b','pending','exclusive'),('b','running',None),('missing','pending',None)]:
+                with self.subTest(row=row):
+                    db.execute('INSERT INTO jobs VALUES(?,?,?)',row);db.commit()
+                    with self.assertRaises(u.UpgradeError):u.queue_idle(self.old)
+                    db.execute('DELETE FROM jobs WHERE rowid=(SELECT MAX(rowid) FROM jobs)');db.commit()
+            db.execute("UPDATE batches SET mode='run'");db.commit()
+            with self.assertRaises(u.UpgradeError):u.queue_idle(self.old)
+
     def test_missing_external_and_pending_jobs_refused(self):
         self.out.rename(self.root/'not-connected')
         with self.assertRaisesRegex(u.UpgradeError,'接通'):u.apply(self.new,self.old,self.saved)

@@ -5,7 +5,9 @@ import unittest
 from unittest.mock import patch
 
 from execution_failure_view import describe
-from warmup_trends import classify, screen
+from warmup_trends import classify, difference, screen
+from execution_inputs import configure_warmup_record, stage_observer
+from foundation import sha
 
 
 class WarmupTrendTests(unittest.TestCase):
@@ -63,6 +65,50 @@ class WarmupTrendTests(unittest.TestCase):
         self.assertFalse(screen(self.folder,[self.check])['rows'])
         self.trace.write_text('this is not a trace\n')
         self.assertFalse(screen(self.folder,[self.check])['rows'])
+
+    def test_four_metrics_and_small_load_rule(self):
+        self.assertEqual(difference(400,0.0001,True),0)
+        self.assertEqual(difference(20,80,True),0)
+        self.assertAlmostEqual(difference(50,125,True),.2)
+        self.assertAlmostEqual(difference(125,50,True),-.25)
+        self.assertAlmostEqual(difference(960,1000,True),.04)
+        model={'Building':{'b':{'loads_convergence_tolerance_value':.05}},'RunPeriod':{'Annual':{}}}
+        settings=configure_warmup_record(model)
+        self.assertEqual(len(model['Output:Variable']),3)
+        self.assertEqual(settings,configure_warmup_record(model))
+        self.assertEqual(len(model['Output:Variable']),3)
+        (self.folder/'launch.json').write_text(json.dumps({'case':dict(step_minutes=5,warmup_observer=settings)}))
+        rows=[dict(schema=2,env=1,day=i+1,steps=12,rooms={'ROOM':[18.,22.,125. if i%2 else 100.,0.]})
+              for i in range(24)]
+        def save():
+            self.trace.write_text(''.join(json.dumps(row)+'\n' for row in rows)+'{"ended":1}\n')
+        save()
+        c=dict(self.check,measure='Max Heat Load',value=.2,tolerance=.05)
+        r,=screen(self.folder,[c])['rows']
+        self.assertEqual((r['kind'],r['previous'],r['latest'],r['means'],r['verified']),
+                         ('period_two',100.,125.,[112.5,112.5],True))
+        self.assertFalse(screen(self.folder,[dict(c,value=.21)])['rows'])
+        self.assertFalse(screen(self.folder,[dict(c,tolerance=.04)])['rows'])
+        rows[-4]['rooms']['ROOM'][2]=None
+        save()
+        self.assertFalse(screen(self.folder,[c])['rows'])
+
+    def test_historical_temperature_record_and_pinned_plugin(self):
+        self.record([15.2,14.5]*12)
+        view=screen(self.folder,[dict(self.check,measure='Max Heat Load',tolerance=.04,value=.11)])
+        self.assertFalse(view['rows'])
+        self.assertIn('未保存逐日负荷峰值',view['note'])
+        self.assertEqual(len(view['temperature_context']['ROOM']),20)
+        pinned=self.folder/'wb_warmup.py'
+        pinned.write_bytes(b'# original observer')
+        codes={str(pinned):sha(pinned)}
+        target=self.folder/'attempt'
+        target.mkdir()
+        stage_observer(target,codes,frozen_folder=self.folder)
+        self.assertEqual((target/pinned.name).read_bytes(),pinned.read_bytes())
+        pinned.write_bytes(b'# modified')
+        with self.assertRaises(ValueError):
+            stage_observer(target,codes,frozen_folder=self.folder)
 
     def test_engine_log_and_warmup_only_criterion(self):
         self.record([15.2,14.5]*12)

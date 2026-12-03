@@ -61,3 +61,17 @@
 .batch-export-dialog fieldset label{display:inline-flex;align-items:center;gap:4px;margin:4px 14px 4px 0}
 .batch-export-dialog fieldset input{width:auto}
 .batch-export-dialog footer{justify-content:flex-end;padding:12px 22px;border-top:1px solid var(--line)}
+#site-load-chart{width:min(900px,95vw);max-width:95vw;max-height:90vh;border:1px solid var(--line);border-radius:14px;padding:0;color:var(--ink);background:var(--panel)}
+#site-load-chart[open]{display:flex;flex-direction:column}
+#site-load-chart::backdrop{background:#193b2e66}
+#site-load-chart .viewer-head{flex:none;gap:12px}
+#site-load-chart .viewer-head p{margin:4px 0 0;overflow-wrap:anywhere}
+#site-load-chart .focused-body{overflow:auto;overscroll-behavior:contain;min-height:0;padding:clamp(14px,2.5vw,26px)}
+#site-load-chart figure{margin:12px 0}
+#site-load-chart svg{display:block;width:100%;height:auto}
+#site-load-chart .site-load-tools{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 18px}
+#site-load-chart details{border-top:1px solid var(--line);margin-top:16px;padding-top:12px}
+#site-load-chart .actions{margin:0}
+#site-load-chart .actions [aria-pressed=true]{background:var(--main);color:var(--on)}
+#site-load-chart [role=status]:empty{display:none}
+@media(max-width:600px){#site-load-chart svg text{font-size:21px}#site-load-chart .viewer-head{flex-wrap:wrap}}

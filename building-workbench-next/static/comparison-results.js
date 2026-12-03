@@ -78,7 +78,8 @@ function paintMapPreview(){
 }
 function openLargeMap(src){
  const dialog=document.createElement('dialog');dialog.className='map-preview-dialog';dialog.setAttribute('aria-label','地图大图');
- dialog.innerHTML='<div class="actions"><button type="button" data-zoom aria-pressed="false">原始尺寸</button><form method="dialog"><button autofocus>关闭</button></form></div><div class="map-viewer-body"><img alt="地图大图"></div>';
+ dialog.innerHTML='<div class="actions"><button type="button" data-zoom aria-pressed="false">原始尺寸</button><button type="button" data-close-map autofocus>关闭</button></div><div class="map-viewer-body"><img alt="地图大图"></div>';
+ dialog.querySelector('[data-close-map]').onclick=()=>dialog.close();
  const img=dialog.querySelector('img');img.src=src;
  dialog.querySelector('[data-zoom]').onclick=e=>{
   const original=dialog.classList.toggle('original');e.currentTarget.textContent=original?'适应窗口':'原始尺寸';e.currentTarget.setAttribute('aria-pressed',String(original));
@@ -136,7 +137,7 @@ function comparisonResultsView(){
  const exportLink=(name,label)=>`<a class="button" download="${esc(name)}" href="/api/comparison-exports/${esc(S.comparisonExport.id)}/${encodeURIComponent(name)}">${label}</a>`;
  if(!S.showFullCoverage&&d?.wall_coverage&&d.paired_sites===1&&d.left.kind==='observed'&&d.right.kind==='observed'){
   const site=d.sites.find(s=>s.status==='paired');
-  return `<section class="section" id="comparison-results"><div class="row"><h2>${esc(savedReadingTitle(c.comparison))}</h2><div class="actions">${canPlotComparisonMap(d)?'<button class="primary" data-action="coverage-charts">查看图表</button>':''}<button data-action="full-coverage-results">结果来源与完整对照</button><button data-action="return-coverage">${S.coverageOrigin==='research-sets'?'返回研究对比集':'返回对照总览'}</button></div></div><p>参考 · ${esc(d.records.left.name)} v${d.records.left.revision}<br>研究 · ${esc(d.records.right.name)} v${d.records.right.revision}</p><p class="muted">已核对独立实算 · ${d.paired_sites} / ${d.selected_sites} 个方案地点有配对结果</p>${sourceComparisonDetail(d,site.site_id)}</section>`;
+  return `<section class="section" id="comparison-results"><div class="row"><h2>${esc(savedReadingTitle(c.comparison))}</h2><div class="actions">${canPlotComparisonMap(d)?'<button class="primary" data-action="coverage-charts">查看图表</button>':''}<button data-action="full-coverage-results">结果来源与完整对照</button><button data-action="return-coverage">${S.coverageOrigin==='research-sets'?'返回研究对比集':'返回对照总览'}</button></div></div><p>参考 · ${esc(d.records.left.name)} v${d.records.left.revision}<br>研究 · ${esc(d.records.right.name)} v${d.records.right.revision}</p><p class="muted">已核对独立实算 · ${d.paired_sites} / ${d.selected_sites} 个方案地点有配对结果</p>${sourceComparisonDetail(d,site.site_id)}${estimateSitesView(d)}</section>`;
  }
  return `<section class="section" id="comparison-results"><div class="row"><h2>${esc(savedReadingTitle(c.comparison))} · 结果与图表</h2><button data-action="close-comparison-results">关闭结果</button></div>
  <p class="muted">下面两张卡片分别对应此比较关系固定的基准与研究方案。选择已有计算批次后读取配对结果；查看时不会启动计算。</p>
@@ -149,6 +150,7 @@ function comparisonResultsView(){
  <p>${d.annual?'全年':esc(d.period[0]+'月'+d.period[1]+'日 至 '+d.period[2]+'月'+d.period[3]+'日')} · ${esc(d.difference)}${d.metric!=='temperature'?(d.normalized?' · MJ/m²，温控面积 '+format(d.conditioned_area_m2,2)+' m²':' · 仅按 kWh 比较，尚无核实温控面积'):''}。</p>
  ${d.blocked.length?`<p class="warning">本次不能汇总：${esc(d.blocked.join('；'))}。双方结果仍保留在原批次。</p>`:''}
  ${materialResponseControls(d)}
+ ${estimateSitesView(d)}
  <p class="muted">${esc(d.metric==='temperature'||comparisonClimateView(d)?d.note:'逐地点比较已配对结果；未分类地点仍可读取全年或所选时段及月度结果，未纳入气候类型汇总。')}</p>
  ${d.metric!=='temperature'?(d.selected_sites===1&&!S.singleSiteMap?`<div class="actions"><button data-comparison-site="${esc(d.sites[0].site_id)}">查看${d.annual?'年度':'时段'}与月度明细</button>${canPlotComparisonMap(d)?'<button data-action="single-site-map">按分区绘图</button>':''}</div>`:`<div class="actions">${d.selected_sites===1?'<button data-action="single-site-map">返回单站负荷图</button>':''}${['total','heating','cooling'].map(m=>`<button data-map-metric="${m}" aria-pressed="${m===metric}">${metricNames[m]}降低</button>`).join('')}</div>
  ${mapControls(d)}

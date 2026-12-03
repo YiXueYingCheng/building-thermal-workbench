@@ -100,6 +100,7 @@ class CpuTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             q = MagicMock(folder=root)
+            q.db.return_value.__enter__.return_value.execute.return_value.fetchone.return_value = None
             q.policy.return_value = policy()
             q.next_pending.return_value = {'batch':'test', 'idx':0}
             q.claim.return_value = None  # Assert claim timing without starting a simulation.

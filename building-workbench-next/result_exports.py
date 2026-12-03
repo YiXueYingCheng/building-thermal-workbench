@@ -73,17 +73,18 @@ def load_export(ident,root=ROOT):
 
 def export(data, root=ROOT, map_view=None, *, before_prepare=None):
     root=Path(root).resolve()
-    if data['blocked'] or not data['paired_sites']:raise ValueError('当前没有可导出的有效配对，请先检查结果来源和排除原因。')
     if map_view is not None and not isinstance(map_view,dict):
         raise ValueError('请选择有效的地图分区和样式。')
     view=map_view or {}
+    estimate=view.get('_estimate')
+    if not estimate and (data['blocked'] or not data['paired_sites']):raise ValueError('当前没有可导出的有效配对，请先检查结果来源和排除原因。')
     division=view.get('division','climate');style=view.get('style','standard');metric=view.get('metric',data['metric'])
-    if division not in ('climate','country','china') or style not in ('standard','pair') or (view and metric not in ('heating','cooling','total')):
+    if division not in ('climate','country','china') or style not in ('standard','pair') or (view and metric not in (('electricity','carbon') if estimate else ('heating','cooling','total'))):
         raise ValueError('未知的地图分区或样式。')
     custom=bool(view)
-    if custom and (data['metric']=='temperature' or not data.get('normalized') or metric not in ('total','heating','cooling')):
+    if custom and not estimate and (data['metric']=='temperature' or not data.get('normalized') or metric not in ('total','heating','cooling')):
         raise ValueError('分区需求图需要已核实温控面积及配对的冷热需求。')
-    if custom and division=='climate' and not any(c['valid_sites'] for c in data['classes']):
+    if custom and not estimate and division=='climate' and not any(c['valid_sites'] for c in data['classes']):
         raise ValueError('所选结果中没有可映射的气候类型。')
     kind='regional' if custom else figure_kind(data)
     assets=map_assets(root) if kind=='climate' or (custom and division=='climate') else None
@@ -102,12 +103,17 @@ def export(data, root=ROOT, map_view=None, *, before_prepare=None):
             regional_options['province_assets']=[sha(ROOT/'static/map'/name) for name in ('china-membership.json.gz','china-provinces.json.gz')]
             notices['MAP_ATTRIBUTION.md']=ROOT/'third_party/CHINA_PROVINCES.md'
         regional_options['origin_files']=[sha(ROOT/name) for name in ('origin_pair.py','origin_session.py','origin_map_inputs.py','Origin地图教程.md')]
+    if estimate:
+        saved_view.update(estimate_sha256=estimate['sha256'],basis=estimate['basis'],period=estimate['period'],site=estimate['site'])
+        regional_options['estimate_sha256']=estimate['sha256']
     key=digest(dict(annotations=sha(ROOT/'review_annotations.py'),dataset=data['dataset_sha256'],map=assets['manifest'] if assets else None,notices={k:sha(v) for k,v in notices.items()},figure=kind,exporter=sha(ROOT/'result_exports.py'),plotter=sha(ROOT/'plot_comparison.py'),**regional_options))
     ident='comparison_export_'+key[:32];folder=owned(root/'data/comparison-exports'/ident,root)
     if folder.exists():return load_export(ident,root)[1]
     if before_prepare is not None:before_prepare()
     stage=folder.parent/('.preparing_'+uuid.uuid4().hex);stage.mkdir(parents=True)
     write_json(stage/'dataset.json',data,root)
+    if estimate:
+        write_json(stage/'estimate-map.json',estimate,root)
     if assets:write_json(stage/'map.json',assets,root)
     if custom and division!='climate':write_regions(stage,division)
     for name,source in notices.items():
@@ -213,6 +219,12 @@ figure.svg、figure.pdf、figure.png 对应页面所选地图。绘图数据来�
         for filename in ('origin_pair.py','origin_session.py','Origin地图教程.md'):
             shutil.copyfile(ROOT/filename,stage/filename)
         readme+='\nOrigin 原生工程可从出图页下载，或在已解压的数据包内按《Origin地图教程.md》从头生成。\n'
+    if estimate:
+        readme='\n'.join([data['comparison']['name'], '所选时段：' + str(estimate['period']), '配对口径：'+('严格配对' if estimate['basis']=='strict' else '含已确认豁免'),
+            '节电量按供暖及制冷显热差分别除以设备系数后相加。运行减排为节电量乘地点电力排放因子。正值表示减少，负值表示增加。',
+            'map-sites.csv 逐地点列出原显热、设备效率、因子、单位为 kWh 的 electricity 与单位为 kg CO₂ 的 carbon，以及缺值原因。',
+            'map-groups.csv 按进入分区且该指标有值的地点等权；electricity_sites 与 carbon_sites 分别记录两个样本数。灰色为缺测，零为持平。',
+            '详见 Origin地图教程.md。数据 '+data['dataset_sha256']+'，情景 '+estimate['sha256']+'。'])
     from research_input_notes import export_text
     notes=[('参考' if side=='left' else '研究')+'：'+export_text(note) for side,note in data.get('research_input_notes',{}).items() if note]
     if notes:readme='研究输入适用性\n'+'\n'.join(notes)+'\n数值警告接受与研究输入是否符合约定分别核对。\n\n'+readme
@@ -232,11 +244,15 @@ figure.svg、figure.pdf、figure.png 对应页面所选地图。绘图数据来�
         except (OSError,subprocess.SubprocessError,ValueError):
             shutil.rmtree(stage)
             raise
-    if summaries:
+    if summaries and not estimate:
         with (stage/'编辑说明.txt').open('a',encoding='utf-8') as handle:
             handle.write('\n配对口径：pairing-summary.csv 并列严格配对与含已确认豁免的汇总。负荷列为有效配对地点的等权均值（kWh/地点）。'
                          'pairing-climates.csv 按气候给出两套统计。地点表、月表、房间表及图表使用含已确认豁免的口径；'
                          'pairing_basis、双方步长和确认时间见 sites.csv，来源见 dataset.json。\n')
+    if estimate:
+        with (stage/'map-groups.csv').open(encoding='utf-8-sig',newline='') as stream:
+            groups=list(csv.DictReader(stream))
+        saved_view.update(selected=len(estimate['rows']),counts={f:sum(int(g[f+'_sites']) for g in groups) for f in ('electricity','carbon')})
     from summary_retention import export_notice
     export_notice(stage,data)
     with zipfile.ZipFile(stage/'comparison.zip','w',zipfile.ZIP_DEFLATED) as archive:
@@ -249,5 +265,7 @@ figure.svg、figure.pdf、figure.png 对应页面所选地图。绘图数据来�
     write_json(stage/'receipt.json',receipt,root)
     # Same snapshot exported concurrently may already have been atomically published.
     try:stage.rename(folder)
-    except FileExistsError:return load_export(ident,root)[1]
+    except FileExistsError:
+        shutil.rmtree(stage)
+        return load_export(ident,root)[1]
     return receipt

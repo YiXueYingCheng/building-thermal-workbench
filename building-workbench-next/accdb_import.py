@@ -197,6 +197,14 @@ def verify_inspection(p):
  if not report['passed']:raise ValueError('源检查未通过。')
  return report
 
+WEATHER_STORAGE_LABELS={'reference':'仅引用原文件','copy':'复用已登记的工作区副本','snapshot':'保存导入时的气象快照'}
+
+def import_weather_mode(site):
+ from weather_import import KIND,storage_mode
+ if site.get('source_kind')==KIND or 'storage_mode' in site:
+  return storage_mode(site)
+ return 'snapshot'
+
 def options(catalog,root):
  from building_configuration import baseline
  from usage_schedules import gain_defaults,source_snapshot
@@ -210,7 +218,7 @@ def options(catalog,root):
    key=bid+':'+room['id'];details=sources.get(room['id'],{});rules={ch:copy.deepcopy(details.get('channels',{}).get(ch,{}).get('rule',room['loads'][ch])) for ch in CHANNELS}
    donors[key]=dict(rules=rules,gains={k:gains[room['id']][k] for k in ('sensible_W_person','lighting_heat_fraction')},source_building=bid,source_room=room['id'],baseline_sha256=base['baseline_sha256'],room_type=details.get('use',''))
    choices.append(describe_choice(key,label+(' 示例原配置' if bid=='drawing26_global_frozen' else ' 原配置')+' · '+room['zone']+' · '+(details.get('use') or '用途未标注'),donors[key]))
- weather=[dict(id=k,name=v['name']) for k,v in catalog['sites'].items() if v.get('eligible') and (v.get('weather') or {}).get('sha256')]
+ weather=[dict(id=k,name=v['name'],storage_label=WEATHER_STORAGE_LABELS[import_weather_mode(v)]) for k,v in catalog['sites'].items() if v.get('eligible') and (v.get('weather') or {}).get('sha256')]
  return dict(choices=choices,weather=weather),donors
 
 def validate_request(req,review,catalog,root):

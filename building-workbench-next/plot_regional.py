@@ -6,6 +6,7 @@ import json
 from collections import defaultdict
 from pathlib import Path
 from statistics import mean
+from estimate_maps import LABELS, METRICS as ESTIMATES, UNITS
 import textwrap
 
 import matplotlib
@@ -70,28 +71,38 @@ def province_groups(sites, boundaries):
     return {s['site_id']:next(iter(m)) for s,m in zip(valid,matches) if len(m)==1}
 
 
-def aggregate(data, division, metric, regions, provinces=None):
+def aggregate(data, division, metric, regions, provinces=None, estimate=None):
     aliases = geography(regions)
     climate_ids = {c['climate'] for c in data['classes']}
     groups = defaultdict(list)
     points = []
+    estimates = {r['site_id']:r for r in estimate['rows']} if estimate else {}
     for s in data['sites']:
-        if s['status'] != 'paired':
+        if (s['site_id'] not in estimates if estimate else s['status'] != 'paired'):
             continue
         group = region_for(s, aliases) if division == 'country' else s.get('climate')
         if division=='china':
             group=provinces.get(s['site_id'])
         if division == 'climate' and group not in climate_ids:
             group = None
-        saved = s[metric+'_saved_kWh']
-        row = dict(site_id=s['site_id'],city=s['city'],group=group,latitude=s.get('latitude'),
-                   longitude=s.get('longitude'),percent=s[metric+'_saved_percent'],
-                   kWh_m2=saved/data['conditioned_area_m2'])
+        row = dict(site_id=s['site_id'],city=s['city'],group=group,latitude=s.get('latitude'),longitude=s.get('longitude'))
+        if estimate:
+            row.update(estimates[s['site_id']])
+        else:
+            row.update(percent=s[metric+'_saved_percent'],kWh_m2=s[metric+'_saved_kWh']/data['conditioned_area_m2'])
         points.append(row)
         if group:
             groups[group].append(row)
     summary = {}
     for group, rows in sorted(groups.items()):
+        if estimate:
+            values = dict(group=group, sites=len(rows))
+            for field in ESTIMATES:
+                valid = [r[field] for r in rows if r[field] is not None]
+                values[field+'_sites'] = len(valid)
+                values[field] = mean(valid) if valid else None
+            summary[group] = values
+            continue
         rates = [r['percent'] for r in rows if r['percent'] is not None]
         intensity = mean(r['kWh_m2'] for r in rows)
         summary[group] = dict(group=group,sites=len(rows),percent_sites=len(rates),
@@ -201,7 +212,11 @@ def plot(folder, division, style, metric, font, *, preview=False):
     if division=='china':
         with gzip.open(Path(__file__).parent/'static/map/china-membership.json.gz','rt',encoding='utf8') as f:
             provinces=province_groups(data['sites'],json.load(f))
-    summary, sites = aggregate(data,division,metric,regions,provinces)
+    estimate = read(folder/'estimate-map.json') if metric in ESTIMATES else None
+    fields = (list(ESTIMATES) if style=='pair' else [metric]) if estimate else (['percent','kWh_m2'] if style=='pair' else ['MJ_m2'])
+    summary, sites = aggregate(data,division,metric,regions,provinces,estimate)
+    if estimate and summary and not any(g[f] is not None for f in fields for g in summary.values()):
+        raise ValueError('有估算值的气象站均未匹配到所选分区。可切换分区，或检查站点位置与气候分类。')
     if not summary:
         if division=='china' and all(s['latitude'] is None or s['longitude'] is None for s in sites):
             raise ValueError('已配对地点缺少经核实的气象站经纬度。请检查原算例的 EPW 气象文件及其 LOCATION 表头。')
@@ -209,6 +224,10 @@ def plot(folder, division, style, metric, font, *, preview=False):
                          '此批配对地点缺少可识别的'+('国家／地区' if division=='country' else '气候类型')+'。')
     if not preview:
         for name, rows in [('map-groups',list(summary.values())),('map-sites',sites)]:
+            if estimate:
+                from result_exports import csv_bytes
+                (folder/(name+'.csv')).write_bytes(csv_bytes(rows))
+                continue
             with (folder/(name+'.csv')).open('w',encoding='utf-8-sig',newline='') as f:
                 writer=csv.DictWriter(f,fieldnames=rows[0]);writer.writeheader();writer.writerows(rows)
     font_manager.fontManager.addfont(font)
@@ -218,14 +237,17 @@ def plot(folder, division, style, metric, font, *, preview=False):
     period = '全年' if data['annual'] else '%d月%d日—%d月%d日'%tuple(data['period'])
     geography_label = {'country':'国家／地区','china':'中国省级行政区','climate':'气候类型'}[division]
     area = data['conditioned_area_m2']
-    title = f'{period}建筑{METRICS[metric]}显热需求变化'
+    if estimate:
+        period = '%d月%d日—%d月%d日'%tuple(estimate['period'])
+        title = period+' · '+('估算节电与运行减排' if curved else LABELS[metric])
+    else:
+        title = f'{period}建筑{METRICS[metric]}显热需求变化'
     paired = sum(r['sites'] for r in summary.values())
     names = '   对比   '.join(data['records'][side]['name'] for side in ('left','right'))
     fig = plt.figure(figsize=(16,7.2) if curved else (10.5,7.2),facecolor='white')
     fig.text(.04,.92,title,fontsize=24,color=INK,weight='bold')
     fig.text(.04,.846,'\n'.join(textwrap.wrap(names,86 if curved else 57,max_lines=2,placeholder='…')),fontsize=11.5,color=MUTED)
     left_edges = [.036,.52] if curved else [.05]
-    fields = ['percent','kWh_m2'] if curved else ['MJ_m2']
     extent=map_extent(division,curved,regions)
     if division!='climate':
         shapes, codes = polygons(regions,curved,division)
@@ -235,7 +257,10 @@ def plot(folder, division, style, metric, font, *, preview=False):
     for x,field in zip(left_edges,fields):
         width = .448 if curved else .90
         ax=fig.add_axes([x,.256,width,.47])
-        hdr={'percent':'显热需求降低率','kWh_m2':'单位温控面积的需求降低量','MJ_m2':'单位温控面积的需求降低量'}[field]
+        hdr={**LABELS,'percent':'显热需求降低率','kWh_m2':'单位温控面积的需求降低量','MJ_m2':'单位温控面积的需求降低量'}[field]
+        if estimate:
+            count = sum(g[field+'_sites'] for g in summary.values())
+            hdr += f' · {count}/{len(sites)} 地点'
         fig.text(x+.005,.758,hdr,fontsize=16,color=INK,weight='bold')
         xmax,ymax=(2*np.sqrt(2),np.sqrt(2)) if curved else (180,90)
         ax.set(xlim=extent[:2],ylim=extent[2:],aspect='equal');ax.set_axis_off()
@@ -246,7 +271,7 @@ def plot(folder, division, style, metric, font, *, preview=False):
             for lat in [-60,-30,0,30,60]:
                 ax.plot(*transform([[-180,lat],[180,lat]],True).T,color='#dfe8e9',lw=.4)
         cmap,norm = scale([r[field] for r in summary.values()],not curved)
-        if not curved and division=='climate':
+        if not estimate and not curved and division=='climate':
             from result_exports import color_limit
             norm.vmin,norm.vmax=-color_limit(data),color_limit(data)
         if division!='climate':
@@ -264,18 +289,36 @@ def plot(folder, division, style, metric, font, *, preview=False):
         cbax=fig.add_axes([x+width*.13,.232,width*.74,.019])
         cb=fig.colorbar(matplotlib.cm.ScalarMappable(norm=norm,cmap=cmap),cax=cbax,orientation='horizontal')
         cb.outline.set_visible(False);cb.ax.tick_params(labelsize=9,colors=MUTED)
-        cb.set_label({'percent':'%','kWh_m2':'kWh/(m²·年)' if data['annual'] else 'kWh/m²（所选时段）','MJ_m2':'MJ/m²'}[field],color=MUTED)
+        cb.set_label({**UNITS,'percent':'%','kWh_m2':'kWh/(m²·年)' if data['annual'] else 'kWh/m²（所选时段）','MJ_m2':'MJ/m²'}[field],color=MUTED)
+        if field=='carbon':
+            cb.ax.xaxis.label.set_fontfamily('DejaVu Sans')
     fig.add_artist(plt.Line2D([.04,.96],[.132,.132],transform=fig.transFigure,lw=.8,color='#d6dfdf'))
-    fig.text(.041,.09,f'按{geography_label}着色 · {paired}/{len(sites)} 个配对地点入图 · 分区内各站等权 · 灰色为缺少有效值 · 温控面积 {area:g} m²',fontsize=10,color=INK)
+    basis = ('严格配对' if estimate['basis']=='strict' else '含已确认跨步长豁免') if estimate else ''
+    if estimate:
+        settings = {(s['heating'],s['cooling']) for s in sites if s['group'] and s['electricity'] is not None}
+        if len(settings)==1:
+            heat,cool=settings.pop()
+            assumptions=f'电热泵情景 · 供暖系数 {heat or "—"} / 制冷系数 {cool or "—"}'
+        else:
+            assumptions='电热泵情景 · 各站分别采用所填设备系数'
+        if 'carbon' in fields:
+            assumptions+=' · 排放因子按地点填写'
+        fig.text(.041,.800,assumptions,fontsize=10,color=MUTED)
+        fig.text(.041,.09,f'{basis} · 按{geography_label}取有值站点的等权均值 · 灰色表示缺少有效估算',fontsize=10,color=INK)
+    else:
+        fig.text(.041,.09,f'按{geography_label}着色 · {paired}/{len(sites)} 个配对地点入图 · 分区内各站等权 · 灰色为缺少有效值 · 温控面积 {area:g} m²',fontsize=10,color=INK)
     warnings=[]
-    if any(s.get('pairing_basis')=='跨步长豁免' for s in data['sites']):warnings.append('含跨步长豁免')
+    if not estimate and any(s.get('pairing_basis')=='跨步长豁免' for s in data['sites']):warnings.append('含跨步长豁免')
     if __import__('summary_retention').notices(data):warnings.append('含保留摘要')
     if (folder/'user-review-notes.json').exists():warnings.append('含已复核警告')
     source='Natural Earth（公有领域）· 1:5000 万地图单元' if division=='country' else 'Beck et al. (2023), CC BY 4.0 · 1991–2020 · Natural Earth / @d3-maps/atlas (MIT)'
     if division=='china':
         source='省级边界与站点归属按 2022 年划分 · sheng2022 · 34 个省级行政区'
-    fig.text(.041,.053,'参考减研究，正值表示需求降低。'+('降低率取参考需求非零站点的百分比均值。' if curved else '')+'   '+' · '.join(warnings),fontsize=9,color=MUTED)
+    note = '参考减研究。正值表示节电或减排，负值表示用电或排放增加。' if estimate else '参考减研究，正值表示需求降低。'+('降低率取参考需求非零站点的百分比均值。' if curved else '')
+    fig.text(.041,.053,note+'   '+' · '.join(warnings),fontsize=9,color=MUTED)
     fig.text(.041,.018,f'{source}   |   数据 {data["dataset_sha256"][:16]}',fontsize=7.7,color=MUTED)
+    if estimate:
+        fig.text(.80,.018,'情景 '+estimate['sha256'][:12],fontsize=7.7,color=MUTED)
     if preview:
         fig.savefig(folder/'preview.png',dpi=105,facecolor='white')
         plt.close(fig)
@@ -285,6 +328,10 @@ def plot(folder, division, style, metric, font, *, preview=False):
     for ext in ('svg','pdf','png'):
         fig.savefig(folder/('figure.'+ext),dpi=200,facecolor='white')
     plt.close(fig)
+    if estimate:
+        counts='、'.join(f'{LABELS[f]} {sum(g[f+"_sites"] for g in summary.values())}/{len(sites)} 地点（{UNITS[f]}）' for f in fields)
+        (folder/'figure_caption.txt').write_text(f'{title}。{names}。{basis}。{counts}。{assumptions}。同分区站点等权。{note} 设备和供电因子见 map-sites.csv。底图：{source}。情景：{estimate["sha256"]}。',encoding='utf-8')
+        return
     (folder/'figure_caption.txt').write_text(f'{title}。参考与研究：{names}。按{geography_label}取地点等权均值。'
         f'共 {paired}/{len(sites)} 个配对地点匹配分区，见 map-sites.csv 与 map-groups.csv。温控面积 {area:g} m²。'
         f'降低率只统计参考需求非零的站点。底图：{source}。数据：{data["dataset_sha256"]}。',encoding='utf-8')

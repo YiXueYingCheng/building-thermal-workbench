@@ -7,16 +7,35 @@ from foundation import ROOT,read_json,sha,digest,canonical,loads,owned,now
 from execution_inputs import load_review,public,code_hashes,OUTPUT_CONTRACT,validate_output
 from input_pipeline import prepare as freeze
 from model_adapter import VerifiedReader
+from record_store import MissingResource
+
+
+class InvalidInputBundle(ValueError):
+    """A named input bundle is present but its saved metadata cannot be verified."""
+
 
 def saved_input(root,ident,store,expected=None):
     if not re.fullmatch(r'inputs_[a-f0-9]{32}',str(ident)):raise ValueError('输入包编号不正确。')
     folder=owned(Path(root)/'data/model-inputs'/ident,root)
-    m=read_json(folder/'manifest.json');r=read_json(folder/'record.json')
-    if m['id']!=ident or (m['record_id'],m['revision'],m['identity']['record'])!=(r['id'],r['revision'],digest(r)):
-        raise ValueError('输入包与绑定方案版本不一致。')
+    try:
+        m=read_json(folder/'manifest.json')
+        r=read_json(folder/'record.json')
+        bound=(m['id'],m['record_id'],m['revision'],m['identity']['record'])
+        saved=(ident,r['id'],r['revision'],digest(r))
+        checksum=sha(folder/'manifest.json')
+    except (FileNotFoundError,NotADirectoryError) as error:
+        try:
+            folder.stat()
+        except FileNotFoundError:
+            raise MissingResource('没有该输入包。') from error
+        raise InvalidInputBundle('输入包缺少清单或方案快照，请核查或恢复该输入包。') from error
+    except (IsADirectoryError,KeyError,TypeError,ValueError) as error:
+        raise InvalidInputBundle('输入包清单或方案快照的内容无效，请核查或恢复该输入包。') from error
+    if bound!=saved:
+        raise InvalidInputBundle('输入包与绑定方案版本不一致。')
     if r!=store.get(r['id'],r['revision']):raise ValueError('输入包未对应已保存的方案版本。')
     if expected is not None and expected!=dict(id=r['id'],revision=r['revision']):raise ValueError('所选输入包不属于当前保存版本。')
-    return m,r,sha(folder/'manifest.json')
+    return m,r,checksum
 
 def submitted(root,bundle_id):
     path=Path(root)/'data/execution/queue.sqlite'

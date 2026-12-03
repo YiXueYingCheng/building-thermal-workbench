@@ -2,7 +2,7 @@
 import copy,csv,math,os,shutil,tempfile,uuid,zipfile
 from pathlib import Path
 from foundation import read_json,write_json,sha,digest,now,config,owned
-from accdb_import import ref,verify_inspection,validate_request,backend,table_data,index,schedules,pair,source_rule,run_command,check_cancel,inspect_doors,door_mapper,folder,CHANNELS,TEMPS
+from accdb_import import ref,verify_inspection,validate_request,backend,table_data,index,schedules,pair,source_rule,run_command,check_cancel,inspect_doors,door_mapper,folder,import_weather_mode,WEATHER_STORAGE_LABELS,CHANNELS,TEMPS
 
 
 def validation_workspace(root,p):
@@ -34,8 +34,12 @@ def validation_workspace(root,p):
 def building_weather_site(ident, site, weather):
  from weather_quality import station_geography
  frozen=ref(weather)
- return dict(id=ident+'_weather',name=site['name'],eligible=True,climate=site.get('climate'),
+ if frozen['sha256']!=site['weather']['sha256']:raise ValueError('转换期间气象文件已变化，请核对已登记的气象。')
+ result=dict(id=ident+'_weather',name=site['name'],eligible=True,climate=site.get('climate'),
              weather=frozen,source_kind='checked_accdb_import',**station_geography(weather,frozen['sha256']))
+ mode=import_weather_mode(site)
+ if mode!='snapshot':result['storage_mode']=mode
+ return result
 
 
 def normalise(models,d,request,donors,out,checkpoint=lambda:None):
@@ -100,15 +104,19 @@ def convert(p,request,catalog,root):
  door_mapper(root).validate_confirmation(request,door_models)
  door_choices=dict(door_confirmations={m['type_id']:m['confirmation_sha256'] for m in door_models},models=door_models)
  write_json(p/'door-mappings.json',door_choices,root)
- write_json(p/'choices.json',dict(request=request,door_models=door_models,donor_snapshots=donors,weather=site['weather']),root)
+ weather_mode=import_weather_mode(site)
+ weather_basis=WEATHER_STORAGE_LABELS[weather_mode]
+ write_json(p/'choices.json',dict(request=request,door_models=door_models,donor_snapshots=donors,weather=site['weather'],weather_storage_mode=weather_mode),root)
  # Preserve the scripts used without copying or mutating their external source tree.
  tool_files=[x for x in code.glob('*.py') if x.is_file()]
  tool_refs=[ref(x) for x in tool_files]
  with zipfile.ZipFile(p/'converter-source.zip','x',zipfile.ZIP_DEFLATED) as z:
   for x in tool_files:z.write(x,x.name)
- source=p/'source';model=p/'model';model.mkdir();(model/'conversion').mkdir();(model/'weather').mkdir()
- weather=model/'weather'/Path(site['weather']['path']).name;shutil.copy2(site['weather']['path'],weather)
- if sha(weather)!=site['weather']['sha256']:raise ValueError('复制期间气象已变化。')
+ source=p/'source';model=p/'model';model.mkdir();(model/'conversion').mkdir()
+ weather=Path(site['weather']['path'])
+ if weather_mode=='snapshot':
+  (model/'weather').mkdir()
+  weather=Path(shutil.copy2(weather,model/'weather'/weather.name))
  ident='accdb_'+p.name.removeprefix('import_')
  args=[py,code/'convert_drawing26.py','--tables',p/'tables','--source',source,'--source-original',source,'--output',model/'source-mapped','--project-id',ident,'--confirmed-door-mappings',p/'door-mappings.json','--align-world-north']
  if config(root)['converter_interface']=='portable':args += ['--reference-tables',config(root)['import_reference_tables'],'--destep-source',code/'destep-source.zip']
@@ -117,7 +125,7 @@ def convert(p,request,catalog,root):
  run_command([py,code/'check_source_openings.py','--tables',p/'tables','--output',model/'conversion'],p/'openings.log',p)
  opening=read_json(model/'conversion/physical-opening-check.json')
  if opening['out_of_boundary_count']:raise ValueError('门窗超出实体边界，未加入建筑列表；请核对 physical-opening-check.json。')
- run_command([py,code/'build_drawing26_models.py','--source',p,'--output',model,'--project-id',ident,'--city',site['name'],'--weather',weather,'--weather-source-url','已登记气象快照，见 choices.json'],p/'assemble.log',p)
+ run_command([py,code/'build_drawing26_models.py','--source',p,'--output',model,'--project-id',ident,'--city',site['name'],'--weather',weather,'--weather-source-url',weather_basis+'，见 choices.json'],p/'assemble.log',p)
  for r in tool_refs:
   if sha(r['path'])!=r['sha256']:raise ValueError('转换期间后端程序已变化，不能登记此次模型。')
  verify_inspection(p)
@@ -144,11 +152,12 @@ def convert(p,request,catalog,root):
  audits=[p/'inspection.json',p/'door-mappings.json',p/'choices.json',p/'extraction.json',p/'converter-source.zip',model/'conversion/physical-opening-check.json',model/'conversion/model-audit.json',model/'source-mapped/conversion-audit.json',model/'source-mapped/orientation-verification.json']
  refs=[review['snapshot'],*review['table_refs'],*[ref(x) for x in audits]]
  audit=read_json(model/'conversion/model-audit.json')
+ if audit['weather']['sha256']!=registered_site['weather']['sha256']:raise ValueError('转换使用的气象与登记内容不一致。')
  notes=['ACCDB 来源快照和转换输入已核对；尚未进行本建筑的 EnergyPlus 试算。',f"保留源 {review['conditioned']} 间空调房、{review['rooms']-review['conditioned']} 间非空调房。",
   '当前使用 '+site['name']+'、5 min、周一元旦日历、直接接地 Kiva 和已确认默认土壤。',
   '配置来源按房间类型明确选择；借用配置按其已声明单位换算到目标面积，人员潜热保持源库。',
   '动态材料、其他气象地点及更多层位需另行适配。']
- payload=dict(building=building,usage=usage,models=model_refs,dependencies=deps,source_refs=refs,weather=ref(weather),numerics=numerics,site=registered_site,envelope=envelope,usage_sources=sources,notes=notes,
+ payload=dict(building=building,usage=usage,models=model_refs,dependencies=deps,source_refs=refs,weather=registered_site['weather'],numerics=numerics,site=registered_site,envelope=envelope,usage_sources=sources,notes=notes,
   source_limitations=audit['assumptions'],evidence=dict(source_annual_values_checked=verified,engine_run=False,geometric_checks=True,source_sha256=review['source']['sha256'],conversion_programs=tool_refs))
  payload['snapshot_id']=digest(payload)
  from legacy_import import base_record
@@ -170,5 +179,5 @@ def convert(p,request,catalog,root):
  acceptance=dict(passed=True,created=now(),sha256=digest(payload),building=building,source_sha256=review['source']['sha256'],
   rooms=review['rooms'],conditioned=review['conditioned'],area_m2=review['area_m2'],surfaces=len(envelope),source_annual_values_checked=verified,
   geometry=dict(openings_outside=0,orientation=read_json(model/'source-mapped/orientation-verification.json')),bundle_id=bundle['id'],input_cases=2,
-  choices=request,door_models=door_models,input_validation=validation,notes=notes,engine_run=False,new_simulations=0)
+  choices=request,weather_binding=dict(label=weather_basis,**registered_site['weather']),door_models=door_models,input_validation=validation,notes=notes,engine_run=False,new_simulations=0)
  write_json(p/'acceptance.json',acceptance,root);return acceptance

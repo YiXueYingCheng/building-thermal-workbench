@@ -15,10 +15,30 @@ COOL='Zone Ideal Loads Zone Sensible Cooling Energy'
 def require(condition,message):
     if not condition:raise ValueError(message)
 
+def timestep_mismatch(minutes, steps, log=''):
+    if type(steps) is not int or steps <= 0:
+        return f'方案要求 {minutes} 分钟步长，结果库未记录有效的每小时步数。'
+    message = f'方案要求 {minutes} 分钟（每小时 {60/minutes:g} 步），引擎实际使用 {60/steps:g} 分钟（每小时 {steps} 步）。'
+    if (f'Requested number ({60/minutes:g}) cannot be used when Conduction Finite Difference algorithm is selected.' in log
+            and f'Timestep is set to {steps}.' in log):
+        message += '引擎因有限差分导热调整了步长。'
+    return message
+
 def close(a,b):
     require(math.isclose(a,b,rel_tol=1e-8,abs_tol=1e-7),f'汇总不能闭合：{a} / {b}')
 
 def verify(folder,case,returncode,elapsed):
+    return _read(folder,case,returncode,elapsed,inspect_warmup=False)
+
+def inspect_annual_warmup(folder,case,returncode,elapsed):
+    """Inspect the annual demand of a completed non-reference run, including detailed output."""
+    require(case.get('output_contract','monthly_period_v1') in ('monthly_period_v1', *output_resolution.CONTRACTS) and
+            case['mode']=='controlled' and case['period']==[1,1,12,31],
+            '此用途核对整栋全年温控显热需求。逐日参考日历需另行核对。')
+    require(sha(Path(folder)/'model.epJSON')==case['model_sha256'],'实际模型与绑定输入不一致。')
+    return _read(folder,case,returncode,elapsed,inspect_warmup=True)
+
+def _read(folder,case,returncode,elapsed,*,inspect_warmup):
     folder=Path(folder);out=folder/'run';model=read_json(folder/'model.epJSON')
     contract=case.get('output_contract','monthly_period_v1')
     require(contract in ('monthly_period_v1','daily_sensible_reference_v1',*output_resolution.CONTRACTS),'结果输出类型未知。')
@@ -28,9 +48,21 @@ def verify(folder,case,returncode,elapsed):
     require(returncode==0,'计算引擎未正常退出。')
     logs=[(out/n).read_text(encoding='utf-8',errors='replace') for n in ('eplusout.err','eplusout.end')]
     require(all('EnergyPlus Completed Successfully' in s for s in logs),'缺少正常结束记录。')
-    require(not re.search(r'\*\*\s*(Severe|Fatal)\s*\*\*',logs[0]),'引擎报告严重错误。')
+    serious=re.findall(r'\*\*\s*(Severe|Fatal)\s*\*\*\s*([^\r\n]+)',logs[0])
+    warmup=[]
+    if inspect_warmup and serious:
+        maximum=next(iter(model['Building'].values()))['maximum_number_of_warmup_days']
+        zones={z.upper() for z in model['Zone']}
+        for level,message in serious:
+            match=re.fullmatch(r'CheckWarmupConvergence: Loads Initialization, Zone="([^"]+)" did not converge after (\d+) warmup days\.',message.strip())
+            require(level=='Severe' and match and match[1].upper() in zones and int(match[2])==maximum,
+                    '有其他严重错误，无法按预热问题采用。')
+            warmup.append(dict(zone=match[1],maximum_days=maximum,message=message.strip()))
+    else:
+        require(not re.search(r'\*\*\s*(Severe|Fatal)\s*\*\*',logs[0]),'引擎报告严重错误。')
     warnings=re.findall(r'\*\* Warning \*\* (.*)',logs[0])
     pending=[s for s in warnings if not any(x in s for x in ('CheckUsedConstructions:','autocalculated deep ground depth'))]
+    pending.extend(row['message'] for row in warmup)
     start=dt.date(2025,*case['period'][:2]);end=dt.date(2025,*case['period'][2:]);days=(end-start).days+1
     expected={}
     for i in range(days):
@@ -39,7 +71,11 @@ def verify(folder,case,returncode,elapsed):
         db.row_factory=sqlite3.Row
         def rows(sql,args=()):return [dict(x) for x in db.execute(sql,args)]
         require(db.execute('PRAGMA quick_check').fetchone()[0]=='ok','结果数据库完整性检查失败。')
-        sim=rows('select * from Simulations');require(len(sim)==1 and sim[0]['NumTimestepsPerHour']==60//case['step_minutes'],'求解步长不符。')
+        sim=rows('select * from Simulations')
+        require(len(sim)==1,'结果库需要一条模拟记录，实际为 '+str(len(sim))+' 条。')
+        steps=sim[0]['NumTimestepsPerHour']
+        if steps!=60//case['step_minutes']:
+            raise ValueError(timestep_mismatch(case['step_minutes'],steps,logs[0]))
         env=rows('select * from EnvironmentPeriods');require(len(env)==1 and env[0]['EnvironmentType']==3,'存在非预期的计算环境。')
         ts=rows('select * from Time order by TimeIndex');period=[t for t in ts if t['IntervalType']==4];months=[t for t in ts if t['IntervalType']==3]
         require(len(period)==1 and period[0]['Interval']==days*1440 and period[0]['SimulationDays']==days,'计算时段未完整覆盖。')
@@ -119,6 +155,9 @@ def verify(folder,case,returncode,elapsed):
         warnings=warnings,pending_warnings=pending,elapsed_seconds=elapsed,output_bytes=sum(p.stat().st_size for p in folder.rglob('*') if p.is_file()),
         checks=dict(process_exit_zero=True,err_end_success=True,sqlite_quick_check='ok',full_period=True,monthly_reconciliation=True,sqlite_completion_flags=flags,
             completion_basis='Process + end/err + independent full-period coverage + monthly reconciliation; SQL flags retained unmodified.'),artifacts=artifacts)
+    if warmup:
+        result['warmup_diagnostic']=dict(origin='failed_warmup_result',automatic_acceptance=False,severe_records=warmup)
+        result['checks']['warmup_converged']=False
     if case.get('schedule_sharing'):result['schedule_sharing']=case['schedule_sharing']
     if probes:result['stack_response']=stack_detail
     if observations:result['wall_observations']=observations

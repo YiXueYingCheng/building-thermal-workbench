@@ -54,6 +54,8 @@ class BulkReviews:
                     _,current,raw=result_review.target(self.root,item['batch'],item['index'])
                     if result_review.binding(current)!=result_review.binding(target) or current['status']!='review':
                         raise ValueError('结果状态已变化，请刷新后重新预览。')
+                    if raw.get('warmup_diagnostic'):
+                        raise ValueError('预热未通过的结果须逐项核对用途和波动。')
                     item.update(city=raw.get('city'),warnings=raw.get('pending_warnings',[]))
                     record=self.reviews.start(item['batch'],item['index'],True)
                     while record['state'] in ('queued','running'):

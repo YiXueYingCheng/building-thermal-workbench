@@ -6,7 +6,13 @@ function outputResolutionMarkup(m){
  const contract=m.outputContract||m.prepared?.output_contract||'monthly_period_v1';
  const points=contract==='timeseries_daily_v1'?days:contract==='timeseries_hourly_v1'?days*24:contract==='timeseries_timestep_v1'?days*1440/step:period[2]-period[0]+1;
  const opts=outputResolutionOptions.map(([k,label])=>`<option value="${k}"${contract===k?' selected':''}${k==='timeseries_timestep_v1'&&days>31?' disabled':''}>${label}</option>`).join('');
- return `<section class="well"><h3>结果保存的时间尺度</h3><label class="field">保存频率<select id="output-resolution"${m.pending||m.recovering?' disabled':''}>${opts}</select></label><p>每个变量、每个对象约 ${points.toLocaleString()} 个${contract==='monthly_period_v1'?'月度':'明细'}时间点；还会保留月度与整个计算时段汇总。求解步长仍为 ${step} 分钟。</p><p class="muted">文件量随变量、房间／系统／表面数量和算例数增加。全年每项：逐天 365 点，逐时 8,760 点，5 分钟逐步 105,120 点；点数不是文件大小估计。逐步输出用于不超过 31 天的诊断算例。改变频率会建立对应的新计算清单，已有结果和清单保留。</p></section>`;
+ const hasLoads=['controlled','both'].includes(S.record.factors.condition.operation.mode);
+ const daily=contract==='timeseries_daily_v1';
+ const hint=hasLoads?(daily?'计算完成后，在地点行点「查看冷热图」，可看整栋建筑每天的供暖和制冷。':'地点行可查看已保存的月度冷热需求。要画整栋建筑的逐日冷热需求图，请选择「逐天」。'):'';
+ return `<section class="well"><h3>结果保存的时间尺度</h3><label class="field">保存频率<select id="output-resolution"${hint?' aria-describedby="output-resolution-hint"':''}${m.pending||m.recovering?' disabled':''}>${opts}</select></label>
+ ${hint?`<p id="output-resolution-hint">${hint}</p>`:''}
+ <p>每个变量、每个对象约 ${points.toLocaleString()} 个${contract==='monthly_period_v1'?'月度':'明细'}时间点。另存月度和整个计算时段的汇总。求解步长为 ${step} 分钟。</p>
+ <p class="muted">房间、系统、表面和算例越多，输出越大。逐步保存适用于不超过 31 天的诊断算例。更改频率后会生成新的计算清单，原清单和结果仍可查看。</p></section>`;
 }
 function outputResolutionSummary(p){
  const d=p?.output_detail;if(!d)return '';

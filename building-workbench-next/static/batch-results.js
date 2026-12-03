@@ -21,18 +21,36 @@ function warningRecordsView(warnings){
 function pendingWarningView(warnings){
  return `<div class="review-note"><strong>自动校验已完成，${warningGroups(warnings).length} 类警告待复核</strong><p>请打开“复核处理”检查依据，再明确采用结论。此结果尚未纳入气候汇总。</p>${warningRecordsView(warnings)}</div>`;
 }
+function warmupSeriesView(first, values, unit) {
+ const lo=Math.min(...values), hi=Math.max(...values);
+ const x=i=>26+i*288/(values.length-1);
+ const y=v=>hi===lo?43:68-(v-lo)*50/(hi-lo);
+ const points=values.map((v,i)=>[x(i),y(v)].join(',')).join(' ');
+ return '<figure style="max-width:34rem;margin:0.65rem 0"><svg width="100%" viewBox="0 0 340 95" role="img" aria-label="逐日趋势">'+
+  '<polyline fill="none" stroke="#326955" stroke-width="2" points="'+points+'"/>'+
+  values.map((v,i)=>'<circle cx="'+x(i)+'" cy="'+y(v)+'" r="2.5" fill="#326955"><title>第 '+(first+i)+' 天 · '+format(v,3)+' '+unit+'</title></circle>').join('')+
+  '<text x="20" y="90" font-size="12">第 '+first+' 天</text><text x="320" y="90" text-anchor="end" font-size="12">第 '+(first+values.length-1)+' 天</text></svg>'+
+  '<figcaption>最低 '+format(lo,3)+' · 最高 '+format(hi,3)+' '+unit+'</figcaption></figure>';
+}
 function warmupTrendView(t){
  if(!t)return '';
- const labels={period_two:'隔天重复',shrinking:'温差缩小（慢收敛迹象）',unclear:'趋势待定'};
- const number=x=>Number(x.toPrecision(4)).toString();
- const rows=t.rows||[], periodic=rows.some(r=>r.kind==='period_two'), shrinking=rows.some(r=>r.kind==='shrinking');
- return `<section class="well"><h3>预热室温趋势</h3>
- ${t.first?`<p>第 ${t.first}–${t.last} 个预热日 · ${t.step} 分钟步长${t.live?(t.ended?' · 预热阶段已结束':' · 最新已记录时段'):''}</p>`:''}
- ${rows.length?`<div class="table-wrap"><table class="table"><thead><tr><th>房间 / 检查项</th><th>趋势</th><th>末两天室温 °C</th><th>相邻日温差 / 限值 °C</th><th>隔日最大温差 °C</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.zone)} · ${esc(r.label)}</td><td><strong>${labels[r.kind]}</strong></td><td>${format(r.previous,3)} → ${format(r.latest,3)}</td><td>${number(r.delta)} / ${number(r.tolerance)}</td><td>${r.max_two_day_delta==null?'—':number(r.max_two_day_delta)}</td></tr>`).join('')}</tbody></table></div>`:''}
- ${periodic?`<p><strong>奇偶日各自重复，且相邻日温差持续超限。</strong>${t.live&&!t.ended&&t.last<t.minimum_days?'仍在设定的最少预热天数内，可先继续观察。':t.step>1?'可在本批结果中打开这个失败地点，保留原时段和温控设置，缩短求解步长（例如 5 分钟改为 1 分钟），对照预热和负荷结果。':'当前已是 1 分钟步长，可核对该房间供暖启停与室温越过阈值的时刻。'}</p>`:''}
- ${shrinking?'<p>相邻日温差在观察期内总体缩小，可先看后续预热日是否达到限值，再决定是否延长预热。</p>':''}
- ${rows.some(r=>r.kind==='unclear')?'<p>现有日序列尚未形成明确规律，仅凭末两天温差无法判断缩短步长是否有帮助。</p>':''}
- ${t.note?`<p>${esc(t.note)}</p>`:''}</section>`;
+ const labels={period_two:'隔天重复',shrinking:'波动逐渐缩小',unclear:'趋势待定'};
+ const fmt=(v,unit)=>unit==='W'?format(v*100,3)+'%':format(v,4)+' °C';
+ const ext=(t.rows||[]).map(r=>{
+  const unit=r.unit||'°C', label=labels[r.kind]==='趋势待定'&&r.direction?r.direction:labels[r.kind];
+  const key=esc(r.zone+' / '+r.label);
+  return '<details data-warmup-detail="'+key+'"><summary>'+key+' · '+fmt(r.delta,unit)+' / 限值 '+fmt(r.tolerance,unit)+'</summary>'+
+   '<p>第 '+(t.last-1)+' 天 '+format(r.previous,3)+' '+unit+' → 第 '+t.last+' 天 '+format(r.latest,3)+' '+unit+' · 绝对差 '+format(Math.abs(r.latest-r.previous),3)+' '+unit+'</p>'+
+   (r.verified?'<p>末两天比较值已与引擎日志核对。</p>':'')+
+   '<p><strong>'+esc(label)+'</strong>'+(r.means?' · 前 10 天均值 '+format(r.means[0],3)+'，后 10 天 '+format(r.means[1],3)+' '+unit:'')+'</p>'+
+   (r.values?warmupSeriesView(t.first,r.values,unit):'')+
+   (r.max_two_day_delta==null?'':'<p>相隔两天的最大差异 '+fmt(r.max_two_day_delta,unit)+'</p>')+'</details>';
+ }).join('');
+ const context=Object.entries(t.temperature_context||{}).map(([zone,values])=>'<details data-warmup-detail="'+esc(zone)+'"><summary>'+esc(zone)+' · 同期最低室温</summary>'+warmupSeriesView(t.first,values,'°C')+'</details>').join('');
+ return '<section class="well"><h3>'+(t.replay?'隔离回放 · 逐日峰值':'预热诊断')+'</h3>'+
+  (t.first?'<p>第 '+t.first+'–'+t.last+' 个预热日 · '+t.step+' 分钟步长'+(t.ended?' · 预热已结束':'')+'</p>':'')+
+  (t.maximum_days?'<p>本模型预热范围 '+t.minimum_days+'–'+t.maximum_days+' 天</p>':'')+
+  (t.note?'<p>'+esc(t.note)+'</p>':'')+ext+context+(t.diagnostic_replay?warmupTrendView(t.diagnostic_replay):'')+'</section>';
 }
 document.addEventListener('click', event=>{
  const button=event.target.closest('[data-warmup-batch]');
@@ -42,7 +60,7 @@ document.addEventListener('click', event=>{
  const {warmupBatch,warmupIndex}=button.dataset;
  const x=scrollX,y=scrollY;
  const dialog=document.createElement('dialog');
- dialog.setAttribute('aria-label','预热室温趋势');
+ dialog.setAttribute('aria-label','预热诊断');
  dialog.style.cssText='width:min(900px,94vw);max-height:85vh;overflow:auto;padding:24px';
  dialog.innerHTML='<div class="row"><h2>算例预热记录</h2><button autofocus>关闭</button></div><div data-trend-body>正在读取最近预热日…</div>';
  document.body.append(dialog);
@@ -63,7 +81,12 @@ document.addEventListener('click', event=>{
   try{
    const t=await api(url);
    if(!dialog.open)return;
-   dialog.querySelector('[data-trend-body]').innerHTML=warmupTrendView(t);
+   const body=dialog.querySelector('[data-trend-body]');
+   const open=new Set(Array.from(body.querySelectorAll('details[open]'),d=>d.dataset.warmupDetail));
+   const position=dialog.scrollTop;
+   body.innerHTML=warmupTrendView(t);
+   for(const item of body.querySelectorAll('details'))item.open=open.has(item.dataset.warmupDetail);
+   dialog.scrollTop=position;
    if(t.live&&!t.ended)timer=setTimeout(refresh,5000);
   }catch(error){
    if(dialog.open)dialog.querySelector('[data-trend-body]').textContent=error.message;
@@ -75,7 +98,9 @@ document.addEventListener('click', event=>{
 function failureInfoView(info){
  if(!info)return '';
  const checks=info.failed_checks||[];
- const criteria=checks.length?`<p>未通过项：${esc(info.failed_checks_summary)}。</p><details><summary>查看各房间未通过项</summary><div class="table-wrap" tabindex="0"><table class="table batch-detail-table"><thead><tr><th>房间</th><th>检查项</th><th class="num">比较值</th><th class="num">收敛限值</th><th>口径</th></tr></thead><tbody>${checks.map(c=>`<tr><td>${esc(c.zone)}</td><td>${esc(c.label)}</td><td class="num">${format(c.value,6)}</td><td class="num">${format(c.tolerance,6)}</td><td>${esc(c.unit)}</td></tr>`).join('')}</tbody></table></div><p class="muted">温度列表示预热日间的温差；负荷列是引擎用于收敛检查的比值，不是实际负荷或能耗。</p></details>`:'';
+ const decisions=info.engine_checks||checks;
+ const shown=(n,unit)=>unit==='比值'?format(n*100,4)+'%':format(n,6)+' °C';
+ const criteria=checks.length?`<p>未通过项：${esc(info.failed_checks_summary)}。</p><details><summary>查看涉及房间的引擎原判</summary><div class="table-wrap" tabindex="0"><table class="table batch-detail-table"><thead><tr><th>房间</th><th>检查项</th><th>末两天差异</th><th>限值</th><th>引擎判定</th></tr></thead><tbody>${decisions.map(c=>`<tr><td>${esc(c.zone)}</td><td>${esc(c.label)}</td><td>${shown(c.value,c.unit)}</td><td>${shown(c.tolerance,c.unit)}</td><td>${c.passed?'通过':'未通过'}</td></tr>`).join('')}</tbody></table></div></details>`:'';
  return `<div class="review-note"><strong>${esc(info.title)}</strong><p>${esc(info.explanation)}</p>${info.zones.length?`<p>涉及房间：${info.zones.map(z=>esc(z.zone)+'（'+z.warmup_days+' 天）').join('、')}。</p>`:''}${criteria}${warmupTrendView(info.warmup_trend)}<p>${esc(info.next_step)}</p><details><summary>查看错误日志摘录</summary>${info.log_excerpt.map(t=>'<p class="warning">'+esc(t)+'</p>').join('')}${info.truncated?'<p>日志过长，仅显示前段。</p>':''}<p class="muted">这是日志说明，未改变核验状态。</p></details></div>`;
 }
 function siteRecalculationView(d,r){
@@ -89,8 +114,9 @@ function siteRecalculationView(d,r){
   return `<p><strong>${s.step} min · ${esc(status)}</strong> <button data-site-recalc="open" data-child="${esc(s.child)}">查看补算记录</button> ${button}</p>`;
  }).join('');
  const steps=r.available_steps||[];
+ const warmupReview=r.failure_info?.kind==='warmup_convergence'?`<button data-open-result-review="${esc(d.id)}" data-review-index="${r.index}" data-review-name="${esc(r.city)}">核对预热与接受范围</button>`:'';
  return `<section class="well"><h3>${alternative?'为工况对照加算本地点':'仅补算本地点'}</h3>${alternative?`<p>原算例 ${r.original_step_minutes} min 已通过。加算结果供对照单独选用。</p>`:`<p>原算例 ${r.original_step_minutes} min · 失败。<a download href="/api/failed-result/download?batch=${esc(d.id)}&index=${r.index}">下载原失败诊断</a></p>`}${adopted?.error?`<details><summary>原失败原因</summary><p>${esc(adopted.error)}</p></details>`:''}
- ${r.step_note?'<p class="review-note">'+esc(r.step_note)+'</p>':''}${attempts}${!adopted&&steps.length?`<label>补算步长 <select data-site-step>${steps.map(s=>`<option value="${s}">${s} min</option>`).join('')}</select></label> <button class="primary" data-site-recalc="submit">仅提交${esc(r.city)}${alternative?'加算':'补算'}</button><p>沿用本地点原模型、气象和时段。${alternative?'核验通过后，在对应工况对照的地点明细里选用。':'核验通过后，由你确认并入。'}</p>`:!adopted?'<p>此工况没有其他兼容的求解步长。</p>':''}
+ ${warmupReview}${r.step_note?'<p class="review-note">'+esc(r.step_note)+'</p>':''}${attempts}${!adopted&&steps.length?`<label>补算步长 <select data-site-step>${steps.map(s=>`<option value="${s}">${s} min</option>`).join('')}</select></label> <button class="primary" data-site-recalc="submit">仅提交${esc(r.city)}${alternative?'加算':'补算'}</button><p>沿用本地点原模型、气象和时段。${alternative?'核验通过后，在对应工况对照的地点明细里选用。':'核验通过后，由你确认并入。'}</p>`:!adopted?'<p>此工况没有其他兼容的求解步长。</p>':''}
  ${attempts&&!adopted?'<button data-site-recalc="refresh">刷新补算状态</button>':''}<p role="status" data-site-message></p></section>`;
 }
 document.addEventListener('click',async event=>{
@@ -130,7 +156,7 @@ function batchDetail(d){
  ${review?`<div class="review-note"><strong>复核结论与依据</strong><p>${esc(review.method)} · ${esc(new Date(review.reviewed_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}))}</p><p>${esc(review.note)}</p>${reviewUserDecisionMarkup(review)}<details><summary>原始警告与接受范围</summary>${warningRecordsView(review.warnings)}<p class="muted">${esc(review.display_scope)}</p></details></div>`:''}
  ${r.pending_warnings.length?pendingWarningView(r.pending_warnings):''}
  ${r.pending_warnings.length||review?`<div class="review-note"><button class="primary" data-open-result-review="${esc(r.evidence.batch_id)}" data-review-index="${r.evidence.index}" data-review-name="${esc(d.record_name)}">${review?'查看复核处理':'复核处理'}</button><p class="muted">检查依据、查看适用范围、登记结论；未知问题保持待复核。</p></div>`:''}
- ${r.failure_info?.kind==='warmup_convergence'?`<div class="review-note"><button class="primary" data-open-result-review="${esc(r.evidence.batch_id)}" data-review-index="${r.evidence.index}" data-review-name="${esc(d.record_name)}">查看诊断与处理</button><p class="muted">先核对年度诊断依据；确认采用前仍不计入汇总。</p></div>`:''}
+ ${r.failure_info?.kind==='warmup_convergence'?`<div class="review-note"><button class="primary" data-open-result-review="${esc(r.evidence.batch_id)}" data-review-index="${r.evidence.index}" data-review-name="${esc(d.record_name)}">核对预热与接受范围</button><p class="muted">查看预热曲线、分段均值和振幅，再决定整栋全年需求的用途。</p></div>`:''}
  ${['failed','interrupted'].includes(r.status)?`<p><button data-failure-info="${esc(d.id)}" data-failure-index="${r.index}">查看失败原因与处理</button> <a class="button" download="failed-case-${r.index+1}.zip" href="/api/failed-result/download?batch=${esc(d.id)}&index=${r.index}">下载失败诊断</a></p>`:''}
  ${r.failure_info?failureInfoView(r.failure_info):r.error?`<p class="warning">${esc(r.error)}</p>`:''}
  ${!r.accepted&&!r.pending_warnings.length?`<p class="muted">${esc(r.status_label)}；空缺不作为零负荷。</p>`:''}
@@ -145,7 +171,7 @@ function batchRows(d){
 function batchList(d){
  if(S.batchTable==='classes')return `<p class="muted">气候表覆盖全部 30 类，仅汇总已接受的温控结果。自然室温不做跨房间或气候平均。地点范围不是统计误差；面积未知时 MJ/m² 留空。</p><div class="table-wrap" tabindex="0"><table class="table batch-climate-grid"><thead><tr><th>气候类型</th><th>有效 / 所选</th><th class="num">供暖均值 / kWh</th><th class="num">制冷均值 / kWh</th><th class="num">合计均值 / kWh</th><th>合计地点范围 / kWh</th></tr></thead><tbody>${d.classes.map(c=>`<tr><td><button data-batch-climate="${esc(c.climate)}">${esc(c.climate+' · '+c.name)}</button></td><td>${c.valid_sites} / ${c.selected_sites}<small>${c.status==='no_data'?'无数据':c.status==='partial'?'部分地点有效':'所选地点已接受'}</small></td>${['heating','cooling','total'].map(k=>`<td class="num">${format(c[k+'_kWh_mean'],3)}</td>`).join('')}<td>${format(c.total_kWh_min,3)} ～ ${format(c.total_kWh_max,3)}</td></tr>`).join('')}</tbody></table></div>`;
  const rows=batchRows(d);
- return `<p id="batch-result-count" class="muted" aria-live="polite">显示 ${rows.length} / ${d.results.length} 个算例；导出始终包含完整批次。</p>${rows.length?`<p class="muted scroll-hint">窄屏可左右滑动查看完整结果。</p><div class="table-wrap" tabindex="0" aria-label="本批结果，可横向滚动"><table class="table batch-result-grid"><thead><tr><th>地点 / 气候</th><th>模式 / 核验</th><th class="num">供暖 / kWh</th><th class="num">制冷 / kWh</th><th class="num">合计 / kWh</th><th>室温极值 / °C</th><th>明细</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.city)}<small>${esc(r.climate||'未分类')} · ${esc(r.site_kind)} · ${r.step_minutes} min${r.evidence?.original_failure?' · 已并入补算':''}</small></td><td>${esc(modes[r.mode])}<small>${r.days?r.days+' 天':'尚无完整结果'}</small>${batchBadge(r)}</td>${['heating','cooling','total'].map(k=>`<td class="num">${r.loads?format(r.loads[k+'_kWh'],3):'—'}</td>`).join('')}<td>${format(r.temperature_extrema?.min_C,2)} ～ ${format(r.temperature_extrema?.max_C,2)}</td><td><button id="batch-case-${r.index}" data-batch-case="${r.index}">查看明细</button></td></tr>`).join('')}</tbody></table></div>`:'<p class="empty">当前筛选下无结果。未计算地区保留无数据。</p>'}`;
+ return `<p id="batch-result-count" class="muted" aria-live="polite">显示 ${rows.length} / ${d.results.length} 个算例；批次数据包包含全部地点。</p>${rows.length?`<p class="muted scroll-hint">窄屏可左右滑动查看完整结果。</p><div class="table-wrap" tabindex="0" aria-label="本批结果，可横向滚动"><table class="table batch-result-grid"><thead><tr><th>地点 / 气候</th><th>模式 / 核验</th><th class="num">供暖 / kWh</th><th class="num">制冷 / kWh</th><th class="num">合计 / kWh</th><th>室温极值 / °C</th><th>图表与明细</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.city)}<small>${esc(r.climate||'未分类')} · ${esc(r.site_kind)} · ${r.step_minutes} min${r.evidence?.original_failure?' · 已并入补算':''}</small></td><td>${esc(modes[r.mode])}<small>${r.days?r.days+' 天':'尚无完整结果'}</small>${batchBadge(r)}</td>${['heating','cooling','total'].map(k=>`<td class="num">${r.loads?format(r.loads[k+'_kWh'],3):'—'}</td>`).join('')}<td>${format(r.temperature_extrema?.min_C,2)} ～ ${format(r.temperature_extrema?.max_C,2)}</td><td>${siteLoadChartButton(r)}<button id="batch-case-${r.index}" data-batch-case="${r.index}">查看明细</button></td></tr>`).join('')}</tbody></table></div>`:'<p class="empty">当前筛选下无结果。未计算地区保留无数据。</p>'}`;
 }
 function batchResultsView(){
  const d=S.executionResults,c=d.counts,f=S.batchFilter;

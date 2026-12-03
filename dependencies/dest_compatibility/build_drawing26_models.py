@@ -6,6 +6,7 @@ import base64
 import copy
 import csv
 import hashlib
+import io
 import json
 import math
 from pathlib import Path
@@ -33,8 +34,11 @@ def main(source=SOURCE,out=OUT,project_id='Drawing26',city='株洲',weather_path
     d={p.stem:read(p) for p in (SOURCE/'tables').glob('*.json')}
     model=use_current_version(read(OUT/'source-mapped/model.epJSON'))
     conversion=read(OUT/'source-mapped/conversion-audit.json')
+    weather=Path(weather_path) if weather_path is not None else OUT/'weather/CHN_Hunan.Zhuzhou.577800_CSWD.epw'
+    raw_weather=weather.read_bytes()
+    weather_rows=list(csv.reader(io.StringIO(raw_weather.decode('utf-8-sig'),newline='')))
     if weather_path is not None:
-        with Path(weather_path).open(encoding='utf-8-sig',newline='') as f:location=next(csv.reader(f))
+        location=weather_rows[0]
         assert location[0]=='LOCATION'
         model['Site:Location']={city+' EPW location':dict(latitude=float(location[6]),longitude=float(location[7]),time_zone=float(location[8]),elevation=float(location[9]))}
     def add(kind,name,**values):
@@ -186,8 +190,6 @@ def main(source=SOURCE,out=OUT,project_id='Drawing26',city='株洲',weather_path
     for variable in ['Zone Ideal Loads Zone Sensible Heating Energy','Zone Ideal Loads Zone Sensible Cooling Energy']:
         output(variable);output(variable,'Timestep')
     save(OUT/'model-natural.epJSON',natural);save(OUT/'model-controlled.epJSON',model)
-    weather=Path(weather_path) if weather_path is not None else OUT/'weather/CHN_Hunan.Zhuzhou.577800_CSWD.epw'
-    with weather.open(encoding='utf-8-sig',newline='') as f: weather_rows=list(csv.reader(f))
     assert len(weather_rows[8:])==8760
     if weather_path is None:assert weather_rows[0][1]=='Zhuzhou' and weather_rows[0][5]=='577800'
     weather_data=sorted(d['CLIMATE_DATA'],key=lambda r:r['HOUR'])
@@ -196,7 +198,8 @@ def main(source=SOURCE,out=OUT,project_id='Drawing26',city='株洲',weather_path
            'converted_rooms':conversion['rooms'],'rooms':room_audit,'middle_plane_openings':opening_checks,'interzone_wall_pairs':pair_count//2,
            'geometry_vertices_modified':False,'source_physical_opening_check':read(OUT/'conversion/physical-opening-check.json'),
            'lighting':lighting,'ground':ground,'soil_assumptions':soil,'soil_measured':False,
-           'weather':{'file':str(weather.relative_to(OUT)).replace('\\','/'),'sha256':sha(weather),'header':weather_rows[0],
+           'weather':{'file':(weather.relative_to(OUT) if weather.is_relative_to(OUT) else weather.resolve()).as_posix(),
+                      'sha256':hashlib.sha256(raw_weather).hexdigest(),'header':weather_rows[0],
                       'source_url':weather_source_url or 'https://energyplus-weather.s3.amazonaws.com/asia_wmo_region_2/CHN/CHN_Hunan.Zhuzhou.577800_CSWD/CHN_Hunan.Zhuzhou.577800_CSWD.zip',
                       'hours':8760,'source_drybulb_mean_abs_difference_C':sum(abs(x) for x in dry_differences)/8760,
                       'source_drybulb_max_abs_difference_C':max(abs(x) for x in dry_differences)},

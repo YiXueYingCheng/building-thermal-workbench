@@ -1,6 +1,7 @@
 """Loopback-only research workspace; execution uses a separate persistent queue."""
 from __future__ import annotations
 import output_storage
+import sqlite3
 import argparse
 import json
 import os
@@ -20,11 +21,11 @@ class WorkbenchHTTPServer(ThreadingHTTPServer):
 from urllib.parse import urlparse, unquote, parse_qs
 from foundation import ROOT, config, read_json, loads, write_json, now, owned, sha
 from manage import current, persist_building_source
-from record_store import Store, Conflict
+from record_store import Store, Conflict, MissingResource
 import planner
 from contracts import differences
 from input_pipeline import build_bundle
-from input_preparation_jobs import Jobs as InputJobs
+from input_preparation_jobs import Jobs as InputJobs, PreparationBusy
 from preparation_gate import slot as preparation_slot
 from execution_queue import Queue,ensure_worker
 import preparation_recovery
@@ -32,7 +33,7 @@ import resources
 import comparison_results
 import comparison_library
 import navigation_cache
-from recent_batch_views import RecentBatches, RecentComparisons
+from recent_batch_views import RecentBatches, RecentComparisons, ResultChanged
 import storage_management
 import result_storage
 import result_availability
@@ -88,6 +89,8 @@ import group_candidates
 import theme_groups
 import pair_evidence
 from research_execution import Runs as SetRuns
+from panel_service import OBSERVE, PREFIX, PanelService
+from panel_status import Observations
 
 def summary(record):
     f=record['factors']
@@ -95,10 +98,20 @@ def summary(record):
         building=f['building']['name'],building_id=f['building']['id'],site_count=len(f['scope']['site_ids']),step_minutes=record['numerics']['step_minutes'],
         mode=f['condition']['operation']['mode'],adapter=record['provenance']['adapter'])
 
+API_VERSION = 1
+
+
 def make_server(root=ROOT,port=None,start_workers=False):
     root=Path(root).resolve()
     recovery_copy=(root/'.recovery-copy.json').exists()
     if recovery_copy and start_workers:raise ValueError('这是隔离恢复副本，禁止启动调度；请先完成路径与外置依赖恢复核对。')
+    def shared_state():
+        import shared_dispatch
+        try:
+            return shared_dispatch.status(root)
+        except (OSError, ValueError, sqlite3.Error) as error:
+            return dict(enabled=True, unavailable=True, message=str(error))
+
     cfg=config(root)
     if cfg['initialization']=='new_workspace':
         from workspace_setup import initialize
@@ -135,18 +148,47 @@ def make_server(root=ROOT,port=None,start_workers=False):
     recent_availability=result_availability.RecentAvailability(root,limit=24)
     from regional_previews import RegionalPreviews
     regional_previews=RegionalPreviews(root)
+    panel=PanelService(root,queue,Observations(root,queue,input_jobs,inspections,daily_inspections,
+                       result_reviews,bulk_reviews,set_runs),start_workers,version)
+
+    def record_revision(ident,value):
+        # Query parameters are text. Preserve opaque catalog revisions, including
+        # numeric-looking strings, while restoring integer versions for saved drafts.
+        if value is not None and value.isascii() and value.isdigit():
+            if not isinstance(catalog['records'].get(ident,{}).get('revision'),str):
+                return int(value)
+        return value
+
+    def worker_startup(preview_message='此服务以预览模式启动；请启动带计算后台的工作台。'):
+        if not start_workers:
+            return dict(ready=False,error=preview_message,error_code='execution_disabled',retryable=False)
+        try:
+            status=ensure_worker(root)
+        except OSError as error:
+            status=dict(ready=False,error=str(error))
+        if not status['ready']:
+            return dict(status,error_code='startup_unavailable',retryable=True)
+        return status
+
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
             super().setup()
             self.connection.settimeout(15)
 
         def log_message(self,format,*args):
+            if urlparse(self.path).path in OBSERVE:
+                return
             print(now(),format%args,flush=True)
 
         def safe_host(self):
             return self.headers.get('Host') in {f'127.0.0.1:{self.server.server_port}',f'localhost:{self.server.server_port}'}
 
         def send(self,status,value,mime='application/json; charset=utf-8'):
+            if getattr(self,'panel_issue_key',None):
+                if status < 300 or status in (400,409) or status >= 500:
+                    panel.notice(self.panel_issue_key, value.get('error') if isinstance(value,dict) and status >= 400 else None,
+                                 urlparse(self.path).path,http_status=status,
+                                 error_code=value.get('error_code') if isinstance(value,dict) else None)
             data=json.dumps(value,ensure_ascii=False,allow_nan=False).encode('utf-8') if mime.startswith('application/json') else value
             self.send_headers(status,mime,len(data))
             self.wfile.write(data)
@@ -160,15 +202,22 @@ def make_server(root=ROOT,port=None,start_workers=False):
             self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
             self.end_headers()
 
-        def error(self,status,message):self.send(status,dict(error=message))
+        def error(self,status,message,code,*,retryable=False,**context):
+            self.send(status,dict(error=message,error_code=code,retryable=retryable,**context))
 
         def do_GET(self):
+            route=unquote(urlparse(self.path).path)
             try:
-                with storage_requests.enter():return self._do_GET()
-            except ValueError as e:return self.error(409,str(e))
+                if route==PREFIX+'status':
+                    if not self.safe_host() or not panel.authorized(self.headers):
+                        return self.error(403,'请从当前工作区的控制面板读取。','panel_unauthorized')
+                    return self.send(200,dict(panel.snapshot(),shared_dispatch=shared_state()))
+                if route=='/api/health':return self._do_GET()
+                with panel.request(route),storage_requests.enter():return self._do_GET()
+            except ValueError as e:return self.error(409,str(e),'request_conflict')
 
         def _do_GET(self):
-            if not self.safe_host():return self.error(403,'访问主机不受支持。')
+            if not self.safe_host():return self.error(403,'访问主机不受支持。','host_not_allowed')
             url=urlparse(self.path);route=unquote(url.path);query=parse_qs(url.query)
             try:
                 if route in ('/bulk-result-review.js','/output-resolution.js','/result-series.js','/drawing-wall-scope.js','/recent-views.js','/wall-input-view.js'):
@@ -178,7 +227,7 @@ def make_server(root=ROOT,port=None,start_workers=False):
                 if route=='/api/result-timeline/series':
                     return self.send(200,result_timeline.series(root,query.get('batch',[''])[0],int(query.get('index',['-1'])[0]),int(query.get('variable',['0'])[0]),query.get('start',[''])[0],query.get('end',[''])[0]))
                 if route=='/summary-retention.js':return self.send(200,(root/'static/summary-retention.js').read_bytes(),'text/javascript; charset=utf-8')
-                if route in ('/result-timeline.js','/result-timeline.css','/stack-response.js','/stack-response.css','/spectral-response.js','/spectral-response.css','/response-tools.js','/wall-observations.js','/wall-switches.js','/probe-transfer.js'):
+                if route in ('/result-timeline.js','/site-load-chart.js','/result-timeline.css','/stack-response.js','/stack-response.css','/spectral-response.js','/spectral-response.css','/response-tools.js','/wall-observations.js','/wall-switches.js','/probe-transfer.js'):
                     return self.send(200,(root/'static'/route[1:]).read_bytes(),'text/javascript; charset=utf-8' if route.endswith('.js') else 'text/css; charset=utf-8')
                 if route in ('/api/failed-result','/api/failed-result/download'):
                     from failed_result_diagnostics import collect
@@ -207,14 +256,20 @@ def make_server(root=ROOT,port=None,start_workers=False):
                 if route=='/api/plan-deletion/history':return self.send(200,plan_deletion.history(root))
                 if route=='/api/storage-management/history':return self.send(200,storage_management.history(root))
                 if route=='/api/storage-management/result-impact':return self.send(200,result_storage.inspect(root,parse_qs(urlparse(self.path).query).get('attempt',[''])[0]))
-                if route=='/api/input-preparations/latest':return self.send(200,input_jobs.latest(query.get('id',[''])[0],int(query.get('revision',['0'])[0]),query.get('kind',[None])[0],query.get('prefer_active',['0'])[0]=='1'))
+                if route=='/api/input-preparations/latest':
+                    ident=query.get('id',[''])[0]
+                    revision=record_revision(ident,query.get('revision',[None])[0])
+                    return self.send(200,input_jobs.latest(ident,revision,query.get('kind',[None])[0],query.get('prefer_active',['0'])[0]=='1'))
                 match=re.fullmatch(r'/api/input-preparations/(job_[a-f0-9]{32})',route)
                 if match:return self.send(200,input_jobs.get(match[1]))
                 match=re.fullmatch(r'/api/input-inspection/(inputs_[a-f0-9]{32})/cases/(\d+)',route)
                 if match:return self.send(200,input_inspection.case_detail(root,match[1],int(match[2]),store))
                 match=re.fullmatch(r'/api/input-inspection/(inputs_[a-f0-9]{32})/wall-model(?:/(\d+))?',route)
                 if match:
-                    expected=dict(id=query['record'][0],revision=int(query['revision'][0]))
+                    if 'record' not in query or 'revision' not in query:
+                        return self.error(400,'请指定逐墙核对的方案编号和版本。','missing_parameter')
+                    ident=query['record'][0]
+                    expected=dict(id=ident,revision=record_revision(ident,query['revision'][0]))
                     index=int(match[2]) if match[2] is not None else None
                     return self.send(200,input_inspection.wall_model(root,match[1],index,store,expected))
                 if route=='/navigation-experience.js':return self.send(200,(root/'static/navigation-experience.js').read_bytes(),'text/javascript; charset=utf-8')
@@ -300,6 +355,8 @@ def make_server(root=ROOT,port=None,start_workers=False):
                 if match:return self.send(200,accdb_import.status(root,match[1]))
                 if route=='/comparison-library.js':return self.send(200,(root/'static/comparison-library.js').read_bytes(),'text/javascript; charset=utf-8')
                 if route=='/comparison-months.js':return self.send(200,(root/'static/comparison-months.js').read_bytes(),'text/javascript; charset=utf-8')
+                if route in ('/material-estimate.js','/material-estimate-sites.js','/estimate-map.js'):
+                    return self.send(200,(root/'static'/route[1:]).read_bytes(),'text/javascript; charset=utf-8')
                 if route=='/version-history.js':return self.send(200,(root/'static/version-history.js').read_bytes(),'text/javascript; charset=utf-8')
                 if route=='/input-review.js':return self.send(200,(root/'static/input-review.js').read_bytes(),'text/javascript; charset=utf-8')
                 if route=='/export-history.js':return self.send(200,(root/'static/export-history.js').read_bytes(),'text/javascript; charset=utf-8')
@@ -351,8 +408,7 @@ def make_server(root=ROOT,port=None,start_workers=False):
                 if route=='/condition-viewer.js':return self.send(200,(root/'static/condition-viewer.js').read_bytes(),'text/javascript; charset=utf-8')
                 match=re.fullmatch(r'/api/building-geometry/([^/]+)',route)
                 if match:
-                    revision=query.get('revision',[None])[0]
-                    if revision and revision.isdigit():revision=int(revision)
+                    revision=record_revision(match[1],query.get('revision',[None])[0])
                     return self.send(200,navigation_cache.geometry(store.get(match[1],revision),catalog,root))
                 if route=='/api/source-overview':return self.send(200,navigation_lists.sources(catalog,store,root))
                 if route=='/configuration-ui.js':return self.send(200,(root/'static/configuration-ui.js').read_bytes(),'text/javascript; charset=utf-8')
@@ -361,8 +417,7 @@ def make_server(root=ROOT,port=None,start_workers=False):
                     kind=route.removeprefix('/api/components/');return self.send(200,Library(root).all(kind))
                 match=re.fullmatch(r'/api/configuration/([^/]+)',route)
                 if match:
-                    revision=query.get('revision',[None])[0]
-                    if revision and revision.isdigit():revision=int(revision)
+                    revision=record_revision(match[1],query.get('revision',[None])[0])
                     return self.send(200,building_configuration.preview(store.get(match[1],revision),catalog,root))
                 if route=='/schedules-ui.js':return self.send(200,(root/'static/schedules-ui.js').read_bytes(),'text/javascript; charset=utf-8')
                 if route=='/daily-library.js':return self.send(200,(root/'static/daily-library.js').read_bytes(),'text/javascript; charset=utf-8')
@@ -395,16 +450,16 @@ def make_server(root=ROOT,port=None,start_workers=False):
                 if route.startswith('/api/workspace-docs/'):
                     docs={'todos':'规划/平台改进回顾与汇总待办_20261106.md','maintenance':'规划/当前能力与维护入口.md','readme':'README.md','recovery':'规划/存储与恢复操作说明.md','weather':'规划/新气象导入与来源更新_20261107.md','component-updates':'规划/建筑配置与材料来源更新_20261107.md','source-recovery':'规划/来源核对与缺失文件恢复_20261107.md','source-locations':'规划/来源位置登记与输入衔接_20261107.md','building-reuse':'../docs/ROOM_CONFIGURATION_REUSE.md','ordinary-materials':'规划/五层建筑ECA固定应用与构造核对_20261107.md'}
                     docs.update({'storage-management':'../docs/STORAGE_MANAGEMENT.md','workflow-management':'../docs/WORKFLOW_MANAGEMENT.md','public-examples':'../examples/README.md','public-install':'../docs/INSTALL.md','public-weather':'../examples/weather/来源说明.md','reference-materials':'../docs/REFERENCE_LIBRARY_AND_MATERIALS.md','material-semantics':'../docs/MATERIAL_INPUTS.md','material-agent':'../docs/MATERIAL_AGENT_API.md'})
-                    docs['result-timeline']='../docs/RESULT_TIMELINE.md'
+                    docs.update({'result-timeline':'../docs/RESULT_TIMELINE.md','user-guide':'../docs/USER_GUIDE.md','agent-guide':'../docs/AGENT_GUIDE.md'})
                     name=docs.get(route.removeprefix('/api/workspace-docs/'))
-                    if not name:return self.error(404,'没有该说明文件。')
+                    if not name:return self.error(404,'没有该说明文件。','doc_not_found')
                     if not (root/name).is_file() and name.startswith('../docs/'):
                         name='docs/'+Path(name).name
                     if not (root/name).is_file() and name.startswith('../examples/'):
                         name='assets/reference-library/'+name[3:]
-                    if not (root/name).is_file():return self.error(404,'当前公开包不包含该历史说明，请查看工作区说明。')
+                    if not (root/name).is_file():return self.error(404,'当前公开包不包含该历史说明，请查看工作区说明。','doc_not_found')
                     return self.send(200,(root/name).read_bytes(),'text/plain; charset=utf-8')
-                if route=='/api/health':return self.send(200,dict(version=version,root=str(root),phase='unified_execution',execution_enabled=start_workers,pid=os.getpid()))
+                if route=='/api/health':return self.send(200,dict(version=version,api_version=API_VERSION,root=str(root),phase='unified_execution',execution_enabled=start_workers,pid=os.getpid()))
                 if route=='/api/comparison-map':return self.send(200,result_exports.map_assets(root))
                 if route=='/api/origin-environment':
                     from runtime_settings import origin_environment
@@ -419,7 +474,7 @@ def make_server(root=ROOT,port=None,start_workers=False):
                 match=re.fullmatch(r'/api/batch-exports/(batch_export_[a-f0-9]{32})/([^/]+)',route)
                 if match:
                     folder,receipt=batch_results.load_export(match[1],root);name=match[2]
-                    if name not in receipt['files'] and name!='receipt.json':return self.error(404,'没有该导出文件。')
+                    if name not in receipt['files'] and name!='receipt.json':return self.error(404,'没有该导出文件。','export_not_found')
                     mime={'.json':'application/json; charset=utf-8','.csv':'text/csv; charset=utf-8','.txt':'text/plain; charset=utf-8','.zip':'application/zip'}.get(Path(name).suffix,'application/octet-stream')
                     with (folder/name).open('rb') as stream:
                         self.send_headers(200,mime,os.fstat(stream.fileno()).st_size)
@@ -433,22 +488,23 @@ def make_server(root=ROOT,port=None,start_workers=False):
                     project,receipt=project_file(root,match[1])
                     if match[2]=='OriginMap.zip' and receipt.get('package_sha256'):
                         archive=project.with_name(match[2])
-                        if sha(archive)!=receipt['package_sha256']:return self.error(409,'工程包校验未通过。')
+                        if sha(archive)!=receipt['package_sha256']:return self.error(409,'工程包校验未通过。','checksum_mismatch')
                         with archive.open('rb') as stream:
                             self.send_headers(200,'application/zip',os.fstat(stream.fileno()).st_size)
                             shutil.copyfileobj(stream,self.wfile,1024*1024)
                         return
-                    if project.name!=match[2]:return self.error(404,'工程样式不匹配。')
+                    if project.name!=match[2]:return self.error(404,'工程样式不匹配。','export_style_mismatch')
                     return self.send(200,project.read_bytes(),'application/octet-stream')
                 match=re.fullmatch(r'/api/comparison-exports/(comparison_export_[a-f0-9]{32})/([^/]+)',route)
                 if match:
                     folder,receipt=result_exports.load_export(match[1],root);name=match[2]
-                    if name not in receipt['files'] and name!='receipt.json':return self.error(404,'没有该导出文件。')
+                    if name not in receipt['files'] and name!='receipt.json':return self.error(404,'没有该导出文件。','export_not_found')
                     mime={'.json':'application/json; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.pdf':'application/pdf','.csv':'text/csv; charset=utf-8','.txt':'text/plain; charset=utf-8','.zip':'application/zip'}.get(Path(name).suffix,'application/octet-stream')
                     return self.send(200,read_json(folder/name) if name.endswith('.json') else (folder/name).read_bytes(),mime)
                 if route=='/api/output-storage':return self.send(200,output_storage.status(root))
                 if route=='/api/execution':
                     state=navigation_cache.queue_state(queue,root);state['machine']=resources.snapshot(root);state['dispatch_enabled']=start_workers
+                    state['shared_dispatch']=shared_state()
                     state['cpu_budget']=resources.cpu_budget.admission(state['resources'],state['machine'],[])
                     return self.send(200,state)
                 if route=='/api/execution/validation':
@@ -472,8 +528,8 @@ def make_server(root=ROOT,port=None,start_workers=False):
                     from version_notes import get as get_note
                     revision=query.get('revision',[None])[0]
                     if revision is None:raise ValueError('请指定保存版本。')
-                    if revision.isdigit():revision=int(revision)
-                    return self.send(200,get_note(store,route.removeprefix('/api/version-notes/'),revision))
+                    ident=route.removeprefix('/api/version-notes/')
+                    return self.send(200,get_note(store,ident,record_revision(ident,revision)))
                 if route=='/api/bootstrap':
                     from region_plan_derivation import daily_navigation,plan_origins
                     from material_types import support_paths
@@ -500,11 +556,11 @@ def make_server(root=ROOT,port=None,start_workers=False):
                 if match:
                     revision=query.get('revision',[None])[0]
                     if not revision:raise ValueError('请指定已保存的方案版本。')
-                    if revision.isdigit():revision=int(revision)
+                    revision=record_revision(match[1],revision)
                     return self.send(200,navigation_cache.activity(store.get(match[1],revision),catalog,store,root))
                 if route.startswith('/api/records/'):
-                    ident=route.removeprefix('/api/records/');revision=query.get('revision',[None])[0]
-                    if revision and revision.isdigit():revision=int(revision)
+                    ident=route.removeprefix('/api/records/')
+                    revision=record_revision(ident,query.get('revision',[None])[0])
                     return self.send(200,store.get(ident,revision))
                 if route.startswith('/api/history/'):
                     return self.send(200,store.history(route.removeprefix('/api/history/')))
@@ -514,38 +570,50 @@ def make_server(root=ROOT,port=None,start_workers=False):
                     if not catalog['global_bundle'].get('historical'):raise ValueError('此工作区没有原平台历史结果，请从结果索引查看本工作区计算。')
                     d=catalog['global_bundle']['historical']['dataset']
                     return self.send(200,{k:d[k] for k in ('label','created','minutes','conditioned_area_m2','energy_basis','note','sites','classes')})
-                return self.error(404,'没有该入口。')
-            except (KeyError,FileNotFoundError) as error:return self.error(404,str(error))
-            except (ValueError,TypeError) as error:return self.error(400,str(error))
+                return self.error(404,'没有该入口。','route_not_found')
+            except Conflict as error:return self.error(409,str(error),'version_conflict')
+            except preparation_recovery.InvalidInputBundle as error:return self.error(409,str(error),'input_bundle_invalid')
+            except (KeyError,FileNotFoundError) as error:return self.error(404,str(error),'resource_not_found')
+            except ResultChanged as error:return self.error(400,str(error),'result_changed',retryable=True)
+            except (ValueError,TypeError) as error:return self.error(400,str(error),'invalid_request')
             except Exception:
-                traceback.print_exc();return self.error(500,'读取失败，请查看新工作区服务日志。')
+                traceback.print_exc();return self.error(500,'读取失败，请查看新工作区服务日志。','server_error')
 
         def do_POST(self):
+            route=unquote(urlparse(self.path).path)
             try:
+                if route in (PREFIX+'stop',PREFIX+'cancel'):
+                    if not self.safe_host() or not panel.authorized(self.headers):
+                        return self.error(403,'请从当前工作区的控制面板操作。','panel_unauthorized')
+                    return self.send(200,panel.command(route.rsplit('/',1)[1]))
                 exclusive=unquote(urlparse(self.path).path) in ('/api/storage-management/execute','/api/storage-management/result-execute','/api/storage-management/retention-execute','/api/plan-deletion/execute','/api/study-relations/remove')
-                with storage_requests.enter(exclusive):return self._do_POST()
-            except ValueError as e:return self.error(409,str(e))
+                with panel.request(route),storage_requests.enter(exclusive):return self._do_POST()
+            except ValueError as e:return self.error(409,str(e),'request_conflict')
 
         def _do_POST(self):
             nonlocal catalog,store
-            if not self.safe_host():return self.error(403,'访问主机不受支持。')
+            if not self.safe_host():return self.error(403,'访问主机不受支持。','host_not_allowed')
             try:
                 length=int(self.headers.get('Content-Length','0'))
                 # National calendar snapshots currently exceed 7 MiB. Keep a
                 # finite bound while accepting saved inputs and edited copies.
-                if not 0<length<=32*1024*1024:return self.error(413,'请求内容为空或超过 32 MiB，请缩小本次内容后重试。')
+                if not 0<length<=32*1024*1024:return self.error(413,'请求内容为空或超过 32 MiB，请缩小本次内容后重试。','invalid_payload_size')
                 raw=self.rfile.read(length)
-            except (ValueError,OSError):return self.error(400,'请求内容未能完整读取。')
+            except (ValueError,OSError):return self.error(400,'请求内容未能完整读取。','body_unreadable')
             origin=self.headers.get('Origin')
             if origin is not None and origin not in {f'http://127.0.0.1:{self.server.server_port}',f'http://localhost:{self.server.server_port}'}:
-                return self.error(403,'该请求不是来自本地工作区。')
-            if self.headers.get('X-Workbench-Token')!=token:return self.error(403,'请从本工作区页面提交。')
+                return self.error(403,'该请求不是来自本地工作区。','origin_not_allowed')
+            if self.headers.get('X-Workbench-Token')!=token:return self.error(403,'请从本工作区页面提交。','token_invalid',retryable=True)
             try:
                 body=loads(raw.decode('utf-8'))
                 if not isinstance(body,dict):raise ValueError('请求应为对象。')
                 route=unquote(urlparse(self.path).path)
+                from foundation import digest
+                self.panel_issue_key=digest([route,{k:body[k] for k in ('id','revision','batch','index','review_id','path','action') if k in body}])
                 if recovery_copy and route not in ('/api/calculation-budget','/api/capabilities','/api/preview','/api/research-input-notes'):
-                    return self.error(403,'隔离恢复副本仅供核对，不提交计算或修改数据。')
+                    return self.error(403,'隔离恢复副本仅供核对，不提交计算或修改数据。','recovery_readonly')
+                if route=='/api/agent-notices':
+                    return self.send(200,panel.agent_notice(body))
                 if route=='/api/study-relations/preview':
                     return self.send(200,study_relations.preview(root,body['kind'],body['id']))
                 if route=='/api/study-relations/remove':
@@ -655,7 +723,7 @@ def make_server(root=ROOT,port=None,start_workers=False):
                 if route in ('/api/batch-export','/api/batch-export/options'):
                     result=batch_results.build(body['id'],catalog,root)
                     if body.get('expected_dataset_sha256')!=result['dataset_sha256']:
-                        return self.error(409,'批次结果已有变化，请刷新本批结果后再导出。')
+                        return self.error(409,'批次结果已有变化，请刷新本批结果后再导出。','result_changed',retryable=True)
                     if route.endswith('/options'):
                         from batch_timeseries import inspect
                         return self.send(200,inspect(result,root))
@@ -700,16 +768,19 @@ def make_server(root=ROOT,port=None,start_workers=False):
                     if not all(isinstance(x,str) and x for x in scope):raise ValueError('请选择比较及双方结果来源。')
                     result=recent_comparisons.get(scope,catalog)['summary']
                     if result['dataset_sha256']!=body.get('expected_dataset_sha256'):
-                        return self.error(409,'结果已有变化，请重新读取配对结果。')
-                    return self.send(200,dict(png=regional_previews.image(result,body.get('map_view'))))
+                        return self.error(409,'结果已有变化，请重新读取配对结果。','result_changed',retryable=True)
+                    from estimate_maps import map_view
+                    return self.send(200,dict(png=regional_previews.image(result,map_view(body.get('map_view'),result,store))))
                 if route in ('/api/comparison-export','/api/comparison-origin'):
                     result=comparison_results.build(body['id'],body['left_source'],body['right_source'],body['mode'],catalog,root)
                     if body.get('expected_dataset_sha256')!=result['dataset_sha256']:
-                        return self.error(409,'结果已有变化，请重新读取配对结果后再导出。')
+                        return self.error(409,'结果已有变化，请重新读取配对结果后再导出。','result_changed',retryable=True)
+                    from estimate_maps import map_view
+                    view=map_view(body.get('map_view'),result,store)
                     if route=='/api/comparison-origin':
                         from origin_exports import export as export_origin
-                        return self.send(201,export_origin(result,root,body.get('map_view')))
-                    return self.send(201,result_exports.export(result,root,body.get('map_view')))
+                        return self.send(201,export_origin(result,root,view))
+                    return self.send(201,result_exports.export(result,root,view))
                 if route=='/api/version-notes':
                     from version_notes import save as save_note
                     return self.send(200,save_note(store,body['id'],body['revision'],body['note'],body['expected_generation']))
@@ -831,7 +902,7 @@ def make_server(root=ROOT,port=None,start_workers=False):
                     return self.send(201,Library(root).save(kind,body['name'],content,body.get('parent'),example_origin=body.get('example_origin')))
                 if route=='/api/capabilities':
                     record=store.draft_payload(store.get(body['id'],body['revision']),body.get('changes',{}))
-                    return self.send(200,capability_summary.describe(record,catalog))
+                    return self.send(200,dict(capability_summary.describe(record,catalog),check_stage='settings',model_input_verified=False))
                 if route=='/api/plan-workflow':
                     saved=store.get(body['id'],body['revision'])
                     record=store.draft_payload(saved,body.get('changes',{}))
@@ -940,8 +1011,20 @@ def make_server(root=ROOT,port=None,start_workers=False):
                 if route=='/api/execution/prepare':
                     with preparation_slot(root):result=preparation_recovery.prepare(root,body['bundle_id'],store,body.get('record'),body.get('separate_from'),body.get('output_contract','monthly_period_v1'))
                     return self.send(200 if result['preparation_reused'] else 201,result)
+                if route=='/api/execution/shared-limit':
+                    import shared_dispatch
+                    if not start_workers:
+                        return self.error(409,'请从已启用计算的工作区修改共享上限。','execution_disabled')
+                    if type(body['expected']) is not int:
+                        raise ValueError('请刷新共享上限后再应用。')
+                    try:
+                        state=shared_dispatch.set_limit(root,body['limit'],expected=body['expected'])
+                    except (OSError,sqlite3.Error):
+                        return self.error(503,'暂时无法写入共享计算目录，请核对该目录后重试。','shared_dispatch_unavailable',retryable=True)
+                    return self.send(200,state)
                 if route=='/api/execution/resources':return self.send(200,queue.set_policy(body))
                 if route=='/api/output-storage/register':return self.send(201,output_storage.register(body.get('path'),body.get('label'),root))
+                if route=='/api/output-storage/reuse':return self.send(200,output_storage.register(body.get('path'),body.get('label'),root,reuse=True))
                 if route=='/api/output-storage/select':return self.send(200,output_storage.select(body['id'],root))
                 if route=='/api/output-storage/check':return self.send(200,output_storage.capture(body['id'],root,True))
                 if route=='/api/output-storage/browse':
@@ -950,36 +1033,35 @@ def make_server(root=ROOT,port=None,start_workers=False):
                 if route=='/api/site-recalculation/submit':
                     from site_recalculation import submit
                     result=submit(queue,body['parent'],body['index'],body['attempt'],body['step_minutes'],body.get('purpose','recovery'))
-                    result['startup']=ensure_worker(root) if start_workers else dict(ready=False,error='此服务以预览模式启动；请启动带计算后台的工作台。')
+                    result['startup']=worker_startup()
                     return self.send(201,result)
                 if route=='/api/site-recalculation/adopt':
                     from site_recalculation import adopt
                     return self.send(200,adopt(queue,body['parent'],body['index'],body['child'],body['result_sha256']))
                 if route=='/api/execution/submit':
                     result=queue.submit(body['review_id'],body['plan_sha256'],body.get('destination'))
-                    if not start_workers:result['startup']=dict(ready=False,error='此服务以预览模式启动；请启动带计算后台的工作台。')
-                    elif not result['reused_submission']:result['startup']=ensure_worker(root)
+                    if not start_workers or not result['reused_submission']:result['startup']=worker_startup()
                     return self.send(201,result)
                 if route=='/api/execution/control':
                     # Finish worker interruption recovery BEFORE applying the user's
                     # per-batch resume/retry, otherwise recovery can pause it again.
                     if start_workers and body['action'] in ('resume','retry'):
-                        startup=ensure_worker(root)
-                        if not startup['ready']:return self.error(503,startup['error'])
+                        startup=worker_startup()
+                        if not startup['ready']:return self.error(503,startup['error'],startup['error_code'],retryable=startup['retryable'])
                     result=queue.control(body['id'],body['action'])
                     return self.send(200,result)
                 if route=='/api/execution/job-control':
                     action=body['action']
                     if action=='force_one' and (body.get('confirmed') is not True or body.get('risk_acknowledged') is not True):
-                        return self.error(400,'请先阅读风险、勾选已充分了解可能后果，再确认强制启动。')
+                        return self.error(400,'请先阅读风险、勾选已充分了解可能后果，再确认强制启动。','confirmation_required')
                     if action=='force_one' and not start_workers:
-                        return self.error(409,'此服务以预览模式启动，无法派发独占任务。请启用计算后台后再申请。')
+                        return self.error(409,'此服务以预览模式启动，无法派发独占任务。请启用计算后台后再申请。','execution_disabled')
                     if start_workers and action in ('force_one','requeue_cancelled'):
-                        startup=ensure_worker(root)
-                        if not startup['ready']:return self.error(503,startup['error'])
+                        startup=worker_startup()
+                        if not startup['ready']:return self.error(503,startup['error'],startup['error_code'],retryable=startup['retryable'])
                     return self.send(200,queue.control_job(body['id'],body['index'],action))
                 if route=='/api/execution/wake':
-                    result=ensure_worker(root) if start_workers else dict(ready=False,error='此隔离界面未启用计算后台。')
+                    result=worker_startup('此隔离界面未启用计算后台。')
                     return self.send(200,dict(requested=True,**result))
                 if route=='/api/comparisons':
                     result=store.save_comparison(body['name'],body['left'],body['right'],body['metric'])
@@ -989,17 +1071,27 @@ def make_server(root=ROOT,port=None,start_workers=False):
                     result=verify_catalog(catalog)
                     write_json(root/'verification/acceptance.json',result,root)
                     return self.send(200,result)
-                return self.error(404,'该阶段没有此操作入口。')
-            except Conflict as error:return self.error(409,str(error))
-            except KeyError as error:return self.error(400,'缺少有效参数：'+str(error))
-            except (ValueError,TypeError,AttributeError) as error:return self.error(400,str(error))
+                return self.error(404,'该阶段没有此操作入口。','stage_action_unsupported')
+            except PreparationBusy as error:
+                return self.error(400,str(error),'preparation_busy',retryable=True,active_job_id=error.job_id)
+            except Conflict as error:return self.error(409,str(error),'version_conflict')
+            except MissingResource as error:return self.error(404,str(error),'resource_not_found')
+            except preparation_recovery.InvalidInputBundle as error:return self.error(409,str(error),'input_bundle_invalid')
+            except KeyError as error:return self.error(400,'缺少有效参数：'+str(error),'missing_parameter')
+            except ResultChanged as error:return self.error(400,str(error),'result_changed',retryable=True)
+            except (ValueError,TypeError,AttributeError) as error:return self.error(400,str(error),'invalid_request')
             except Exception:
                 traceback.print_exc()
                 if urlparse(self.path).path=='/api/preview':
-                    return self.error(500,'算例范围核对失败。可以重试；若再次失败，请查看工作区服务日志。')
-                return self.error(500,'工作区未能完成这次操作。请查看服务日志及当前记录。')
+                    return self.error(500,'算例范围核对失败。可以重试；若再次失败，请查看工作区服务日志。','server_error')
+                return self.error(500,'工作区未能完成这次操作。请查看服务日志及当前记录。','server_error')
     server=WorkbenchHTTPServer(('127.0.0.1',port),Handler)
     server.daemon_threads=True
+    try:panel.attach(server)
+    except Exception:
+        panel.close();server.server_close()
+        raise
+    server.panel=panel
     if start_workers:
         observer=disk_sampling.Sampler(root)
         try:observer.start()
@@ -1007,7 +1099,9 @@ def make_server(root=ROOT,port=None,start_workers=False):
     server.disk_observer=observer
     close_server=server.server_close
     def close_with_inspections():
-        inspections.close();daily_inspections.close();input_jobs.close();bulk_reviews.close();result_reviews.close();set_runs.close();close_server()
+        try:
+            inspections.close();daily_inspections.close();input_jobs.close();bulk_reviews.close();result_reviews.close();set_runs.close();close_server()
+        finally:panel.close()
     server.server_close=close_with_inspections
     return server
 

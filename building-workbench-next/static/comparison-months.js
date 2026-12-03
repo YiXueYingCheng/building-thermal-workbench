@@ -97,6 +97,8 @@ function commonMonthView(d){
  <p class="cm-amount">${change.note}</p></div>${monthProfile(site)}</div>`:`<p class="cm-note">${month.month}月1日—${month.month}月${month.days}日 · 没有可配对地点</p>`}
  ${site?`<div id="cm-daily">${monthDailyView(monthDailyState(d,month,site))}</div>`:''}
  ${periods}<p class="cm-note">${monthContext(scope,month.month)}</p>
+ ${site?materialEstimateView(d,site,month):''}
+ ${estimateSitesView(d,month)}
  <div class="cm-foot"><details class="cm-details"${open?' open':''}><summary>地点明细 <small>${month.paired_sites} / ${month.sites.length} 个地点配对</small></summary>${monthTable(month)}</details>
  <div class="cm-downloads"><button data-common-month-export="csv">导出明细 CSV</button>${site?'<button data-common-month-export="svg">下载负荷图 SVG</button>':''}</div></div></section>`;
 }

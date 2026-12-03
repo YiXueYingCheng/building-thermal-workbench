@@ -6,7 +6,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 
-from execution_inputs import code_hashes, load_review, public, stage_observer
+from execution_inputs import code_hashes, configure_warmup_record, load_review, public, stage_observer
 from execution_results import COOL, HEAT
 from foundation import digest, now, owned, read_json, sha, write_json
 from history_locations import engine_location, input_path
@@ -88,6 +88,8 @@ def add_outputs(model,fields,specs):
 def prepare(root,body,detail,folder,record,original,case,fields,specs):
     load_review(root,original['id'],sha(folder/'plan.json'),historical=True,only_index=case['index'])
     model=frozen_model(folder,case)
+    if case.get('warmup_observer'):
+        case=dict(case,warmup_observer=configure_warmup_record(model))
     add_outputs(model,fields,specs)
     engine,files=engine_location(root,original)
     rebound={p:str(input_path(root,p,h)) for p,h in case['dependencies'].items()}

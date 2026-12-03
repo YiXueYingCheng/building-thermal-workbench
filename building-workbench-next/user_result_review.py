@@ -78,9 +78,17 @@ def prepare_decision(root,ident,report,job,decision):
     _,j,raw=target(root,job['batch'],job['index'])
     # Idempotent retry never overwrites the evidence of an adopted result.
     if j['status']=='passed' and raw.get('scientific_review',{}).get('id')==ident:return
-    require(report.get('contract')==CONTRACT,'请重新进行公开版完整性检查。')
+    from warmup_scope import CONTRACT as warmup_contract, decision_basis
+    scoped = report.get('contract') == warmup_contract and job.get('scoped_manual') is True
+    require(scoped or report.get('contract')==CONTRACT,'请重新进行完整性检查。')
     require(isinstance(decision,dict) and decision.get('acknowledged') is True,'请明确确认已查看警告并自行判断用途。')
     clean={}
+    if scoped:
+        basis = decision_basis(report, decision)
+        decision = dict(decision, scope=report['scope'])
+        if basis['route'] == 'within_limits' and decision.get('reason') in (None, ''):
+            decision['reason']='全部受影响房间的分段均值和振幅变化在本次用途容差内。'
+        clean.update(acceptance_mode='scoped_warmup', warmup_basis=basis)
     for key,label,limit in [('reviewer','审阅人',80),('reason','采用理由',3000),('scope','用途范围',2000)]:
         value=decision.get(key)
         require(isinstance(value,str) and 1<=len(value.strip())<=limit,f'请填写{label}（最多 {limit} 字）。')
@@ -88,7 +96,24 @@ def prepare_decision(root,ident,report,job,decision):
     if decision.get('acceptance_mode')=='bulk_force':
         clean.update(acceptance_mode='bulk_force',bulk_review_id=decision.get('bulk_review_id'))
     clean['acknowledged']=True
-    b,j,raw,checks,_,_=inspect(root,job)
+    if scoped:
+        from warmup_review import source, require as check
+        from result_review import binding
+        from execution_failure_view import describe
+        from warmup_scope import inspect as inspect_warmup
+        from history_locations import input_path
+        b,j=source(root,job['batch'],job['index'])
+        check(j['status']=='review' and binding(j)==job['binding'],'待复核记录已变化。')
+        failure=read_json(p/'original-failure.json')
+        fresh, repeated, _=inspect_warmup(root,b,failure,describe(failure,root))
+        check(all(fresh.get(k)==raw.get(k) for k in ('artifacts','loads','monthly','rooms','checks','pending_warnings')),
+              '原输出或核查依据已变化。')
+        check(all(report.get(k)==v for k,v in repeated.items()),'预热资料已更新，请重新核对。')
+        for ref in report['verified_sources']:
+            check(sha(input_path(root,ref['path'],ref['sha256']))==ref['sha256'],'复核来源已变化。')
+        checks=report['checks']
+    else:
+        b,j,raw,checks,_,_=inspect(root,job)
     clean['reviewed_at']=now()
     conclusion=dict(batch=j['batch'],index=j['idx'],identity=j['identity'],site_id=raw['site_id'],attempt=j['attempt'],
         original_result=j['result'],original_result_sha256=j['result_sha256'],decision='accepted_with_notes',
@@ -97,5 +122,8 @@ def prepare_decision(root,ident,report,job,decision):
         review_conclusions=[conclusion],checks=checks,building_simulations=0,
         verified_sources=[dict(path=str(p/'report.json'),sha256=sha(p/'report.json'))],
         original_warnings=raw['pending_warnings'])
+    if scoped:
+        evidence['verified_sources'].extend(report['verified_sources'])
+        evidence['warmup_windows']=report['warmup_windows']
     write_json(p/'outcome.json',evidence,root)
     write_json(p/'decision.json',dict(user_decision=clean,evidence_sha256=sha(p/'outcome.json')),root)

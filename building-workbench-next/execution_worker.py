@@ -17,6 +17,7 @@ from execution_results import verify
 import resources
 import cpu_budget
 import worker_runtime
+import shared_dispatch
 from resource_history import CaseInputError, ResourceHistory, startup_wait_seconds
 
 class ProcessGroup:
@@ -75,6 +76,7 @@ def publish_status(root, payload):
     """Status is observational: an I/O failure must not close the owned process group."""
     try:
         payload.setdefault('process_created',worker_runtime.process_info(os.getpid())['created'])
+        payload['cooperative_stop']=True
         payload.setdefault('ready',True)
         write_json(Path(root)/'data/execution/worker.json',payload,root)
         return True
@@ -126,7 +128,7 @@ def run(root,idle_exit=False):
     except OSError as error:
         lock.close()
         raise OSError('无法取得后台独占锁：可能已有后台运行或文件权限受限。不会删除锁文件。原始错误：'+str(error)) from error
-    active={};group=None;last_status=0;history_status=[0.]
+    active={};group=None;shared=None;last_status=0;history_status=[0.]
     def history_progress(completed,total):
         if time.monotonic()-history_status[0]<2:return
         policy=q.policy()
@@ -160,10 +162,25 @@ def run(root,idle_exit=False):
                 del active[key]
                 try:history.refresh()
                 except Exception as error:print('内存历史暂未更新，保留已读取的预算：'+str(error),flush=True)
+            if not active:
+                with q.db() as db:
+                    if db.execute("SELECT 1 FROM settings WHERE key='panel_shutdown' AND value='closing'").fetchone():
+                        break
             policy=q.policy();machine=None;reason=None;foreign=[];budget=None;estimate=.75
             try:
-                machine=resources.snapshot(root);foreign=sorted(set(engine_pids())-{r['proc'].pid for r in active.values()})
+                machine=resources.snapshot(root);local_pids={r['proc'].pid for r in active.values()}
+                foreign=sorted(set(engine_pids())-local_pids)
                 candidate=q.next_pending()
+                location=shared_dispatch.directory(root)
+                if location!=(shared.folder if shared else None):
+                    if active:
+                        candidate=None
+                    else:
+                        if shared:shared.sync(set(),False)
+                        shared=shared_dispatch.Admission(root,location) if location else None
+                if shared:
+                    shared.sync({r.get('shared_token') for r in active.values()},bool(candidate and candidate['exclusive']))
+                token=None
                 resource_estimate=None
                 if candidate:
                     try:
@@ -184,8 +201,11 @@ def run(root,idle_exit=False):
                     if budget['reason'] is None and disk_budget['reason']:budget.update(reason=disk_budget['reason'],allowed=False)
                     settling=startup_wait_seconds([dict(started_seconds=r['started'],unseen_configuration=r['resource_estimate']['unseen_configuration']) for r in active.values()],time.monotonic())
                     budget['startup_wait_seconds']=settling
-                    reason='检测到其他 EnergyPlus 计算，等待其完成' if foreign else budget['reason']
+                    reason='检测到其他 EnergyPlus 计算，等待其完成' if foreign and not shared else budget['reason']
                     if reason is None and settling>0:reason=f'等待新配置启动稳定：约 {settling:.0f} 秒后重新核对内存'
+                    if reason is None and shared:
+                        token,reason,foreign=shared.acquire(candidate['exclusive'],engine_pids,local_pids,budget,disk_budget,policy,
+                            unseen=resource_estimate['unseen_configuration'])
                     if reason is not None:budget.update(allowed=False,reason=reason)
                 elif not candidate and active:reason='当前算例继续运行，没有可派发的排队项'
                 elif not candidate:
@@ -193,6 +213,7 @@ def run(root,idle_exit=False):
                     reason='队列已暂停，等待继续' if waiting else '当前没有排队中的计算任务'
                 if candidate and reason is None:
                     job=q.claim(expected=candidate)
+                    if not job and token:shared.release(token)
                     if job:
                         # Keep engine paths below legacy Windows MAX_PATH, including outputs.
                         try:
@@ -218,7 +239,7 @@ def run(root,idle_exit=False):
                                 (folder/'run').mkdir()
                                 if c.get('warmup_observer'):
                                     from execution_inputs import stage_observer
-                                    stage_observer(folder,plan['code_hashes'])
+                                    stage_observer(folder,plan['code_hashes'],frozen_folder=q.folder/'reviews'/plan['id'])
                                 log=(folder/'engine.log').open('ab')
                                 try:
                                     flags=subprocess.CREATE_NO_WINDOW | (subprocess.BELOW_NORMAL_PRIORITY_CLASS if policy['priority']=='below_normal' else subprocess.NORMAL_PRIORITY_CLASS)
@@ -227,15 +248,28 @@ def run(root,idle_exit=False):
                                     group.add(proc)
                                 except Exception:log.close();raise
                                 active[job['attempt']]=dict(proc=proc,log=log,folder=folder,job=job,started=time.monotonic(),memory={'working_gib':0,'commit_gib':0,'reserved_gib':estimate},peak=0,policy=policy,resource_estimate=resource_estimate,cpu=cpu_budget.ProcessSamples())
+                                if token:
+                                    active[job['attempt']]['shared_token']=token
+                                    shared.bind(token,proc.pid)
                                 q.set_pid(job,proc.pid);output_storage.write_run(folder/'launch.json',dict(pid=proc.pid,started=now(),batch=job['batch'],case=c,resources=policy,resource_estimate=resource_estimate,execution_revision=execution_revision(plan['code_hashes'],root)),root)
                         except Exception as error:
                             run=active.pop(job['attempt'],None)
                             if run:
                                 run['proc'].terminate();run['proc'].wait(timeout=30);run['log'].close()
                             fail_attempt(q,job,'input' if isinstance(error,CaseInputError) else 'launch',error)
+                        finally:
+                            if token and job['attempt'] not in active:shared.release(token)
             except Exception as error:reason='暂停派发：'+str(error);print(traceback.format_exc(),flush=True)
             if time.monotonic()-last_status>2:
-                publish_status(root,dict(pid=os.getpid(),root=str(root),heartbeat=now(),active=len(active),resources=policy,machine=machine,foreign_engine_pids=foreign,reason=reason,per_job_reserved_gib=estimate,budget=budget,cpu_jobs=[dict(pid=r['proc'].pid,percent=r['cpu'].percent,peak_percent=r['cpu'].peak) for r in active.values()]));last_status=time.monotonic()
+                samples = []
+                for attempt, r in active.items():
+                    memory = r['memory']
+                    samples.append(dict(attempt=attempt, pid=r['proc'].pid, percent=r['cpu'].percent,
+                                        peak_percent=r['cpu'].peak, elapsed_seconds=time.monotonic()-r['started'],
+                                        working_gib=memory.get('working_gib') or None,
+                                        peak_working_gib=r.get('peak_working') or None,
+                                        commit_gib=memory.get('commit_gib') or None))
+                publish_status(root,dict(pid=os.getpid(),root=str(root),heartbeat=now(),active=len(active),resources=policy,machine=machine,foreign_engine_pids=foreign,reason=reason,per_job_reserved_gib=estimate,budget=budget,cpu_jobs=samples));last_status=time.monotonic()
             if idle_exit and not active and not any(b['counts']['pending'] and (b['mode']=='run' or
                     any(j['status']=='pending' and j.get('manual_start') for j in b.get('jobs',[]))) for b in q.state()['batches']):break
             time.sleep(1)
@@ -243,7 +277,10 @@ def run(root,idle_exit=False):
         if group is not None:group.close()
         for r in active.values():
             r['proc'].wait(timeout=30);r['log'].close()
-        lock.seek(0);msvcrt.locking(lock.fileno(),msvcrt.LK_UNLCK,1);lock.close()
+        try:
+            if shared:shared.sync(set(),False)
+        finally:
+            lock.seek(0);msvcrt.locking(lock.fileno(),msvcrt.LK_UNLCK,1);lock.close()
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser();parser.add_argument('--root',type=Path,default=ROOT);parser.add_argument('--idle-exit',action='store_true');args=parser.parse_args()

@@ -1,5 +1,8 @@
 """Freeze executable plans; output selection changes no physical or control fields."""
 import copy
+from functools import lru_cache
+import hashlib
+import json
 from pathlib import Path
 import re
 import uuid
@@ -23,20 +26,59 @@ def add_warmup_observer(model, engine):
             any(key.startswith('PythonPlugin:') for key in model) or
             not (install/'pyenergyplus/plugin.py').is_file() or not (install/'python_lib').is_dir()):
         return None
-    building = next(iter(model['Building'].values()))
     model['PythonPlugin:Instance'] = copy.deepcopy(OBSERVER)
-    return dict(environment=next(iter(periods)), tolerance=building.get('temperature_convergence_tolerance_value', 0.4),
+    return configure_warmup_record(model)
+
+
+def configure_warmup_record(model):
+    building = next(iter(model['Building'].values()))
+    environment = next(iter(model['RunPeriod']))
+    # Request the actual rates used by CheckWarmupConvergence. RunPeriod
+    # exposes the handles without writing a second, timestep-sized data set.
+    outputs = model.setdefault('Output:Variable', {})
+    for variable in ('Zone Mean Air Temperature', 'Zone Air System Sensible Heating Rate',
+                     'Zone Air System Sensible Cooling Rate'):
+        if any(v.get('variable_name', '').casefold() == variable.casefold()
+               and v.get('key_value', '*') == '*' for v in outputs.values()):
+            continue
+        name = 'WB warmup ' + variable
+        while name in outputs:
+            name += '_'
+        outputs[name] = dict(key_value='*', variable_name=variable, reporting_frequency='RunPeriod')
+    return dict(environment=environment, tolerance=building.get('temperature_convergence_tolerance_value', 0.4),
+                load_tolerance=building.get('loads_convergence_tolerance_value', 0.04), schema=3,
+                maximum_days=building.get('maximum_number_of_warmup_days', 25),
                 minimum_days=building.get('minimum_number_of_warmup_days', 6))
 
-def stage_observer(folder, codes):
+def observer_checksum(codes):
+    matches = [value for path, value in codes.items() if Path(path).name == 'wb_warmup.py']
+    if len(matches) != 1:
+        raise ValueError('冻结清单缺少唯一的预热记录程序校验值。')
+    return matches[0]
+
+
+def observer_source(frozen_folder=None):
+    name = 'wb_warmup.py'
+    if frozen_folder is not None:
+        frozen = owned(frozen_folder / name, frozen_folder)
+        if frozen.exists():
+            return frozen
+    # Early plans may lack a private copy. Callers verify the original checksum.
+    return ROOT / name
+
+
+def stage_observer(folder, codes, *, frozen_folder=None):
     import shutil
-    source = ROOT/'wb_warmup.py'
-    target = folder/source.name
+    source = observer_source(frozen_folder)
+    checksum = observer_checksum(codes)
+    if sha(source) != checksum:
+        raise ValueError('预热记录程序与冻结版本不一致，请重新准备。')
+    target = folder / source.name
     shutil.copyfile(source, target)
-    if sha(target) != codes[str(source)]:
+    if sha(target) != checksum:
         raise ValueError('预热记录程序与冻结版本不一致，请重新准备。')
 
-CODE_FILES += ('wall_observations.py',)
+CODE_FILES += ('wall_observations.py','shared_dispatch.py')
 
 def code_hashes():
     return {str(ROOT/n):sha(ROOT/n) for n in CODE_FILES}
@@ -57,7 +99,11 @@ def execution_revision(frozen,root,*,historical=False):
     historical_baselines={}
     if contract_path.is_file():
         contract=read_json(contract_path)
-        for key in ('history_location_update','schedule_sharing_update','scheduling_update'):
+        for key in ('history_location_update', 'schedule_sharing_update', 'scheduling_update',
+                    'output_storage_update', 'control_panel_update', 'case_monitor_update',
+                    'timestep_preflight_update', 'warmup_observation_update', 'warmup_review_update',
+                    'warmup_daily_means_update', 'warmup_detail_scope_update',
+                    'integrated_panel_update', 'integrated_warmup_update','shared_dispatch_update','shared_candidate_update'):
             item=contract.get(key)
             if item:edges.append((item['from'],item['to'],item['id']))
         if historical and contract.get('schema')==2:
@@ -152,6 +198,42 @@ def validate_output(record, output_contract):
         require_baseline(record)
 
 
+def condfd_step_scope(model):
+    """Match the CondFD timestep selection in EnergyPlus 26.2 SimulationManager."""
+    aliases = {'conductionfinitedifference','condfd','conductionfinitedifferencedetailed',
+               'conductionfinitedifferencesimplified'}
+    for row in model.get('HeatBalanceAlgorithm',{}).values():
+        if row.get('algorithm','').lower() in aliases:
+            return '整栋建筑'
+    key = 'SurfaceProperty:HeatTransferAlgorithm'
+    if any(row.get('algorithm','').lower()=='conductionfinitedifference'
+           for row in model.get(key,{}).values()):
+        return '单个表面'
+    # For these three object types the engine's timestep check reads item 1.
+    # EnergyPlus enumerates epJSON object names in lexical order.
+    for suffix,label in [('MultipleSurface','表面类型'),('SurfaceList','表面清单'),('Construction','构造')]:
+        group = model.get(key+':'+suffix,{})
+        if group and group[min(group)].get('algorithm','').lower()=='conductionfinitedifference':
+            return label
+    return None
+
+
+def check_condfd_step(case, scope):
+    if scope and case['step_minutes']>3:
+        raise ValueError(f"{case.get('city') or '当前算例'}的{scope}使用有限差分导热。"
+                         f"方案设为 {case['step_minutes']} 分钟，EnergyPlus 会把步长调到 3 分钟，导致结果核验失败。"
+                         "请在计算安排中选择 1 或 2 分钟，保存新版本后重新生成输入。")
+
+
+@lru_cache(maxsize=256)
+def frozen_condfd_scope(path, checksum):
+    # Cache only the classification of these exact model bytes, never the file check.
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest()!=checksum:
+        raise ValueError('冻结模型在步长核对期间发生变化。')
+    return condfd_step_scope(json.loads(data))
+
+
 def bundle(root,ident,expected=None,output_contract=OUTPUT_CONTRACT,*,observe_warmup=True,share_schedules=True):
     root=Path(root).resolve()
     if not re.fullmatch(r'inputs_[a-f0-9]{32}',str(ident)):raise ValueError('输入包编号不正确。')
@@ -171,6 +253,8 @@ def bundle(root,ident,expected=None,output_contract=OUTPUT_CONTRACT,*,observe_wa
     cases=[]
     for row in manifest['cases']:
         model=reader.json(dict(path=str(owned(folder/row['model_file'],folder)),sha256=row['model_sha256']))
+        if row['step_minutes']>3:
+            check_condfd_step(row,condfd_step_scope(model))
         if output_contract==DAILY_CONTRACT:
             from daily_reference import prepare_model
             prepared=prepare_model(model)
@@ -259,9 +343,13 @@ def load_review(root,ident,checksum,*,historical=False,only_index=None):
         _, files = engine_location(root,plan)
     for p,h in files.items():reader.check(dict(path=p,sha256=h))
     cases=plan['cases'] if only_index is None else [plan['cases'][only_index]]
+    if not historical and any(c.get('warmup_observer') for c in cases):
+        reader.check(dict(path=str(observer_source(folder)),sha256=observer_checksum(plan['code_hashes'])))
     for c in cases:
         if c.get('output_contract',OUTPUT_CONTRACT)!=plan['output_contract']:raise ValueError('算例与清单的输出类型不一致。')
-        reader.check(dict(path=str(owned(folder/c['model_file'],folder)),sha256=c['model_sha256']))
+        model_path = reader.check(dict(path=str(owned(folder/c['model_file'],folder)),sha256=c['model_sha256']))
+        if not historical and c['step_minutes']>3:
+            check_condfd_step(c,frozen_condfd_scope(model_path,c['model_sha256']))
         for p,h in c['dependencies'].items():reader.check(dict(path=p,sha256=h))
     reader.unchanged()
     return plan

@@ -135,12 +135,12 @@ def validate_relationship(definition):
 
 
 def support_paths():
-    return [dict(id='optical_surface_v1',name='仅表面光学',scope='贴覆不透明外墙／屋面的外表面',inputs='覆盖后的太阳吸收率与长波发射率；可见光可明确覆盖或按目标继承',control='固定光学参数组；原构造热阻与蓄热保留',status='过渡版已接入'),
-        dict(id='solid_layer_v1',name='固定实体层',scope='不透明外墙／屋面外侧附加层',inputs='厚度、导热率、密度、比热及表面光学',control='一次计算固定一个状态；计入该层蓄热',status='过渡版已接入'),
-        dict(id='solid_variable_v1',name='通用多状态实体',scope='方案所选不透明外墙／屋面',inputs='各态独立物性；可明确选用质量／面积不变推算辅助',control='固定态对照；面质量与比热守恒时支持反馈。双面实体可按日历切换表面光学参数。',status='本地候选版'),
-        dict(id=stack.MODEL,name='多层组合材料',scope='外墙、屋面；外侧、内侧或原构造层间',inputs='按室外至室内顺序选取已保存材料版本和各层状态',control='外侧铺设的双组最外层可固定或按日历切换光学组。各层可固定，可指定一层面质量和比热守恒的两态实体参与热阻反馈。相变层采用有限差分焓法。',status='研究端已接入'),
-        dict(id=research.PCM,name='相变层',scope='所选室外不透明墙外侧',inputs='实体物性、相变区间及有效潜热',control='固定层序，有限差分焓法',status='研究端已接入'),
-        dict(id=research.SPECTRAL,name='辐射解耦与宽带对照',scope='所选室外不透明墙外侧',inputs='载体热物性、PE 热阻与分波段光学参数',control='固定光学与固定热阻，逐墙解表面热平衡',status='研究端已接入'),
+    return [dict(id='optical_surface_v1',name='仅表面光学',scope='贴覆不透明外墙／屋面的外表面',inputs='覆盖后的太阳吸收率与长波发射率；可见光可明确覆盖或按目标继承',control='固定光学参数组；原构造热阻与蓄热保留',status='已接入'),
+        dict(id='solid_layer_v1',name='固定实体层',scope='不透明外墙／屋面外侧附加层',inputs='厚度、导热率、密度、比热及表面光学',control='一次计算固定一个状态；计入该层蓄热',status='已接入'),
+        dict(id='solid_variable_v1',name='通用多状态实体',scope='方案所选不透明外墙／屋面',inputs='各态独立物性；可明确选用质量／面积不变推算辅助',control='固定态对照；面质量与比热守恒时支持反馈。双面实体可按日历切换表面光学参数。',status='已接入'),
+        dict(id=stack.MODEL,name='多层组合材料',scope='外墙、屋面；外侧、内侧或原构造层间',inputs='按室外至室内顺序选取已保存材料版本和各层状态',control='外侧铺设的双组最外层可固定或按日历切换光学组。各层可固定，可指定一层面质量和比热守恒的两态实体参与热阻反馈。相变层采用有限差分焓法。',status='已接入'),
+        dict(id=research.PCM,name='相变层',scope='所选室外不透明墙外侧',inputs='实体物性、相变区间及有效潜热',control='固定层序，有限差分焓法',status='已接入'),
+        dict(id=research.SPECTRAL,name='辐射解耦与宽带对照',scope='所选室外不透明墙外侧',inputs='载体热物性、PE 热阻与分波段光学参数',control='固定光学与固定热阻，逐墙解表面热平衡',status='已接入'),
         dict(id='legacy_eca',name='旧 ECA 示例路线',scope='已适配建筑、目标墙及原接法',inputs='原等效热阻和双面光学定义',control='按原示例支持固定、反馈或逐日光学切换；忽略等效层自身蓄热',status='保留旧模型含义'),
         dict(id='development_solid_eca',name='特定实体 ECA 动态研究',scope='开发版北京五层既定 135 面外墙',inputs='指定试件及校准物性、引擎和控制规则',control='北京特定四工况全年已验证；不推广为任意材料算法',status='开发版历史验证记录')]
 

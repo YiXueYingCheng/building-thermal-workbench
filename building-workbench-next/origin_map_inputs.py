@@ -5,6 +5,7 @@ import json
 import numpy as np
 from PIL import Image, ImageDraw
 
+from estimate_maps import METRICS as ESTIMATES
 from plot_regional import climate_raster, scale, transform
 
 
@@ -55,19 +56,23 @@ def write(folder,data,division,curved,metric,regions,extent,summary,sites):
             yield from ring.round(7)
             yield ('','')
     table(folder/'origin-borders.csv',['X','Y'],lines())
-    table(folder/'origin-values.csv',['id','group','name','percent','kWh_m2','MJ_m2','sites','percent_sites'],
-          ((i,k,n,*(summary.get(k,{}).get(f) for f in ('percent','kWh_m2','MJ_m2')),
-            summary.get(k,{}).get('sites',0),summary.get(k,{}).get('percent_sites',0))
+    estimate = metric in ESTIMATES
+    value_cols = list(ESTIMATES) if estimate else ['percent','kWh_m2','MJ_m2']
+    counts = ['sites','electricity_sites','carbon_sites'] if estimate else ['sites','percent_sites']
+    table(folder/'origin-values.csv',['id','group','name',*value_cols,*counts],
+          ((i,k,n,*(summary.get(k,{}).get(f) for f in value_cols),
+            *(summary.get(k,{}).get(f,0) for f in counts))
            for i,(k,n) in enumerate(zip(keys,labels),1)))
     stations=[s for s in sites if s['group'] and s['longitude'] is not None and s['latitude'] is not None
               and abs(s['longitude'])<=180 and abs(s['latitude'])<=90]
-    table(folder/'origin-stations.csv',['X','Y','city','group','percent','kWh_m2','MJ_m2'],
-          ((*transform([[s['longitude'],s['latitude']]],curved,division)[0],s['city'],s['group'],s['percent'],
-            s['kWh_m2'],s['kWh_m2']*3.6) for s in stations))
+    table(folder/'origin-stations.csv',['X','Y','city','group',*value_cols],
+          ((*transform([[s['longitude'],s['latitude']]],curved,division)[0],s['city'],s['group'],
+            *(s[f] if f!='MJ_m2' else s['kWh_m2']*3.6 for f in value_cols)) for s in stations))
     styles={}
-    for field in (['percent','kWh_m2'] if curved else ['MJ_m2']):
+    fields = (ESTIMATES if curved else [metric]) if estimate else (['percent','kWh_m2'] if curved else ['MJ_m2'])
+    for field in fields:
         cmap,norm=scale([s[field] for s in summary.values()],not curved)
-        if not curved and division=='climate':
+        if not estimate and not curved and division=='climate':
             from result_exports import color_limit
             norm.vmin,norm.vmax=-color_limit(data),color_limit(data)
         styles[field]=dict(limits=[norm.vmin,norm.vmax],palette=(cmap(np.linspace(0,1,256))[:,:3]*255).round().astype(int).tolist())
@@ -75,4 +80,6 @@ def write(folder,data,division,curved,metric,regions,extent,summary,sites):
     spec=dict(division=division,metric=metric,style='pair' if curved else 'standard',extent=list(extent),
               centres=[xmin+dx,xmax-dx,ymin+dy,ymax-dy],height=height,width=width,fields=styles,
               dataset_sha256=data['dataset_sha256'])
+    if estimate:
+        spec['estimate_sha256']=json.loads((folder/'estimate-map.json').read_text(encoding='utf8'))['sha256']
     (folder/'origin-map.json').write_text(json.dumps(spec,ensure_ascii=False),encoding='utf8')

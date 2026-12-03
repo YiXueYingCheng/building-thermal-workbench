@@ -145,7 +145,13 @@ def queue_idle(target):
     if db.exists():
         with closing(sqlite3.connect(db.as_uri()+'?mode=ro',uri=True)) as conn:
             if conn.execute("SELECT 1 FROM sqlite_master WHERE name='jobs'").fetchone():
-                rows=conn.execute('SELECT status,COUNT(*) FROM jobs GROUP BY status').fetchall()
+                jobs={r[1] for r in conn.execute('PRAGMA table_info(jobs)')}
+                batches={r[1] for r in conn.execute('PRAGMA table_info(batches)')}
+                query='SELECT status,COUNT(*) FROM jobs'
+                if {'batch','manual_start'} <= jobs and {'id','mode'} <= batches:
+                    query += """ WHERE NOT (status='pending' AND manual_start IS NULL AND EXISTS(
+                        SELECT 1 FROM batches b WHERE b.id=jobs.batch AND b.mode='pause'))"""
+                rows=conn.execute(query+' GROUP BY status').fetchall()
                 busy=[(s,n) for s,n in rows if s in ACTIVE and n]
                 if busy:fail('还有等待或运行中的计算，请回平台完成或正常停止后再升级：'+str(busy))
 
@@ -249,8 +255,13 @@ def plan(source,target):
     incoming=manifest(source);old=manifest(target,False)
     oldversion=(target/'building-workbench-next/VERSION').read_text('utf8').strip()
     supported = ('0.72.2', '0.73.11', '0.73.12', '0.73.13', '0.73.14', '0.73.15') + tuple(f'0.73.14-rc.{i}' for i in range(1, 10))
+    contract_file=child(source,'EXECUTOR_COMPATIBILITY.json')
+    if contract_file.is_file():
+        contract=read(contract_file)
+        if contract.get('schema')==2:
+            supported=tuple(contract.get('historical_baselines',{}))
     if oldversion.removeprefix('v') not in supported:
-        fail('本工具支持 v0.72.2、v0.73.11 至 v0.73.15，以及 v0.73.14-rc.1 至 rc.9 原路径升级。检测到 '+oldversion)
+        fail('当前候选的升级兼容清单未登记此版本：'+oldversion)
     if not (target/'building-workbench-next/config.json').is_file():fail('请选择含旧配置的完整平台包根目录。')
     if sha(source/'requirements-lock.txt')!=sha(target/'requirements-lock.txt'):fail('锁定依赖已变化，本版工具不自动升级 Python 环境。')
     writes=[];conflicts=[]
@@ -271,7 +282,7 @@ def plan(source,target):
     return dict(schema=1,source=str(source),target=str(target),old_version=oldversion,new_version=(source/'building-workbench-next/VERSION').read_text('utf8').strip(),
         source_manifest_sha256=sha(source/'MANIFEST.sha256'),writes=writes,compatibility=compatibility_plan(source,target,oldversion,incoming),external_roots=[str(p) for p in external_roots(target)],
         preserved=['旧 config.json','data / runs / assets 及所有未列入更新的文件','已有 .venv','外置结果位置与内容'],
-        note='更新发行文件并登记已核验旧版结果的读取兼容；旧计算清单需重新准备才能提交。不会删除旧文件、自动采用结果或重算。')
+        note='升级后可查看原计算结果。已暂停的批次继续暂停。再次使用旧预算时会核对冻结模型、依赖和执行程序，兼容检查未通过时请重新准备。')
 
 def room_for(path,needed):
     while not path.exists():path=path.parent

@@ -123,6 +123,9 @@ class Queue:
             c.execute("UPDATE jobs SET status='interrupted',manual_start=NULL,pid=NULL,error='调度进程中断；现场保留，需重试未完成项。',updated=? WHERE status='running'",(now(),))
 
     def _pending(self,db):
+        # Both this check and the claim run in the same write transaction.
+        if db.execute("SELECT 1 FROM settings WHERE key='panel_shutdown'").fetchone():
+            return None
         return db.execute("""SELECT j.*,b.plan,b.checksum FROM jobs j JOIN batches b ON b.id=j.batch
             WHERE j.status='pending' AND (b.mode='run' OR j.manual_start IS NOT NULL)
             ORDER BY CASE WHEN j.manual_start='exclusive' THEN 0 ELSE 1 END,b.created,b.rowid,j.idx LIMIT 1""").fetchone()

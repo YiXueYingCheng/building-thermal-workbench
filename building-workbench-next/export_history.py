@@ -57,7 +57,11 @@ def listing(kind,ident,root=ROOT):
                 if r.get('figure_kind')=='site':row['unit']='图表 kWh；数据表另含 MJ/m²' if data.get('normalized') else 'kWh'
                 if r.get('map_view'):
                     row['map_view']=r['map_view']
-                    if r['map_view']['style']=='pair':row['unit']='% 和 kWh/m²'
+                    view=r['map_view']
+                    if view.get('estimate_sha256'):
+                        row['unit']='kWh 和 kg CO₂' if view['style']=='pair' else ('kWh' if view['metric']=='electricity' else 'kg CO₂')
+                        row['period']=view['period']
+                    elif view['style']=='pair':row['unit']='% 和 kWh/m²'
             else:
                 if r['batch_id']!=ident or r['counts']!=data['counts']:raise ValueError('导出批次或计数不一致。')
                 row.update(name=data['record_name'],record=dict(id=data['record_id'],revision=data['revision']),counts=data['counts'],modes=data['modes'],selection=r.get('selection',[]))

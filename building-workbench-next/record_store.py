@@ -9,6 +9,11 @@ from contracts import normalize, validate, record_digest
 
 class Conflict(ValueError):pass
 
+class MissingResource(KeyError):
+    """A named resource could not be found."""
+    def __str__(self):
+        return str(self.args[0])
+
 def preserve_numeric_representation(base,value):
     """Restore unchanged integral floats lost in a browser JSON round trip.
 
@@ -134,7 +139,10 @@ class Store:
         with self.connect() as db:
             row=db.execute('SELECT payload FROM versions WHERE id=? '+('AND revision=?' if revision is not None else 'ORDER BY revision DESC LIMIT 1'),
                 (ident,revision) if revision is not None else (ident,)).fetchone()
-        if row is None:raise KeyError('没有该方案。')
+            if row is None:
+                if revision is not None and db.execute('SELECT 1 FROM versions WHERE id=? LIMIT 1',(ident,)).fetchone():
+                    raise MissingResource('没有该方案的这个保存版本。')
+                raise MissingResource('没有该方案。')
         return loads(row['payload'])
 
     def all(self):
@@ -245,7 +253,7 @@ class Store:
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             row=db.execute('SELECT revision,payload FROM versions WHERE id=? ORDER BY revision DESC LIMIT 1',(ident,)).fetchone()
-            if row is None:raise KeyError('没有该草案。')
+            if row is None:raise MissingResource('没有该草案。')
             if row['revision']!=expected_revision:raise Conflict('方案已在另一处更新；当前修改未覆盖已保存内容。')
             out=self.update_payload(loads(row['payload']),changes)
             return self.insert_revision(db,out,expected_revision)

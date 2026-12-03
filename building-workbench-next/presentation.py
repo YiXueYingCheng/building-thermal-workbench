@@ -41,8 +41,11 @@ def library_metadata(records,index):
 
 def describe_sources(data,store,catalog,index):
  data['record_details']={}
+ envelopes=[]
  for side in ('left','right'):
   r,_=store.comparison_input(data['comparison'],side);f=r['factors']
+  condition=f['condition']
+  envelopes.append((f['materials'],condition.get('controls',[]),condition.get('reference_runs',[])))
   data['record_details'][side]=dict(id=r['id'],name=r['name'],revision=r['revision'],period=f['scope']['period'],step_minutes=r['numerics']['step_minutes'],site_count=len(f['scope']['site_ids']))
   data['record_details'][side]['original_envelope']=f['materials'].get('applications')==[] and f['materials'].get('definitions')==[]
   for choice in data[side]:
@@ -60,4 +63,6 @@ def describe_sources(data,store,catalog,index):
     meta['output_contract']=p.get('output_contract','monthly_period_v1')
     meta['extra_probes']=any(c.get('wall_observations') or c.get('stack_response') for c in p['cases'])
    choice['display']=dict(**meta,period=f['scope']['period'],step_minutes=r['numerics']['step_minutes'])
+ from estimate_maps import has_material_contrast
+ data['material_estimate_available']=has_material_contrast(envelopes)
  return data

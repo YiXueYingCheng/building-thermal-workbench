@@ -64,4 +64,4 @@ function storageReportView(){
  <p><a href="/api/workspace-docs/recovery" target="_blank" rel="noopener">备份与恢复操作说明 ↗</a></p></section>`;
 }
 const guideViewBeforeRecovery=guideView;
-guideView=function(){return guideViewBeforeRecovery().replace('<h2>常用入口</h2>','<h2>常用入口</h2><div class="actions"><button data-action="open-storage">查看存储与恢复</button></div>')+storageReportView();};
+guideView=function(){return guideViewBeforeRecovery()+storageReportView();};

@@ -116,3 +116,56 @@ test('room differences match room names across models and leave one-sided readin
   assert.doesNotMatch(filtered,/<th scope="row">East/);
   assert.match(filtered,/参考 9.00.+研究 5.00.+差值 \+4.00/);
 });
+
+function panelFixture(batches, read) {
+  const scrolled = [], reviews = [];
+  const context = vm.createContext({
+    S: {execution:{batches}}, render(){}, notice(){}, async loadExecution(){},
+    versionHistoryPanel(){}, executionView(){}, executionBatches(){}, executionResults(){},
+    RecentViewReader: class {}, openQueueDetails: new Set(), URLSearchParams,
+    document:{
+      addEventListener(){},
+      getElementById(id) {
+        return {closest(){return null;}, querySelector(){return null;}, focus(){},
+                scrollIntoView(){scrolled.push(id);}};
+      }
+    },
+    async api(route,data) { return read(route,data); },
+    async openReview(...args){reviews.push(args);},
+    async refreshCalculationBudget(){context.S.calculationBudget={id:context.S.executionReview.id};}
+  });
+  load(context,'navigation-experience.js');
+  return {context,scrolled,reviews};
+}
+
+test('desktop budgets keep their saved revision and stop on the confirmation page',async()=>{
+  for (const daily of [false,true]) {
+    const revision=daily?'source_version_1':2;
+    const pin={id:'draft',revision};
+    const {context,scrolled}=panelFixture([], (route,data)=>{
+      assert.equal(data.id,pin.id); assert.equal(data.revision,pin.revision);
+      if(route==='/api/plan-workflow')
+        return {preparations:[{id:'review_A',valid:true}],preparation_history:[]};
+      assert.equal(route,daily?'/api/reference-readiness/daily-restore':'/api/plan-workflow/preparation');
+      assert.equal(daily?data.review_id:data.review,'review_A');
+      if(daily)assert.equal(data.record_sha256,'frozen-record');
+      return {id:'review_A',record_id:pin.id,revision,plan_sha256:'hash'};
+    });
+    await context.openPanelDestination(new URLSearchParams({panel:'budget',record:pin.id,
+      revision:JSON.stringify(revision),review:'review_A',sha:'hash', ...(daily?{daily:'frozen-record'}:{})}));
+    assert.ok(scrolled.includes('execution-review'));
+    assert.equal(context.S.calculationBudget.id,'review_A');
+  }
+});
+
+test('desktop paused and review links locate the exact batch without changing the queue',async()=>{
+  const batches=[{id:'run',mode:'run',jobs:[{idx:1,status:'running'}]},
+                 {id:'paused',mode:'pause',jobs:[{idx:0,status:'pending'},{idx:7,status:'review',city:'拉萨'}]}];
+  const {context,scrolled,reviews}=panelFixture(batches,()=>assert.fail('opening a queue row must not send an action'));
+  await context.openPanelDestination(new URLSearchParams({panel:'queue',scope:'paused'}));
+  assert.deepEqual(scrolled,['batch-paused']);
+  await context.openPanelDestination(new URLSearchParams({panel:'case',batch:'paused',index:'7'}));
+  assert.deepEqual(reviews,[['paused',7,'拉萨']]);
+  await assert.rejects(context.openPanelDestination(new URLSearchParams({panel:'case',batch:'paused',index:'8'})));
+  assert.equal(batches[1].mode,'pause');
+});

@@ -107,6 +107,25 @@ class SiteRecalculationTests(unittest.TestCase):
     def submit(self,step=1):
         return submit(self.q,self.batch,33,self.attempt,step)['id']
 
+    def test_queue_heartbeat_is_live_on_cold_and_cached_reads(self):
+        from unittest.mock import patch
+        from inspection_io import current
+        from navigation_cache import queue_state
+        heartbeat=self.root/'data/execution/worker.json'
+        observations=[]
+        def status(root):
+            observations.append(current())
+            value=read_json(heartbeat)
+            write_json(heartbeat,dict(sequence=value['sequence']+1),root)
+            return value
+        write_json(heartbeat,dict(sequence=1),self.root)
+        with patch('worker_runtime.status',side_effect=status):
+            first=queue_state(self.q,self.root)
+            second=queue_state(self.q,self.root)
+        self.assertEqual([first['worker']['sequence'],second['worker']['sequence']],[1,2])
+        self.assertEqual(observations,[None,None])
+        self.assertEqual(first['batches'],second['batches'])
+
     def test_queue_shows_live_recovery_and_retries_only_unlinked_sites(self):
         from navigation_cache import queue_state
 

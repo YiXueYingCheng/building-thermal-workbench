@@ -43,6 +43,68 @@ class TimelineTests(unittest.TestCase):
         self.summary.write_text(json.dumps(self.raw),encoding='utf8')
         with self.q.db() as db:db.execute('UPDATE jobs SET result=?,result_sha256=?',(str(self.summary),sha(self.summary)))
 
+    def test_agent_guide_reads_layer_without_submitting(self):
+        import runpy
+        import shutil
+        import threading
+        from urllib.request import urlopen
+        from foundation import ROOT
+        from server import make_server
+        from stack_response import NODE
+
+        # Two boundary readings on a wall with no switching or feedback.
+        layer = dict(wall='S_FIXTURE', layer=2, name='test layer', outside=2, inside=3,
+                     switched=False, feedback=False, face='A', fixed_state='R')
+        self.raw['stack_response'] = {'selections': [layer]}
+        with closing(sqlite3.connect(self.sql)) as db, db:
+            for ident, node in [(4, 2), (5, 3)]:
+                db.execute('INSERT INTO ReportDataDictionary VALUES(?,0,?,?,?,?,?)',
+                           (ident, 'Avg', layer['wall'], NODE + str(node), 'Zone Timestep', 'C'))
+            for minute in range(5, 1441, 5):
+                time_id = 200 + minute
+                db.execute('INSERT INTO Time VALUES(?,2007,1,1,?,?,0,5,-1,1,1,0)',
+                           (time_id, minute // 60, minute % 60))
+                db.executemany('INSERT INTO ReportData VALUES(?,?,?)',
+                               [(time_id, 4, 22.0), (time_id, 5, 20.0)])
+        self.save()
+        shutil.copyfile(ROOT/'config.example.json', self.root/'config.json')
+        (self.root/'VERSION').write_text('guide-test', encoding='utf8')
+        docs = self.root/'docs'
+        docs.mkdir()
+        for name in ['AGENT_GUIDE.md', 'USER_GUIDE.md']:
+            shutil.copyfile(ROOT.parent/'docs'/name, docs/name)
+        server = make_server(self.root, port=0, start_workers=False)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f'http://127.0.0.1:{server.server_port}'
+        def get(route):
+            with urlopen(url + route, timeout=10) as res:
+                return res.read()
+        def queue_state():
+            with self.q.db() as db:
+                return [db.execute('SELECT * FROM '+table+' ORDER BY rowid').fetchall()
+                        for table in ('batches', 'jobs')]
+        before = queue_state()
+        guide = json.loads(get('/api/workspace-guide'))
+        materials = json.loads(get('/api/material-library'))
+        self.assertEqual(guide['material_modes'], materials['registration']['modes'])
+        self.assertEqual({d['id'] for d in guide['documents']} & {'user-guide','agent-guide'},
+                         {'user-guide','agent-guide'})
+        for key, file in [('user-guide', 'USER_GUIDE.md'), ('agent-guide', 'AGENT_GUIDE.md')]:
+            self.assertEqual(get('/api/workspace-docs/'+key), (docs/file).read_bytes())
+        read = runpy.run_path(str(ROOT.parent/'examples/read_wall_layer.py'))['read_layer']
+        choices = read(server.server_port, self.batch, 0)
+        chosen = choices['stack_selections'][0]
+        data = read(server.server_port, self.batch, 0, chosen['wall'], chosen['layer'], '01-01')
+        self.assertEqual(data['summary_sha256'], choices['summary_sha256'])
+        self.assertEqual(len(data['points']), 288)
+        self.assertEqual(data['points'][0], [0, 22.0, 20.0, 'A', 'R'])
+        with self.assertRaisesRegex(ValueError, '没有保存'):
+            read(server.server_port, self.batch, 0, 'unknown', 1, '01-01')
+        self.assertEqual(before, queue_state())
+
     def daily(self,start='01-01',end='01-03',system='SYSTEM A'):
         return rt.daily(self.root,self.batch,0,system,start,end)
 

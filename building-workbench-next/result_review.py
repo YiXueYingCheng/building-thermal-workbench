@@ -84,6 +84,9 @@ def status(root,ident):
         out['report']=read_json(p/'report.json');out['report_sha256']=sha(p/'report.json')
     if (p/'acceptance.json').exists():out['acceptance']=read_json(p/'acceptance.json')
     if (p/'decision.json').exists():out['user_decision']=read_json(p/'decision.json')['user_decision']
+    if job.get('workflow')=='warmup_annual' and 'warmup_windows' not in out.get('report',{}):
+        from warmup_scope import historical_windows
+        out['warmup_windows']=historical_windows(root,job)
     return out
 
 def latest(root,batch,index):
@@ -297,7 +300,7 @@ def _accept(root,ident,expected,decision=None):
         require(j['status']=='passed' and j['result_sha256']==done['result_sha256'],'已采用的结果记录发生变化。')
         reviewed(raw,root);return done
     require(j['status']=='review' and binding(j)==job['binding'],'待复核结果已变化，请重新检查。')
-    load_review(root,b['review'],b['checksum'],historical=True);verify_artifacts(raw,root)
+    load_review(root,b['review'],b['checksum'],historical=True,only_index=j['idx']);verify_artifacts(raw,root)
     c=evidence['review_conclusions'][0]
     require(len(evidence['review_conclusions'])==1 and c['identity']==j['identity'] and c['original_result_sha256']==j['result_sha256'] and c['batch']==j['batch'] and c['index']==j['idx'],'依据未绑定本次结果。')
     at=now();result=copy.deepcopy(raw)
@@ -326,7 +329,8 @@ class Reviews:
     def start(self,batch,index,force=False):
         with self.lock:
             from warmup_review import handle_start
-            candidate=handle_start(self.root,batch,index)
+            with ACCEPT_LOCK:
+                candidate=handle_start(self.root,batch,index,refresh=force)
             if candidate is not None:return candidate
             _,j,raw=target(self.root,batch,index);require(j['status']=='review','结果不处于待复核状态。')
             prior=self.latest(batch,index)

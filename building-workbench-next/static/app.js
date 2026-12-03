@@ -270,6 +270,11 @@ async function startWorkbench(){
   retry.textContent='重新加载工作区';retry.dataset.startupRetry='true';
   retry.addEventListener('click',event=>{event.stopPropagation();location.reload();});
   app.replaceChildren(explanation,retry);
+  return;
+ }
+ const target=new URLSearchParams(location.search);
+ if(['queue','case','budget'].includes(target.get('panel'))){
+  try{await openPanelDestination(target);}catch(error){notice(error.message,'error');}
  }
 }
 // The deferred feature scripts below app.js must finish before their functions are used.

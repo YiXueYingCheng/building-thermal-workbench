@@ -1,6 +1,6 @@
 # 安装与首次使用
 
-> 当前版本为 v0.73.16 公开预览版。已有 v0.72.2、v0.73.11 至 v0.73.15 或 v0.73.14-rc.1 至 rc.9 用户请看 [升级与备份恢复](UPGRADE_TO_0_73_16.md)，使用新包中的 Upgrade Workbench.cmd；不要直接覆盖旧工作区。
+> 当前版本为 v0.73.17 公开预览版。已有 v0.72.2、v0.73.11 至 v0.73.16 或 v0.73.14-rc.1 至 rc.9 用户请看 [升级与备份恢复](UPGRADE_TO_0_73_17.md)，使用新包中的 Upgrade Workbench.cmd；不要直接覆盖旧工作区。
 
 > 普通建筑导入可使用 [Drawing26 门洞修补版](../examples/drawing26-repaired/README.md)。
 
@@ -87,3 +87,9 @@ cd building-workbench-next
 - 结果复核按实际时段核查，详见 [警告与用户采用](RESULT_REVIEW.md)。
 
 [普通 Windows 启动、后台诊断与批次恢复](START_AND_RECOVER.md)：AI 协助部署后，日常使用请从普通 Windows 会话启动；页面提示会区分后台未就绪、批次暂停和资源等待。
+
+## 在一台电脑上共用并发名额
+
+同一 Windows 用户运行多个工作区时，可在各自的 `building-workbench-next/config.json` 中将 `shared_dispatch_directory` 填为同一个本地目录，例如 `"C:/WorkBenchShared/dispatch"`。请选择专用于调度且该用户可写的目录。保存后重启参与的工作区和计算后台。默认值 `null` 沿用单工作区调度。
+
+在任一参与工作区的“计算队列”调整“同机共享并发上限”。新组默认 1 路，开启跨端并行可先试 2 路。每端仍按自己的并行上限、内存、磁盘及 CPU 设置派发。调低共享上限时，现有算例运行到结束，名额腾出后再派发。申请强制独占的算例须等同组其他算例完成。控制面板显示同组已占用名额，队列显示等待原因。

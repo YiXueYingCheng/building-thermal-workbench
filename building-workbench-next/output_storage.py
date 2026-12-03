@@ -2,7 +2,7 @@
 from pathlib import Path
 from contextlib import contextmanager,closing
 import ctypes,hashlib,json,math,msvcrt,os,re,shutil,sqlite3,uuid
-from foundation import ROOT,now,read_json,write_json,owned,canonical,loads,digest
+from foundation import ROOT,now,read_json,write_json,owned,canonical,loads,digest,sha
 
 def volume(path):
     root = Path(path).anchor
@@ -50,7 +50,7 @@ def safe_path(raw):
         if any(ch in part for ch in '<>:"|?*') or any(ord(ch) < 32 for ch in part) or part.endswith((' ', '.')):
             raise ValueError('文件夹名称含有不支持的字符。')
     for parent in [path, *path.parents]:
-        if parent.exists() and (parent.is_symlink() or getattr(parent.stat(), 'st_file_attributes', 0) & 0x400):
+        if parent.is_symlink() or (parent.exists() and getattr(parent.lstat(), 'st_file_attributes', 0) & 0x400):
             raise ValueError('结果位置暂不支持符号链接、目录联接或其他重定向文件夹。')
     return resolved
 
@@ -71,6 +71,63 @@ def writable(folder):
                 warnings.warn('结果目录写入回读检查已结束，但检查临时文件未能清理：'+str(path)+'；'+str(error),RuntimeWarning)
 
 MARKER='.building-workbench-next-output.json'
+
+def workspace_key(root):
+    return hashlib.sha256(str(Path(root).resolve()).encode()).hexdigest()
+
+def prior_marker(path):
+    file=path/MARKER
+    safe_path(str(file))
+    if not file.exists():return None
+    if not file.is_file() or file.stat().st_size>4096:
+        raise ValueError('结果目录标识无效，请核对所选文件夹。')
+    marker=read_json(file)
+    if not (isinstance(marker,dict) and type(marker.get('schema')) is int and marker['schema']==1
+            and isinstance(marker.get('id'),str) and re.fullmatch('[0-9a-f]{32}',marker['id'])
+            and isinstance(marker.get('workspace'),str) and re.fullmatch('[0-9a-f]{64}',marker['workspace'])):
+        raise ValueError('无法识别此结果目录标识，请选择原工作台登记的文件夹。')
+    return marker
+
+def check_existing_folder(path):
+    if not path.is_dir():raise ValueError('请选中以前存放结果的文件夹。')
+    marker=prior_marker(path)
+    sampled=0
+    for child in path.iterdir():
+        if child.name==MARKER:continue
+        if not re.fullmatch('[0-9a-f]{32}',child.name) or not child.is_dir() or child.is_symlink() or getattr(child.lstat(),'st_file_attributes',0)&0x400:
+            raise ValueError('此文件夹含有其他内容（'+child.name+'）。请选择直接存放算例的专用结果目录。')
+        # A registered directory can contain failed, interrupted or cache-only attempts.
+        if sampled>=3:continue
+        result=safe_path(str(child/'result.json'))
+        if not result.is_file():continue
+        data=read_json(result)
+        if not (isinstance(data,dict) and data.get('attempt')=='attempt_'+child.name
+                and re.fullmatch('[a-f0-9]{64}',str(data.get('identity'))) and isinstance(data.get('artifacts'),dict)):
+            raise ValueError('算例结果记录与目录不符：'+child.name)
+        if marker is None:
+            model=safe_path(str(child/'model.epJSON'))
+            checks=[value for name,value in data['artifacts'].items() if Path(name).name=='model.epJSON']
+            if not model.is_file() or checks!=[sha(model)]:
+                raise ValueError('缺少目录标识，抽查的模型与结果记录无法核对：'+child.name)
+        sampled+=1
+    if marker is None and not sampled:
+        raise ValueError('没有找到工作台目录标识或可核对的算例结果。新目录请使用“登记新目录”。')
+    return marker,sampled
+
+def historical_binding(root,path):
+    dbpath=Path(root)/'data/execution/queue.sqlite'
+    if not dbpath.is_file():return None
+    found=None
+    with closing(sqlite3.connect(dbpath.as_uri()+'?mode=ro',uri=True)) as db:
+        for table in ('batch_storage','attempt_storage'):
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():continue
+            for row in db.execute('SELECT DISTINCT snapshot,sha256 FROM '+table):
+                snap=decode(row)
+                if Path(snap['path'])!=path:continue
+                if found and any(found[k]!=snap[k] for k in ('id','marker','volume')):
+                    raise ValueError('此路径对应多份不同的历史登记，请核对原磁盘及登记。')
+                found=snap
+    return found
 
 @contextmanager
 def locked(root):
@@ -109,9 +166,9 @@ def inspect(item,root=ROOT,probe=False):
         else:return dict(item,online=True,current_volume=info,free_gib=info['free_gib'],error=None,directory_pending=True)
     if not path.is_dir():raise ValueError('保存文件夹不可用，请检查连接；不会自动改存其他位置。')
     if item.get('marker'):
-        if item['marker'].get('workspace')!=hashlib.sha256(str(Path(root).resolve()).encode()).hexdigest():raise ValueError('此保存位置属于另一工作区，不能直接写入或重新绑定。')
-        p=path/MARKER
-        if not p.is_file() or read_json(p)!=item['marker']:raise ValueError('保存目录标识不匹配，请检查原磁盘及文件夹。')
+        if prior_marker(path)!=item['marker']:raise ValueError('保存目录标识不匹配，请检查原磁盘及文件夹。')
+        if workspace_key(root) not in (item['marker'].get('workspace'),item.get('confirmed_workspace')):
+            raise ValueError('工作区路径已变化，请使用“续用已有结果目录”重新核对。')
     if probe:writable(path)
     return dict(item,online=True,current_volume=info,free_gib=info['free_gib'],error=None)
 
@@ -122,7 +179,7 @@ def status(root=ROOT):
         except (OSError,ValueError) as e:rows.append(dict(item,online=False,free_gib=None,error=str(e)))
     return dict(default=config(root)['default'],items=rows,workspace_path=str(Path(root).resolve()),workspace_free_gib=volume(root)['free_gib'])
 
-def register(raw,label,root=ROOT):
+def register(raw,label,root=ROOT,*,reuse=False):
     if (Path(root)/'.recovery-copy.json').exists():raise ValueError('恢复副本不能登记新的计算位置。')
     if not isinstance(label,str) or not 1<=len(label.strip())<=60:raise ValueError('请输入 1 至 60 字的位置名称。')
     path=safe_path(raw);workspace=Path(root).resolve()
@@ -130,17 +187,42 @@ def register(raw,label,root=ROOT):
     if len(str(path))+1+32+35>=260:raise ValueError('保存路径过长，请选择较短的文件夹，给算例和结果文件留出空间。')
     with locked(root):
         info=volume(path)
-        for known in entries(root):
+        cfg=config(root)
+        existing=None
+        for known in [local(root),*cfg['roots']]:
             kp=Path(known['path']).resolve()
-            if path==kp:return inspect(known,root,True)
+            if path==kp:
+                if not reuse:return inspect(known,root,True)
+                existing=known
+                continue
             if path.is_relative_to(kp) or kp.is_relative_to(path):raise ValueError('保存位置不能互相包含，请选独立文件夹。')
-        if path.exists() and (not path.is_dir() or any(path.iterdir())):raise ValueError('请选空文件夹或新文件夹，避免混入旧平台结果及归档。')
+        marker=None
+        binding=existing
+        if reuse:
+            marker,sampled=check_existing_folder(path)
+            history=historical_binding(workspace,path)
+            if existing and history and any(existing[k]!=history[k] for k in ('id','marker','volume')):
+                raise ValueError('此目录的登记与历史批次不一致，请核对原登记。')
+            binding=existing or history
+            if binding and (binding['marker']!=marker or binding['volume']!=identity(info)):
+                raise ValueError('与原登记的目录标识或磁盘不符，请接回原结果目录。')
+            if binding and any(r['id']==binding['id'] and r is not existing for r in cfg['roots']):
+                raise ValueError('原保存位置编号已登记到其他路径，请检查磁盘路径。')
+        elif path.exists() and (not path.is_dir() or any(path.iterdir())):
+            raise ValueError('此目录已有内容。如为工作台结果，请点击“续用已有结果目录”。')
         path.mkdir(parents=True,exist_ok=True);writable(path)
-        marker=dict(schema=1,id=uuid.uuid4().hex,workspace=hashlib.sha256(str(workspace).encode()).hexdigest())
-        with (path/MARKER).open('x',encoding='utf8') as f:json.dump(marker,f);f.flush();os.fsync(f.fileno())
-        item=dict(id='storage_'+uuid.uuid4().hex[:16],label=label.strip(),path=str(path),marker=marker,volume=identity(info),created=now())
-        cfg=config(root);cfg['roots'].append(item);write_json(workspace/'data/output-storage.json',cfg,workspace)
-        return inspect(item,root)
+        if marker is None:
+            marker=dict(schema=1,id=uuid.uuid4().hex,workspace=workspace_key(workspace))
+            with (path/MARKER).open('x',encoding='utf8') as f:json.dump(marker,f);f.flush();os.fsync(f.fileno())
+        item=existing or dict(id=binding['id'] if binding else 'storage_'+uuid.uuid4().hex[:16],
+                              label=label.strip(),path=binding['path'] if binding else str(path),
+                              marker=marker,volume=identity(info),created=now())
+        if reuse:item['confirmed_workspace']=workspace_key(workspace)
+        result=inspect(item,root)
+        if existing is None:cfg['roots'].append(item)
+        write_json(workspace/'data/output-storage.json',cfg,workspace)
+        if reuse:result.update(sampled=sampled,is_default=cfg['default']==item['id'])
+        return result
 
 def capture(ident=None,root=ROOT,probe=False):
     r=inspect(entry(ident,root),root,probe)

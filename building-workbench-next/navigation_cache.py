@@ -6,7 +6,7 @@ their original content checks. Each saved snapshot has its own content checksum.
 from pathlib import Path
 from collections import defaultdict
 import threading
-import copy,sqlite3
+import copy,json,sqlite3
 from contextlib import closing
 from foundation import digest,read_json,write_json,now,sha
 CODE=sha(__file__)
@@ -86,18 +86,31 @@ def geometry(record,catalog,root):
     value=cached(root,['geometry',building['id']],digest(context),lambda:[Path(root)/'data/current.json'],lambda:building_geometry.describe(record,catalog))
     return dict(value,record_id=record['id'],revision=record['revision'])
 def queue_state(queue,root):
-    from contextlib import closing
-    import sqlite3
+    from output_storage import batch_destination
     root=Path(root);dbpath=root/'data/execution/queue.sqlite'
     def build():
-        value=queue.state();value.pop('worker',None);value.pop('resources',None)
+        batches=[]
         with closing(sqlite3.connect(dbpath.as_uri()+'?mode=ro',uri=True)) as db:
-            ids=dict(db.execute("SELECT id,json_extract(plan,'$.record_id') FROM batches"))
-        for b in value['batches']:b['record_id']=ids[b['id']]
-        return value
+            db.execute('BEGIN')
+            for row in rows:
+                saved=db.execute('SELECT plan FROM batches WHERE id=? AND checksum=?',(row['id'],row['checksum'])).fetchone()
+                if saved is None:raise ValueError('批次清单已变化，请刷新任务摘要。')
+                plan=json.loads(saved[0])
+                cases=[dict(idx=i,**{k:case[k] for k in ('city','mode','site_id','period','step_minutes')})
+                       for i,case in enumerate(plan['cases'])]
+                batches.append(dict(id=row['id'],review=row['review'],created=row['created'],revision=plan['revision'],
+                                    record_id=plan.get('record_id'),record_name=plan['record_name'],case_count=plan['case_count'],
+                                    output_contract=plan.get('output_contract','monthly_period_v1'),
+                                    storage=batch_destination(root,row['id']),jobs=cases))
+        return dict(batches=batches)
     rows,jobs,storage=live_queue(root,with_recalculations=True)
     value=cached(root,'queue',queue_identity(rows,storage),lambda:[],build)
     value=refresh_batches(value,rows,jobs)
+    from execution_failure_view import explain_old_step_error
+    for batch in value['batches']:
+        for job in batch.get('jobs',[]):
+            if job.get('error')=='求解步长不符。':
+                job['error']=explain_old_step_error(root,job)
     from worker_runtime import status
     exclusive=next((dict(batch=j['batch'],index=j['idx']) for j in jobs if j.get('manual_start')=='exclusive'),None)
     return dict(value,resources=queue.policy(),worker=status(root),exclusive_job=exclusive)

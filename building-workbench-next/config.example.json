@@ -10,5 +10,6 @@
   "powershell": null,
   "plot_font": null,
   "initialization": "new_workspace",
+  "shared_dispatch_directory": null,
   "port": 8776
 }

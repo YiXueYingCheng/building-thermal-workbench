@@ -106,7 +106,7 @@ if __name__=='__main__':
     if len(sys.argv)==6:
         from plot_regional import plot as regional_plot
         folder,division,style,metric,_=sys.argv[1:]
-        if division=='climate' and style=='standard' and figure_kind(json.loads((Path(folder)/'dataset.json').read_text(encoding='utf8')))=='climate':
+        if metric in ('heating','cooling','total') and division=='climate' and style=='standard' and figure_kind(json.loads((Path(folder)/'dataset.json').read_text(encoding='utf8')))=='climate':
             plot(folder,metric)
             for ext in ('svg','pdf','png'):
                 (Path(folder)/('figure.'+ext)).rename(Path(folder)/('climate-overview.'+ext))

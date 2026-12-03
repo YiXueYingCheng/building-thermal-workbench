@@ -4,12 +4,12 @@ const beforeSetupNav=renderNav;
 renderNav=function(){
  libraryTitles.sources=S.boot.workspace?.standalone?'导入来源':'原平台来源';
  if(S.record)beforeSetupNav();
- else nav.innerHTML='<button type="button" data-view="material-library" aria-pressed="'+(S.view==='material-library')+'">公用材料库</button>';
+ else nav.innerHTML='<button type="button" data-view="execution" aria-pressed="'+(S.view==='execution')+'">计算队列</button><button type="button" data-view="material-library" aria-pressed="'+(S.view==='material-library')+'">公用材料库</button>';
  nav.insertAdjacentHTML('afterbegin','<button type="button" data-view="workspace" aria-pressed="'+(S.view==='workspace')+'">工作区设置</button>');
 };
 function workspaceSetupView(){
  const w=S.boot.workspace,e=w.engine;
- return `<section class="section"><div class="row"><div><h1>${S.boot.records.length?'工作区设置':'建立你的研究工作区'}</h1><p>先准备计算引擎和气象，再导入建筑，建立自己的研究方案。</p></div><button data-setup="refresh">刷新登记状态</button></div>
+ return `<section class="section"><div class="row"><div><h1>${S.boot.records.length?'工作区设置':'建立你的研究工作区'}</h1><p>先准备计算引擎和气象，再导入建筑，建立自己的研究方案。</p></div><div class="actions"><button data-view="guide">使用指南</button><button data-setup="refresh">刷新登记状态</button></div></div>
  <div class="grid2"><section class="well"><h2>1. 计算引擎</h2><p>${e?'已登记 '+esc(e.version):'尚未登记'}</p><p>当前转换程序使用 EnergyPlus ${esc(w.required_engine)}。</p><label class="field">energyplus.exe 完整路径<input id="setup-engine-path" value="${esc(S.enginePath||e?.executable||'')}" placeholder="选择已安装的 EnergyPlus"></label><div class="actions"><button data-setup="browse-engine">浏览…</button><button data-setup="register-engine" class="primary">核验并登记引擎</button></div><p class="muted">登记只读取版本和文件校验值。新导入建筑使用此次登记；已有方案保留各自绑定。</p></section>
  <section class="well"><h2>2. 气象文件</h2><p>已有 ${w.weather_count} 个可用地点。</p><p>导入自己的 EPW 文件，核对逐时完整性、地点及来源说明。</p><button data-weather-action="open">导入 EPW 气象</button> <button data-weather-action="library">管理已导入气象</button><p class="muted">地点可以暂不分类，之后在方案范围中明确选择。</p></section>
  <section class="well"><h2>3. 建筑模型</h2><p>从已有模型文件读取房间与围护结构，再核对作息和温控配置。</p><p>${buildingImportFormatText()}</p><button data-import-action="open"${!e&&!S.boot.records.length||!w.weather_count?' disabled':''}>导入建筑模型</button>${buildingImportPreparation()}${buildingImportFileHelp()}<p class="muted">${!e&&!S.boot.records.length?'请先登记引擎。 ':''}${!w.weather_count?'请先导入气象。 ':''}转换核对通过后，确认加入建筑列表，再另存为研究方案。</p></section>

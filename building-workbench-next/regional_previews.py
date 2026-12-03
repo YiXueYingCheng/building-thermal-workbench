@@ -23,13 +23,14 @@ class RegionalPreviews:
         if not isinstance(view,dict):
             raise ValueError('请选择地图分区和样式。')
         division,style,metric = (view.get(k) for k in ('division','style','metric'))
-        if division not in ('country','climate','china') or style not in ('standard','pair') or metric not in ('heating','cooling','total'):
+        estimate = view.get('_estimate')
+        if division not in ('country','climate','china') or style not in ('standard','pair') or metric not in (('electricity','carbon') if estimate else ('heating','cooling','total')):
             raise ValueError('未知的地图分区、样式或指标。')
-        if data['blocked'] or not data['paired_sites'] or data['metric']=='temperature' or not data.get('normalized'):
+        if not estimate and (data['blocked'] or not data['paired_sites'] or data['metric']=='temperature' or not data.get('normalized')):
             raise ValueError('地图预览需要已配对的冷热需求和温控面积。')
         font = figure_font(self.root)
         python = workspace_config(self.root)['plot_python']
-        key = (data['dataset_sha256'],division,style,metric,str(font),font.stat().st_mtime_ns,python)
+        key = (data['dataset_sha256'],estimate['sha256'] if estimate else None,division,style,metric,str(font),font.stat().st_mtime_ns,python)
         # A single plotting process at a time; other workbench endpoints do not acquire this lock.
         with self.lock:
             if key in self.images:
@@ -38,6 +39,8 @@ class RegionalPreviews:
             with TemporaryDirectory(prefix='wb-map-preview-') as tmp:
                 folder=Path(tmp)
                 (folder/'dataset.json').write_text(json.dumps(data,ensure_ascii=False),encoding='utf-8')
+                if estimate:
+                    (folder/'estimate-map.json').write_text(json.dumps(estimate,ensure_ascii=False),encoding='utf-8')
                 if reviews(data):
                     (folder/'user-review-notes.json').touch()
                 if division=='climate':

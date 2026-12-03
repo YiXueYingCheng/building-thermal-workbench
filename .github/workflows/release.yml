@@ -16,7 +16,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  guide-check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-lock.txt
+      - name: Verify Agent contract, guide and read-only example
+        working-directory: building-workbench-next
+        run: |
+          Copy-Item config.example.json config.json
+          python -B -X utf8 -m unittest test_agent_error_codes test_agent_contract test_public_controls test_result_timeline.TimelineTests.test_agent_guide_reads_layer_without_submitting
   release:
+    needs: guide-check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

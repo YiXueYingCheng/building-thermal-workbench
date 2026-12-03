@@ -2,6 +2,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from accdb_conversion import building_weather_site
+from accdb_import import import_weather_mode
 from foundation import sha
 from model_adapter import VerifiedReader
 from test_weather_quality import sample, encoded
@@ -9,6 +11,23 @@ from weather_import import inventory, merge, register, register_folder_item
 
 
 class WeatherReferenceTests(unittest.TestCase):
+    def test_building_site_keeps_registration_policy_and_pinned_content(self):
+        from weather_import import KIND
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'station.epw'
+            path.write_bytes(encoded(*sample()))
+            original = dict(name='站点', weather=dict(path=str(path), sha256=sha(path)))
+            for fields, mode in [({}, 'snapshot'), (dict(source_kind=KIND), 'copy'),
+                                 (dict(source_kind=KIND, storage_mode='reference'), 'reference')]:
+                site = {**original, **fields}
+                self.assertEqual(import_weather_mode(site), mode)
+                adopted = building_weather_site('any-building', site, path)
+                self.assertEqual(import_weather_mode(adopted), mode)
+                self.assertEqual(adopted['weather']['sha256'], original['weather']['sha256'])
+            path.write_bytes(b'different content')
+            with self.assertRaisesRegex(ValueError, '气象文件已变化'):
+                building_weather_site('any-building', original, path)
+
     def test_two_workspaces_share_source_and_legacy_copy_is_independent(self):
         catalog = {'sites': {}, 'global_bundle': {'classes': []}}
         with tempfile.TemporaryDirectory() as folder:

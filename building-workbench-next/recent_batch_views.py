@@ -74,6 +74,10 @@ class Entry:
             return False
 
 
+class ResultChanged(ValueError):
+    """The previously read result is no longer current."""
+
+
 class RecentViews:
     watch_failure_logs = False
     workspace_files = ('drafts.sqlite', 'drafts.sqlite-wal', 'output-storage.json', 'current.json', 'coverage-results/index.json')
@@ -118,6 +122,7 @@ class RecentViews:
                         optional.append(data / 'storage-management/retention' / (job['attempt']+'.json'))
                     if job['status'] == 'failed' and self.watch_failure_logs:
                         try:
+                            optional.append(self.root/'verification/warmup-replays'/job['attempt']/'receipt.json')
                             folder = output_storage.attempt_folder(self.root, job['attempt'])
                             optional.extend(folder / name for name in ('run/eplusout.err', 'run/eplusout.end',
                                                                        'warmup.jsonl', 'launch.json'))
@@ -132,10 +137,10 @@ class RecentViews:
                 bindings = tuple(reads.values.values())
             verified = now()
             if self.registry(ident)[0] != key:
-                raise ValueError('读取期间批次登记或文件发生变化，请重新打开。')
+                raise ResultChanged('读取期间批次登记或文件发生变化，请重新打开。')
             if before is not None and marks is not None:
                 if before != file_marks(optional) or marks != file_marks(paths):
-                    raise ValueError('读取期间来源文件发生变化，请重新打开。')
+                    raise ResultChanged('读取期间来源文件发生变化，请重新打开。')
                 cacheable = cacheable and all(marks[p] is None for p in removed)
             else:
                 cacheable = False
