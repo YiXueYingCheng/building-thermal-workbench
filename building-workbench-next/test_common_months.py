@@ -1,4 +1,7 @@
 import copy
+import hashlib
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 from comparison_results import assemble, common_month_results
@@ -60,6 +63,51 @@ class CommonMonthTests(unittest.TestCase):
         result = report()
         self.assertEqual(result['common_months']['months'][0]['paired_sites'],1)
         self.assertEqual((result['paired_sites'],result['monthly']), (0,[]))
+        with TemporaryDirectory() as folder:
+            epw=Path(folder)/'station.epw'
+            raw=b'LOCATION,Honiara,,SLB,TMY,91517,-9.435,159.954,11,9\n'
+            epw.write_bytes(raw)
+            checksum=hashlib.sha256(raw).hexdigest()
+            sources=[dict(id=side,cases={'s':dict(self.row(record['factors']['scope']['period'],n),
+                                                  weather_sha256=checksum)})
+                     for side,record,n in [('left',a,12),('right',b,11)]]
+            def mapped():
+                return assemble(dict(metric='total'),a,b,*sources,catalog,'controlled',weather_paths={checksum:epw})
+            located=mapped()
+            site,=located['sites']
+            self.assertEqual((site['latitude'],site['longitude'],site['country']),(-9.435,159.954,'SLB'))
+            self.assertEqual((site['status'],located['paired_sites']),('excluded',0))
+            self.assertEqual(located['common_months'],result['common_months'])
+            self.assertEqual(located['estimate_settings_sha256'],result['dataset_sha256'])
+            self.assertNotEqual(located['dataset_sha256'],result['dataset_sha256'])
+            from estimate_maps import map_inputs
+            scope=dict(month=2,site='s',basis='strict')
+            view=dict(metric='total',style='standard',division='country',load_scope=scope)
+            snapshot, options=map_inputs(view,located,None,catalog)
+            self.assertEqual(options,dict(metric='total',style='standard',division='country'))
+            self.assertEqual((snapshot['period'],snapshot['paired_sites']),([2,1,2,28],1))
+            self.assertEqual(snapshot['sites'][0]['total_saved_kWh'],1)
+            self.assertEqual(snapshot['sites'][0]['country'],'SLB')
+            self.assertIsNone(snapshot['sites'][0]['cooling_saved_percent'])
+            self.assertEqual(snapshot['source_dataset_sha256'],located['dataset_sha256'])
+            self.assertEqual((located['paired_sites'],located['sites'][0]['status']),(0,'excluded'))
+            catalog['global_bundle']['classes']=[dict(id=1, climate='Af', name='热带雨林', expected_sites=1)]
+            catalog['sites']['documented']=dict(id='documented',name='Station',weather={'sha256':checksum},
+                                                climate='Af',climate_basis='Verified at EPW coordinates')
+            enriched=mapped()
+            self.assertEqual(enriched['sites'][0]['map_climate_source']['site_id'],'documented')
+            self.assertEqual(enriched['strict_classes'][0]['valid_sites'],0)
+            snapshot,_=map_inputs(view,enriched,None,catalog)
+            self.assertEqual(snapshot['sites'][0]['climate'],'Af')
+            self.assertEqual(snapshot['sites'][0]['total_saved_kWh'],1)
+            for invalid in [dict(month=0),dict(month=3),dict(site='unknown')]:
+                with self.assertRaises(ValueError):
+                    map_inputs(dict(view,load_scope=dict(scope,**invalid)),located,None,catalog)
+            epw.write_bytes(raw+b'changed')
+            self.assertIsNone(mapped()['sites'][0]['country'])
+            sources[1]['cases']['s']['weather_sha256']='other'
+            self.assertEqual(mapped()['common_months']['months'][0]['paired_sites'],0)
+            self.assertNotIn('map_climate_source',mapped()['sites'][0])
         b['numerics']['engine'] = 'other'
         self.assertNotIn('common_months',report())
 

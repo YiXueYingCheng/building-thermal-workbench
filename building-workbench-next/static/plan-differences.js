@@ -52,8 +52,8 @@ function planFields(a,b,path=[],out=[]){
  }
  out.push({path,a,b,equal:planEqual(a,b)});return out;
 }
-function planFieldName(path,group){
- let a=group==='numerics'?S.comparison?.left.numerics:S.comparison?.left.factors[group],b=group==='numerics'?S.comparison?.right.numerics:S.comparison?.right.factors[group];
+function planFieldName(path,group,values){
+ let [a,b]=values||[S.comparison?.left,S.comparison?.right].map(r=>group==='numerics'?r?.numerics:r?.factors[group]);
  let opticsA,opticsB;
  return path.map(k=>{
   if(k==='optics'){opticsA=a;opticsB=b;}

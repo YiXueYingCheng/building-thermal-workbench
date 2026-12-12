@@ -24,22 +24,33 @@ function estimateMapScenario(rows,month,site,basis){
  }]));
  return {month:month?.month||0,site:site?.site_id||null,basis,settings};
 }
-function openEstimateMap(d,month,site){
+function openEstimateMap(d,month,site,fromLoads=false){
  const rows=estimateSitesRows(d,month).filter(r=>!site||r.site.site_id===site.site_id);
- const scope=estimateScope(d.dataset_sha256);
+ const scope=estimateScope(estimateSettingsKey(d));
  scope.maps??={};
- const viewId=JSON.stringify([month?.month||0,site?.site_id||null]);
- const saved=scope.maps[viewId]??={division:S.mapDivision||'country',style:'standard',metric:'electricity',basis:'strict',scroll:0};
+ const viewId=JSON.stringify([month?.month||0,site?.site_id||null])+(fromLoads?':loads':'');
+ const saved=scope.maps[viewId]??={division:S.mapDivision||'country',style:'standard',metric:fromLoads?'total':'electricity',basis:'strict',scroll:0};
+ const pairedIds=new Set(rows.filter(r=>r.basis!=='未纳入').map(r=>r.site.site_id));
+ const hasClimate=d.sites.some(s=>pairedIds.has(s.site_id)&&s.climate);
+ if(!hasClimate&&saved.division==='climate')saved.division='country';
+ if(month)saved.basis='strict';
+ const loads={heating:'供暖需求降低',cooling:'制冷需求降低',total:'总冷热需求降低'};
+ const estimates=estimateComparisonAvailable(d)?{electricity:'估算节电（kWh）',carbon:'估算运行减排（kg CO₂）'}:{};
+ const metrics={...loads,...estimates};
+ if(!Object.hasOwn(metrics,saved.metric))saved.metric='total';
+ const divisions=hasClimate?mapDivisions:Object.fromEntries(Object.entries(mapDivisions).filter(([key])=>key!=='climate'));
  const req=comparisonRequest();
  let restoreTop=saved.scroll;
  const dialog=document.createElement('dialog');
  dialog.className='estimate-map-dialog';
- dialog.setAttribute('aria-label','节电与运行减排地图');
+ const title=Object.keys(estimates).length?'冷热需求、节电与运行减排地图':'冷热需求地图';
+ dialog.setAttribute('aria-label',title);
  const period=month?[month.month,1,month.month,month.days]:d.period;
  const select=(key,label,entries)=>`<label>${label}<select data-map-choice="${key}">${Object.entries(entries).map(([k,v])=>`<option value="${k}" ${saved[key]===k?'selected':''}>${esc(v)}</option>`).join('')}</select></label>`;
- dialog.innerHTML=`<div class="row"><div><h2>节电与运行减排地图</h2><p class="muted">${esc(site?.city||d.comparison.name)} · ${esc(monthPeriodText(period))}</p></div><button type="button" data-return-estimate autofocus>返回估算</button></div>
- <div class="estimate-fields">${select('division','地图分区',mapDivisions)}${select('style','图片样式',{standard:'标准图',pair:'等积双图'})}${select('metric','指标',{electricity:'估算节电（kWh）',carbon:'估算运行减排（kg CO₂）'})}${select('basis','配对口径',{strict:'严格配对',inclusive:'含已确认跨步长豁免'})}</div>
- <p data-samples></p><div class="actions"><button data-action-map="preview">预览地图</button><button data-action-map="export">导出图表与数据包</button><button data-action-map="origin">导出可编辑 Origin 工程</button></div>
+ dialog.innerHTML=`<div class="row"><div><h2>${title}</h2><p class="muted">${esc(site?.city||d.comparison.name)} · ${esc(monthPeriodText(period))}</p></div><button type="button" data-return-estimate autofocus>${fromLoads?'返回负荷对比图':'返回估算'}</button></div>
+ <div class="estimate-fields">${select('division','地图分区',divisions)}${select('style','图片样式',{standard:'标准图',pair:'等积双图'})}${select('metric','指标',metrics)}${select('basis','配对口径',month?{strict:'共同月份同步长配对'}:{strict:'严格配对',inclusive:'含已确认跨步长豁免'})}</div>
+ ${!hasClimate&&pairedIds.size?'<p class="muted">这些站点尚无可核实的气候类型，可按气象站的国家或省份出图。</p>':''}
+ <dl class="estimate-coverage" data-samples></dl><p class="muted" data-map-note></p><div class="actions"><button class="primary" data-action-map="preview">预览地图</button><button data-action-map="export">导出图表与数据包</button><button data-action-map="origin">导出可编辑 Origin 工程</button></div>
  <p data-feedback role="status" aria-live="polite"></p><div data-files class="actions"></div><div data-image></div>`;
  let generation=0,view,signature;
  const feedback=dialog.querySelector('[data-feedback]'),files=dialog.querySelector('[data-files]'),imageSlot=dialog.querySelector('[data-image]');
@@ -47,8 +58,8 @@ function openEstimateMap(d,month,site){
  function show(action,result){
   if(action==='preview'){
    const btn=document.createElement('button');
-   btn.className='map-thumbnail';btn.setAttribute('aria-label','放大估算地图');
-   const img=document.createElement('img');img.alt='所选时段与配对口径的估算地图';img.src='data:image/png;base64,'+result.png;
+   btn.className='map-thumbnail';btn.setAttribute('aria-label','放大地图');
+   const img=document.createElement('img');img.alt=metrics[saved.metric]+' · '+monthPeriodText(period);img.src='data:image/png;base64,'+result.png;
    btn.append(img);btn.onclick=()=>openLargeMap(img.src);imageSlot.replaceChildren(btn);
    if(restoreTop)dialog.scrollTop=restoreTop;
    restoreTop=0;
@@ -81,15 +92,27 @@ function openEstimateMap(d,month,site){
  }
  function update(){
   generation++;busy=new Set();
-  const pair=saved.style==='pair';
-  dialog.querySelector('[data-map-choice="metric"]').closest('label').hidden=pair;
+  const pair=saved.style==='pair',load=Object.hasOwn(loads,saved.metric);
+  const metricSelect=dialog.querySelector('[data-map-choice="metric"]');
+  if(metricSelect.querySelector('option[value="electricity"]')){
+   metricSelect.querySelector('option[value="electricity"]').textContent=pair?'估算节电与运行减排':estimates.electricity;
+   metricSelect.querySelector('option[value="carbon"]').hidden=pair;
+   if(pair&&saved.metric==='carbon'){saved.metric='electricity';metricSelect.value=saved.metric;}
+  }
   const members=rows.filter(r=>r.v&&(saved.basis==='inclusive'||r.basis!=='跨步长豁免'));
   const energy=members.filter(r=>Number.isFinite(r.v.energy)).length,carbon=members.filter(r=>Number.isFinite(r.v.emission)).length;
-  const available=pair?energy>0:(saved.metric==='electricity'?energy:carbon)>0;
-  dialog.querySelector('[data-samples]').textContent=`所选 ${rows.length} 地点 · 配对 ${members.length} · 可估算节电 ${energy} · 可估算运行减排 ${carbon}。`+
+  const available=load?members.length>0&&d.normalized:(pair||saved.metric==='electricity'?energy:carbon)>0;
+  const samples=[['所选地点',rows.length],['已配对',members.length]];
+  if(!load)samples.push(['可估算节电',energy],['可估算运行减排',carbon]);
+  dialog.querySelector('[data-samples]').innerHTML=samples
+   .map(([name,count])=>`<div><dt>${name}</dt><dd>${count}<small> 地点</small></dd></div>`).join('');
+  dialog.querySelector('[data-map-note]').textContent=load?
+   (pair?'左图为降低率（%），右图为单位面积降低量（kWh/m²）。':'颜色表示参考减研究的单位面积负荷差（MJ/m²）。')+'各分区按配对地点等权。':
    (pair?'左图为节电，右图为运行减排。':'')+'各分区按有值站点等权，灰色表示缺少有效估算。';
-  feedback.textContent=available?'':'请返回估算填写设备系数。减排还需地点电力因子、供能地区、年份和出处。';
-  view={division:saved.division,style:saved.style,metric:pair?'electricity':saved.metric,scenario:estimateMapScenario(rows,month,site,saved.basis)};
+  feedback.textContent=available?'':load?'负荷地图需要有效配对和已核实的温控面积。':'请返回估算填写设备系数。减排还需地点电力因子、供能地区、年份和出处。';
+  view={division:saved.division,style:saved.style,metric:saved.metric};
+  if(load)view.load_scope={month:month?.month||0,site:site?.site_id||null,basis:saved.basis};
+  else view.scenario=estimateMapScenario(rows,month,site,saved.basis);
   signature=JSON.stringify([d.dataset_sha256,req,view]);
   imageSlot.replaceChildren();files.replaceChildren();
   for(const b of dialog.querySelectorAll('[data-action-map]'))b.disabled=!available;
@@ -97,7 +120,7 @@ function openEstimateMap(d,month,site){
  }
  dialog.onchange=e=>{
   const key=e.target.dataset.mapChoice;if(!key)return;
-  saved[key]=e.target.value;restoreTop=0;saved.scroll=0;saveEstimateScope(d.dataset_sha256);update();
+  saved[key]=e.target.value;restoreTop=0;saved.scroll=0;saveEstimateScope(estimateSettingsKey(d));update();
  };
  dialog.onclick=e=>{
   e.stopPropagation();
@@ -105,10 +128,14 @@ function openEstimateMap(d,month,site){
   const b=e.target.closest('[data-action-map]');if(b)work(b.dataset.actionMap);
  };
  dialog.addEventListener('scroll',()=>{saved.scroll=dialog.scrollTop;},{passive:true});
- dialog.addEventListener('close',()=>{generation++;saveEstimateScope(d.dataset_sha256);dialog.remove();},{once:true});
+ dialog.addEventListener('close',()=>{generation++;saveEstimateScope(estimateSettingsKey(d));dialog.remove();},{once:true});
  document.body.append(dialog);dialog.showModal();update();dialog.scrollTop=restoreTop;
 }
 document.addEventListener('click',event=>{
+ if(event.target.closest('[data-month-load-map]')){
+  const d=S.comparisonData,{month,site}=commonMonthSelection(d);
+  event.stopPropagation();openEstimateMap(d,month,site,true);return;
+ }
  const button=event.target.closest('[data-estimate-map-launch]');
  if(!button)return;
  const box=button.closest('.material-estimate');

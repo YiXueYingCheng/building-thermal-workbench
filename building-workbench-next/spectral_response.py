@@ -53,15 +53,17 @@ def frozen_case(root, ref, general=False):
     folder,case,record,plan,job,raw,token=registered_input(root,ref)
     kind=spectral_variant(record)
     if general:
-        from wall_observations import walls as model_walls
-        walls=list(model_walls(frozen_model(folder,case)))
+        from wall_observations import walls as model_walls, exterior_zones
+        model=frozen_model(folder,case)
+        roofs=exterior_zones(model,'roof')
+        walls=[*model_walls(model), *roofs]
     else:
         require(kind and raw.get('output_contract')=='timeseries_timestep_v1',
                 '该算例没有保存辐射材料逐步响应。')
         m=record['factors']['materials']
         walls=[w for a in m['applications'] if a['material_id']==m['definitions'][0]['id'] for w in a['target_ids']]
     return dict(ref=ref,record=record,case=case,raw=dict(raw,status=job['status'],weather_sha256=case['dependencies'][case['weather']]),
-                token=token,version=plan['record_sha256'],walls=walls,variant=kind,folder=folder,bookmark=plan.get('observation_followup'))
+                token=token,version=plan['record_sha256'],walls=walls,roofs=roofs if general else {},variant=kind,folder=folder,bookmark=plan.get('observation_followup'))
 
 
 def step_series(db,env,days,step,key,name,unit,frequency='Zone Timestep'):
@@ -183,8 +185,9 @@ def response(root, body):
         require(first['case']['site_id']==second['case']['site_id'],'同墙对照需要相同地点。')
         reason=pair_reason(first['raw'],second['raw'])
         require(not reason,reason)
-    walls=sorted(set.intersection(*(set(s['walls']) for s in sides)))
-    require(walls,'所选结果没有共同可查看的外墙。')
+    common=set.intersection(*(set(s['walls']) for s in sides))
+    walls=sorted(common,key=lambda name:(general and name in first.get('roofs',{}),name))
+    require(walls,'所选结果没有共同可查看的表面。')
     token=digest([[s['token'],s['version']] for s in sides])
     if 'known' in body and body['known']==token and 'wall' not in body:
         return dict(unchanged=True,view_token=token)
@@ -196,6 +199,12 @@ def response(root, body):
         if general:
             from wall_observations import METRICS
             from wall_switches import controlled_walls
+            out['roofs']={w:first['roofs'][w] for w in walls if w in first['roofs']}
+            out['point_frequencies']={}
+            for side in sides:
+                config=side['case'].get('wall_observations') or {}
+                for point in config.get('points',[]):
+                    out['point_frequencies'].setdefault(point['wall'], 'Hourly' if config['frequency']=='Hourly' else 'Zone Timestep')
             frequencies=set()
             for side,info in zip(sides,out['sides']):
                 info.update(switch_walls=sorted(controlled_walls(side['record'])),source_token=side['token'])
@@ -219,7 +228,7 @@ def response(root, body):
         return out
     require(body.get('view_token')==token,'结果来源已变化，请重新打开材料响应。')
     wall=body['wall']
-    require(wall in walls,'请选择两侧实际铺设范围内的墙。')
+    require(wall in walls,'请选择结果中列出的表面。')
     start,end=dt.date(2025,*period[:2]),dt.date(2025,*period[2:])
     if body.get('date')!='all':
         try:

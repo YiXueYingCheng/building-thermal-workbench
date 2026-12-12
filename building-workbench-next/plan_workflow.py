@@ -27,7 +27,7 @@ def preparations(record,activity,root,include_history=False,bindings=None):
             folder=owned(Path(root)/'data/execution/reviews'/r['review'],root)
             plan=read_json(folder/'plan.json')
             if (plan['record_id'],plan['revision'])!=(record['id'],record['revision']):continue
-            item=dict(id=r['review'],bundle_id=r['bundle_id'],output_contract=plan['output_contract'],created=r['created'],valid=False,note='')
+            item=dict(id=r['review'],plan_sha256=r['checksum'],bundle_id=r['bundle_id'],output_contract=plan['output_contract'],created=r['created'],valid=False,note='')
             rows.append(item)
             if sha(folder/'plan.json')!=r['checksum']:raise ValueError('准备清单摘要不符。')
             if plan['record_sha256']!=digest(record):raise ValueError('准备清单与当前保存版本的内容不一致。')
@@ -91,6 +91,19 @@ def build(record,saved,catalog,store,root=ROOT,batch_id=None,verify_results=Fals
         nodes=nodes,branches=branches,calendar_status=cap.get('calendar_status',[]),selected_batch=selected['id'] if selected else None,batches=batches,verified=verified,preparations=pending,preparation_history=history,
         comparisons=activity['comparisons'],inputs=activity['inputs'],other_versions=activity['other_versions'],issues=activity['issues']+issues,
         scope_sites=len(record['factors']['scope']['site_ids']),new_simulations=0)
+
+def historical_budget(root,store,review,checksum):
+    from preparation_recovery import saved_input
+    from calculation_budget import estimate
+    matches=[r for r in registry(root) if (r['review'],r['checksum'])==(review,checksum)]
+    if len(matches)!=1:raise ValueError('找不到对应的已登记预算。')
+    binding=matches[0]
+    _,record,bundle_sha=saved_input(root,binding['bundle_id'],store)
+    if bundle_sha!=binding['bundle_sha256']:raise ValueError('输入包清单与预算登记不一致。')
+    plan=checked(root,review,checksum,binding['bundle_id'],bundle_sha,record,historical=True)
+    return dict(estimate(root,plan,checksum),record_name=record['name'],revision=record['revision'],
+                plan_created=plan['created'],output_contract=plan['output_contract'])
+
 
 def restore(record,review,catalog,store,root=ROOT):
     """Reopen a known frozen review; never create another one or submit it."""

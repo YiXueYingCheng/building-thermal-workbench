@@ -73,7 +73,9 @@ def queue_snapshot(root):
         db.row_factory = sqlite3.Row
         db.execute('BEGIN')
         batches = [dict(r) for r in db.execute('SELECT * FROM batches ORDER BY created DESC,rowid DESC')]
-        jobs = {(r['batch'],r['idx']):dict(r) for r in db.execute('SELECT * FROM jobs')}
+        rows = [dict(r) for r in db.execute('SELECT * FROM jobs')]
+    from calendar_adoption import calendar_reference
+    jobs = {(r['batch'],r['idx']):calendar_reference(root,r) for r in rows}
     return batches, jobs
 
 
@@ -135,15 +137,26 @@ def match_case(reference, case, plan, model, required_physical, weather_sha, rea
 
 def result_evidence(job, case, root):
     if not job or job['identity'] != case['identity']:raise ValueError('任务与算例身份不一致。')
-    if job['status'] not in ('passed','reused'):
+    calendar_only=job.get('calendar_only') is True
+    if job['status'] not in ('passed','reused') and not calendar_only:
         return dict(accepted=False, status=job['status'], note='任务尚无已接受结果。')
     path = output_storage.checked_path(job['result'], root)
     if not job['result_sha256'] or sha(path) != job['result_sha256']:raise ValueError('结果汇总缺失或校验不符。')
     r = read_json(path)
+    if not calendar_only and r.get('acceptance_scope')=='annual_sensible_loads_only':
+        return dict(accepted=False,status=job['status'],note='全年显热需求已采用；当地日历依据需另行核对。')
     if any(r[k] != case[k] for k in ('identity','site_id','mode','period','step_minutes')) or r['status'] != 'passed':
         raise ValueError('结果身份或接受状态不符。')
     verify_artifacts(r,root)
-    review = reviewed(r, root)
+    if calendar_only:
+        from calendar_warmup_review import WORKFLOW
+        review=r.get('scientific_review') or {}
+        if (r.get('acceptance_scope')!=WORKFLOW or case.get('output_contract')!='daily_sensible_reference_v1'
+                or r.get('attempt')!=job['attempt'] or sha(output_storage.checked_path(review['evidence'],root))!=job['calendar_report_sha256']
+                or sha(output_storage.checked_path(review['original_result'],root))!=review['original_result_sha256']):
+            raise ValueError('当地日历审核与当前地点、原运行或试算依据不符。')
+    else:
+        review = reviewed(r, root)
     return dict(accepted=True, status=job['status'], result_path=str(path), result_sha256=job['result_sha256'],
                 days=r.get('days'), loads=r.get('loads'), scientific_review=review)
 
@@ -217,7 +230,7 @@ def build(record, catalog, root=ROOT, accepted_only=False):
         # every pending city's model while a large reference batch is running.
         # The separate input-readiness view still inspects all candidates.
         if accepted_only:
-            possibles=[item for item in possibles if jobs.get((item[0]['id'],item[4]['index']),{}).get('status') in ('passed','reused')]
+            possibles=[item for item in possibles if (job:=jobs.get((item[0]['id'],item[4]['index']),{})).get('status') in ('passed','reused') or job.get('calendar_only')]
         if not possibles:continue  # Do not compile new input just to say no result exists.
         try:
             model,report = compile_case(reference,sid,catalog,reader,operation_mode='controlled')

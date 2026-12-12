@@ -47,7 +47,7 @@ def build(record,catalog,root,input_ready=True):
             if not exact_record(plan,record,folder):continue
             life=submissions.review(item['review'],item['checksum'],bindings=bindings)
             if life['kind'] in ('submitted','finished'):
-                out['preparation_history'].append(dict(id=item['review'],created=plan['created'],lifecycle=life));continue
+                out['preparation_history'].append(dict(id=item['review'],plan_sha256=item['checksum'],created=plan['created'],lifecycle=life));continue
             row=dict(id=item['review'],plan_sha256=item['checksum'],created=plan['created'],valid=False,site_ids=[c['site_id'] for c in plan['cases']],issue='')
             out['preparations'].append(row)
             if life['kind'] in ('unknown','partial'):

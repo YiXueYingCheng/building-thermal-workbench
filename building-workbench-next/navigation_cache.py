@@ -8,7 +8,7 @@ from collections import defaultdict
 import threading
 import copy,json,sqlite3
 from contextlib import closing
-from foundation import digest,read_json,write_json,now,sha
+from foundation import digest,read_json,write_json,now,sha,owned
 CODE=sha(__file__)
 _locks=defaultdict(threading.RLock)
 def stamps(paths):
@@ -48,9 +48,11 @@ def live_queue(root, *, with_recalculations=False):
         db.row_factory=sqlite3.Row;db.execute('BEGIN')
         batches=[dict(r) for r in db.execute('SELECT id,review,checksum,mode,created FROM batches ORDER BY created DESC,rowid DESC')]
         columns='batch,idx,status,pid,attempt,error,updated'
-        if with_recalculations:columns+=',manual_start'
+        if with_recalculations:columns+=',manual_start,identity,result,result_sha256'
         jobs=[dict(r) for r in db.execute('SELECT '+columns+' FROM jobs ORDER BY idx')]
         if with_recalculations:
+            from step_followups import verified_links
+            followups=verified_links(db,Path(root))
             history=defaultdict(list)
             for link in db.execute(
                 'SELECT s.parent,s.idx,s.step,s.adopted,j.status FROM site_recalculations s '
@@ -60,7 +62,9 @@ def live_queue(root, *, with_recalculations=False):
                     step=link['step'],adopted=link['adopted'] is not None,status=link['status']))
             for job in jobs:
                 if job['status'] in ('failed','interrupted'):
-                    job['recalculations']=history.get((job['batch'],job['idx']),[])
+                    key=(job['batch'],job['idx'])
+                    job['recalculations']=history.get(key,[])
+                    if key in followups:job['step_followup']=followups[key]
         storage=[tuple(r) for r in db.execute('SELECT * FROM batch_storage ORDER BY batch')] if db.execute("SELECT 1 FROM sqlite_master WHERE name='batch_storage'").fetchone() else []
     return batches,jobs,storage
 def queue_identity(rows,storage):return [[{k:v for k,v in b.items() if k!='mode'} for b in rows],storage]
@@ -83,13 +87,15 @@ def geometry(record,catalog,root):
     import building_geometry
     building={k:v for k,v in record['factors']['building'].items() if k not in ('usage_profile','envelope_overrides')}
     context=[building,record['provenance']['adapter'],catalog.get('ordinary_buildings'),catalog.get('snapshot_id')]
-    value=cached(root,['geometry',building['id']],digest(context),lambda:[Path(root)/'data/current.json'],lambda:building_geometry.describe(record,catalog))
+    value=cached(root,['geometry_with_roofs',building['id']],digest(context),lambda:[Path(root)/'data/current.json'],lambda:building_geometry.describe(record,catalog))
     return dict(value,record_id=record['id'],revision=record['revision'])
 def queue_state(queue,root):
     from output_storage import batch_destination
     root=Path(root);dbpath=root/'data/execution/queue.sqlite'
     def build():
         batches=[]
+        rerun_parents=set()
+        version_names={}
         with closing(sqlite3.connect(dbpath.as_uri()+'?mode=ro',uri=True)) as db:
             db.execute('BEGIN')
             for row in rows:
@@ -101,10 +107,37 @@ def queue_state(queue,root):
                 batches.append(dict(id=row['id'],review=row['review'],created=row['created'],revision=plan['revision'],
                                     record_id=plan.get('record_id'),record_name=plan['record_name'],case_count=plan['case_count'],
                                     output_contract=plan.get('output_contract','monthly_period_v1'),
-                                    storage=batch_destination(root,row['id']),jobs=cases))
+                                    jobs=cases))
+                source=plan.get('independent_rerun')
+                if source and source.get('parent'):
+                    rerun_parents.add(source['parent'])
+                    batches[-1]['rerun_role']='independent'
+                    key=(plan.get('record_id'),plan['revision'],plan['record_sha256'])
+                    if key not in version_names:
+                        # The frozen snapshot retains the name at this revision, including
+                        # when a later revision has been renamed or the parent is archived.
+                        try:
+                            record=read_json(owned(dbpath.parent/'reviews'/row['review']/'record.json',root))
+                            if digest(record)==plan['record_sha256'] and record.get('name'):
+                                version_names[key]=record['name']
+                        except (OSError,ValueError):
+                            pass
+                    if key in version_names:
+                        batches[-1]['version_name']=version_names[key]
+        # Storage lookup opens its own connection. Release the plan read before
+        # that lookup so a queue writer can finish between the two reads.
+        for batch in batches:
+            if batch['id'] in rerun_parents and 'rerun_role' not in batch:
+                batch['rerun_role']='original'
+            batch['storage']=batch_destination(root,batch['id'])
         return dict(batches=batches)
     rows,jobs,storage=live_queue(root,with_recalculations=True)
     value=cached(root,'queue',queue_identity(rows,storage),lambda:[],build)
+    from calendar_adoption import label
+    for job in jobs:
+        adoption=label(root,job)
+        if adoption:job['calendar_adoption']=adoption
+        for key in ('identity','result','result_sha256'):job.pop(key,None)
     value=refresh_batches(value,rows,jobs)
     from execution_failure_view import explain_old_step_error
     for batch in value['batches']:

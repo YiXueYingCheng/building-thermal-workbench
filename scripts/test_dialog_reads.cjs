@@ -9,6 +9,71 @@ function load(context, name) {
   vm.runInContext(fs.readFileSync(path.join(staticDir, name), 'utf8'), context);
 }
 
+function budgetFixture(read){
+ const context=vm.createContext({
+  S:{},document:{addEventListener(){},getElementById(){return null;}},
+  setInterval(){},requestAnimationFrame(callback){callback();},api:read,URLSearchParams,
+  openPreparedInput(){},guideView(){},batchResultsAction:async()=>false,
+  invalidateWorkflowAfterSubmission(){},notice(){},esc:String,modes:{controlled:'温控'},
+  resultSitePreview:names=>names.join('、')
+ });
+ load(context,'execution.js');
+ load(context,'budget-recovery.js');
+ return context;
+}
+
+test('budget reads share work for a frozen plan, refresh on queue changes and retry failures',async()=>{
+ const p={id:'review-a',plan_sha256:'frozen'},value={...p};
+ let calls=0,finish;
+ const c=budgetFixture(()=>{calls++;return new Promise((res,rej)=>{finish={res,rej};});});
+ const first=c.readCalculationBudget(p),reopen=c.readCalculationBudget({...p});
+ assert.equal(calls,1);finish.res(value);
+ assert.equal(await first,await reopen);
+ assert.equal(await c.readCalculationBudget(p),value);assert.equal(calls,1);
+ c.S.execution={batches:[{id:'batch',jobs:[{idx:0,status:'passed',attempt:1}]}]};
+ const changed=c.readCalculationBudget(p);assert.equal(calls,2);finish.rej(Error('read failed'));
+ await assert.rejects(changed,/read failed/);
+ const retry=c.readCalculationBudget(p);assert.equal(calls,3);finish.res(value);await retry;
+ const other=c.readCalculationBudget({...p,plan_sha256:'another'});
+ finish.res(value);await assert.rejects(other,/不一致/);
+});
+
+test('mixed budgets group individual cases, failed caches belong only to the compute group',()=>{
+ const c=budgetFixture(()=>{throw Error('unexpected request');});
+ const p={id:'review-a'},d={cases:[
+  {index:0,city:'A city',mode:'controlled',reusable:true,reason:'已核验'},
+  {index:1,city:'B city',mode:'controlled',reusable:false,cache_invalid:true,reason:'缓存未通过核验'},
+  {index:2,city:'C city',mode:'controlled',reusable:false,reason:'未命中'}]};
+ const reusable=c.budgetCaseGroup(p,d,true),needs=c.budgetCaseGroup(p,d,false);
+ assert.match(reusable,/<strong>1<\/strong>/);assert.match(reusable,/A city/);assert.doesNotMatch(reusable,/B city|C city/);
+ assert.match(needs,/<strong>2<\/strong>/);assert.match(needs,/B city/);assert.match(needs,/C city/);
+ assert.match(needs,/缓存未通过核验/);assert.doesNotMatch(needs,/A city/);
+ assert.match(c.budgetAction(p,null,false),/data-action="submit-execution" disabled/);
+ assert.doesNotMatch(c.budgetAction({...p,existing_batch:{id:'original'}},d,false),/submit-execution/);
+});
+
+test('final confirmation checks current case decisions and destination before submitting',async()=>{
+ const plan={id:'review-a',plan_sha256:'frozen',record_id:'record',revision:1};
+ const initial={...plan,cases:[{index:0,reusable:false,cache_invalid:false}],
+  machine:{disk_free_gib:40},policy:{disk_reserve_gib:5},storage:{destination:{id:'one'},capacity:{fits:true}},existing_counts:{}};
+ let next={...initial,storage:{...initial.storage,destination:{id:'two'}}},reads=0;
+ const submitted=[];
+ const c=budgetFixture(async(route,body)=>{
+  if(route==='/api/calculation-budget'){reads++;return next;}
+  if(route==='/api/execution/submit'){submitted.push(body);return {id:'batch'};}
+  throw Error('unexpected route '+route);
+ });
+ c.loadExecution=async()=>{};
+ c.S.executionReview=plan;c.S.calculationBudget=initial;
+ const click=()=>c.executionAction({dataset:{action:'submit-execution'},isConnected:false});
+ await click();assert.equal(reads,1);assert.deepEqual(submitted,[]);assert.equal(c.S.changedSubmitBudget,next);
+ next={...next,cases:[{index:0,reusable:true,cache_invalid:false}]};
+ await click();assert.equal(reads,2);assert.deepEqual(submitted,[]);
+ await click();assert.equal(reads,3);assert.equal(submitted.length,1);
+ assert.equal(submitted[0].destination.id,'two');assert.equal(c.S.executionReview,null);
+ assert.equal(c.S.submissionReceipt.id,'batch');assert.equal(c.S.submissionReceipt.title,'已新建计算批次');
+});
+
 test('closing or reopening the timeline during a read keeps one request and restores the selected view', async () => {
   const body = {};
   const dialog = {open:false, querySelector:() => body, close(){this.open=false;}, showModal(){this.open=true;}};
@@ -131,9 +196,11 @@ function panelFixture(batches, read) {
       }
     },
     async api(route,data) { return read(route,data); },
-    async openReview(...args){reviews.push(args);},
-    async refreshCalculationBudget(){context.S.calculationBudget={id:context.S.executionReview.id};}
+    async openReview(batch,index,city,purpose=null){reviews.push([batch,index,city,purpose]);},
+    openPreparedInput(){}, executionAction(){}, guideView(){}, resetBatchResults(){},
+    requestAnimationFrame(callback){callback();}
   });
+  load(context,'budget-recovery.js');
   load(context,'navigation-experience.js');
   return {context,scrolled,reviews};
 }
@@ -142,7 +209,13 @@ test('desktop budgets keep their saved revision and stop on the confirmation pag
   for (const daily of [false,true]) {
     const revision=daily?'source_version_1':2;
     const pin={id:'draft',revision};
+    let estimates=0;
     const {context,scrolled}=panelFixture([], (route,data)=>{
+      if(route==='/api/calculation-budget'){
+        estimates++;
+        assert.equal(data.review_id,'review_A');assert.equal(data.plan_sha256,'hash');
+        return {id:data.review_id,plan_sha256:data.plan_sha256};
+      }
       assert.equal(data.id,pin.id); assert.equal(data.revision,pin.revision);
       if(route==='/api/plan-workflow')
         return {preparations:[{id:'review_A',valid:true}],preparation_history:[]};
@@ -153,6 +226,9 @@ test('desktop budgets keep their saved revision and stop on the confirmation pag
     });
     await context.openPanelDestination(new URLSearchParams({panel:'budget',record:pin.id,
       revision:JSON.stringify(revision),review:'review_A',sha:'hash', ...(daily?{daily:'frozen-record'}:{})}));
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(estimates,1);
+    assert.equal(context.S.executionReview.revision,revision);
     assert.ok(scrolled.includes('execution-review'));
     assert.equal(context.S.calculationBudget.id,'review_A');
   }
@@ -160,12 +236,57 @@ test('desktop budgets keep their saved revision and stop on the confirmation pag
 
 test('desktop paused and review links locate the exact batch without changing the queue',async()=>{
   const batches=[{id:'run',mode:'run',jobs:[{idx:1,status:'running'}]},
-                 {id:'paused',mode:'pause',jobs:[{idx:0,status:'pending'},{idx:7,status:'review',city:'拉萨'}]}];
+                 {id:'paused',mode:'pause',jobs:[{idx:0,status:'pending'},{idx:7,status:'review',city:'拉萨',calendar_adoption:true}]}];
   const {context,scrolled,reviews}=panelFixture(batches,()=>assert.fail('opening a queue row must not send an action'));
   await context.openPanelDestination(new URLSearchParams({panel:'queue',scope:'paused'}));
   assert.deepEqual(scrolled,['batch-paused']);
   await context.openPanelDestination(new URLSearchParams({panel:'case',batch:'paused',index:'7'}));
-  assert.deepEqual(reviews,[['paused',7,'拉萨']]);
+  for (const section of ['calendar-review','annual-review']) {
+    await context.openPanelDestination(new URLSearchParams({panel:'case',batch:'paused',index:'7',section}));
+  }
+  assert.deepEqual(reviews,[
+    ['paused',7,'拉萨',null],
+    ['paused',7,'拉萨','local_calendar_sensitivity'],
+    ['paused',7,'拉萨','warmup_annual']
+  ]);
   await assert.rejects(context.openPanelDestination(new URLSearchParams({panel:'case',batch:'paused',index:'8'})));
   assert.equal(batches[1].mode,'pause');
+});
+
+function storagePreviewFixture(){
+ const context=vm.createContext({
+  S:{},renderNav(){},render(){},document:{addEventListener(){}},
+  format:(v,n)=>v.toFixed(n),esc:String,readableTime:String
+ });
+ load(context,'recent-views.js');load(context,'storage-management.js');
+ return context;
+}
+
+test('blocked cache files contribute zero reclaimable bytes even when the API lists candidate sizes',()=>{
+ const c=storagePreviewFixture();
+ const p={kind:'navigation_cache',files:[{relative:'data/navigation-cache/example.json',bytes:2048}],retained:[],
+  blocked:['存在运行任务'],estimated_file_bytes:2048,impact:'',created:'now',expires_epoch:Date.now()/1000+900};
+ const html=c.smReport(p);
+ assert.match(html,/预计可释放<\/span><strong>0 B/);
+ assert.match(html,/本次拟删除<\/span><strong>0 /);
+ assert.match(html,/本次保留的候选文件[\s\S]*example\.json/);
+ assert.match(html,/存在运行任务/);assert.equal(c.smAllow({preview:p}),false);
+ const clear={...p,blocked:[]};
+ assert.match(c.smReport(clear),/预计可释放<\/span><strong>2\.00 KiB/);
+ assert.equal(c.smAllow({preview:clear}),true);
+ assert.equal(c.smAllow({preview:{...clear,expires_epoch:0}}),false);
+});
+
+test('retention distinguishes an unsupported reference from comparisons which can use the saved summary',()=>{
+ const c=storagePreviewFixture();
+ const ref={kind:'日历参考',label:'日历 A',relation:'直接文件／运行引用',source:'calendar.json'};
+ const compatible={kind:'保存的两两比较',label:'对照 B',relation:'批次引用',source:'drafts.sqlite#comparisons'};
+ const p={kind:'accepted_summary_retention',files:[],retained:[{path:'run/eplusout.sql',reason:'共享硬链接'}],
+  blocked:['保留原始明细'],estimated_file_bytes:0,inspection:{references:[ref,compatible],unsupported_references:[{...ref}]},
+  impact:'',created:'now',expires_epoch:Date.now()/1000+900};
+ const html=c.smReport(p);
+ assert.match(html,/阻止清理的引用<\/span><strong>1 /);
+ assert.match(html,/涉及的引用 · 1 项[\s\S]*日历 A[\s\S]*calendar\.json/);
+ assert.match(html,/沿用汇总的关联 · 1 项[\s\S]*对照 B/);
+ assert.match(html,/eplusout\.sql[\s\S]*共享硬链接/);
 });

@@ -19,6 +19,36 @@ import worker_runtime
 from execution_failure_view import explain_old_step_error
 
 
+def result_review_progress(root, ident):
+    """Read the active review's task header without opening simulation outputs."""
+    if not re.fullmatch(r'review_[a-f0-9]{32}', ident):
+        return {}
+    try:
+        header = owned(root/'verification/result-reviews'/ident/'job.json', root)
+        task = read_json(header)
+        index = task['index']
+        if task['id'] != ident or type(index) is not int or index < 0:
+            return {}
+        with closing(sqlite3.connect((root/'data/execution/queue.sqlite').as_uri()+'?mode=ro',
+                                     uri=True, timeout=.1)) as db:
+            row = db.execute("""SELECT json_extract(b.plan, '$.cases['||j.idx||'].city')
+                                FROM jobs j JOIN batches b ON j.batch=b.id
+                                WHERE j.batch=? AND j.idx=?""", (task['batch'], index)).fetchone()
+        if not row:
+            return {}
+        calendar = task.get('workflow') == 'local_calendar_sensitivity'
+        stage = task.get('error') or task.get('message') or '读取复核记录'
+        if task['state'] == 'queued':
+            stage = '排队等待复核'
+        elif calendar and task['state'] == 'running':
+            stage = '核对逐日冷热量与切换日期'
+        return dict(city=row[0], name='当地光学切换日历复核' if calendar else '结果复核',
+                    stage=stage, batch=task['batch'], idx=index, started=task['created'],
+                    updated=task.get('finished') or header.stat().st_mtime)
+    except (OSError, ValueError, KeyError, sqlite3.Error):
+        return {}
+
+
 def calculation_progress(root, job):
     result = {}
     try:
@@ -161,6 +191,8 @@ class Workspace:
             if alert.get('message')=='求解步长不符。':
                 alert['message'] = explain_old_step_error(self.root,dict(alert,error=alert['message']))
         for job in state['operations']:
+            if job['source']=='结果复核':
+                job.update(result_review_progress(self.root, job['id']))
             if job['source']=='计算后台' and job.get('pid') and state['worker'].get('online'):
                 job.update(calculation_progress(self.root,job))
 

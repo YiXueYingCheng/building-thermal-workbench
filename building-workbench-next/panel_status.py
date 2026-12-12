@@ -110,6 +110,8 @@ class Observations:
                        FROM jobs j JOIN batches b ON b.id=j.batch WHERE j.status='running'"""):
                 activities.append(dict(dict(j), period=json.loads(j['period']) if j['period'] else None,
                                        source='计算后台', stage='正在计算' if j['pid'] else '正在启动算例'))
+            from step_followups import verified_links
+            resolved = [f"{batch}/{idx}" for batch,idx in verified_links(db,self.root)]
             case_alert_count = 0
             for j in db.execute("""SELECT j.batch||'/'||j.idx id, j.status, j.attempt, j.updated, j.error,
                        count(*) OVER () case_alert_count,
@@ -120,7 +122,8 @@ class Observations:
                        FROM jobs j JOIN batches b ON b.id=j.batch
                        WHERE j.status IN ('failed','review','interrupted') AND NOT EXISTS
                        (SELECT 1 FROM site_recalculations s WHERE s.parent=j.batch AND s.idx=j.idx AND s.adopted IS NOT NULL)
-                       ORDER BY j.updated DESC, j.batch, j.idx LIMIT 100"""):
+                         AND (j.batch||'/'||j.idx) NOT IN (SELECT value FROM json_each(?))
+                       ORDER BY j.updated DESC, j.batch, j.idx LIMIT 100""", (json.dumps(resolved),)):
                 case_alert_count = j['case_alert_count']
                 label = f"{j['name']} v{j['revision']}" if j['revision'] else j['name']
                 alerts.append(dict(source='算例记录', id=j['id'], name=' · '.join(filter(None,(label,j['city']))),

@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import sys
 import traceback
 import re
 from pathlib import Path
@@ -35,6 +36,7 @@ import comparison_library
 import navigation_cache
 from recent_batch_views import RecentBatches, RecentComparisons, ResultChanged
 import storage_management
+import archive_records
 import result_storage
 import result_availability
 import result_timeline
@@ -95,7 +97,7 @@ from panel_status import Observations
 def summary(record):
     f=record['factors']
     return dict(id=record['id'],revision=record['revision'],name=record['name'],status=record['status'],archived=record['archived'],
-        building=f['building']['name'],building_id=f['building']['id'],site_count=len(f['scope']['site_ids']),step_minutes=record['numerics']['step_minutes'],
+        building=f['building']['name'],building_id=f['building']['id'],site_ids=f['scope']['site_ids'],site_count=len(f['scope']['site_ids']),step_minutes=record['numerics']['step_minutes'],
         mode=f['condition']['operation']['mode'],adapter=record['provenance']['adapter'])
 
 API_VERSION = 1
@@ -134,6 +136,7 @@ def make_server(root=ROOT,port=None,start_workers=False):
         from research_sets import Sets
         return approved_sources(Sets(catalog,root),store.get(ident,revision))
     input_jobs=InputJobs(root,preparation_bindings)
+    material_site_progress={}
     result_reviews=result_review.Reviews(root)
     bulk_reviews=BulkReviews(root,result_reviews)
     set_runs=SetRuns(root,lambda:catalog,workers=start_workers)
@@ -150,6 +153,7 @@ def make_server(root=ROOT,port=None,start_workers=False):
     regional_previews=RegionalPreviews(root)
     panel=PanelService(root,queue,Observations(root,queue,input_jobs,inspections,daily_inspections,
                        result_reviews,bulk_reviews,set_runs),start_workers,version)
+    panel.recover_origins(store)
 
     def record_revision(ident,value):
         # Query parameters are text. Preserve opaque catalog revisions, including
@@ -188,10 +192,15 @@ def make_server(root=ROOT,port=None,start_workers=False):
                 if status < 300 or status in (400,409) or status >= 500:
                     panel.notice(self.panel_issue_key, value.get('error') if isinstance(value,dict) and status >= 400 else None,
                                  urlparse(self.path).path,http_status=status,
-                                 error_code=value.get('error_code') if isinstance(value,dict) else None)
+                                 error_code=value.get('error_code') if isinstance(value,dict) else None,
+                                 origin=self.panel_origin,trace=self.panel_trace)
             data=json.dumps(value,ensure_ascii=False,allow_nan=False).encode('utf-8') if mime.startswith('application/json') else value
-            self.send_headers(status,mime,len(data))
-            self.wfile.write(data)
+            try:
+                self.send_headers(status,mime,len(data))
+                self.wfile.write(data)
+            except (BrokenPipeError,ConnectionAbortedError,ConnectionResetError):
+                # The handler finished; a closed browser cannot receive another response.
+                self.close_connection=True
 
         def send_headers(self,status,mime,size):
             self.send_response(status)
@@ -203,6 +212,9 @@ def make_server(root=ROOT,port=None,start_workers=False):
             self.end_headers()
 
         def error(self,status,message,code,*,retryable=False,**context):
+            if getattr(self,'panel_trace',None):
+                context['request_id']=self.panel_trace
+                print(now(),'请求',self.panel_trace,urlparse(self.path).path,status,code,flush=True)
             self.send(status,dict(error=message,error_code=code,retryable=retryable,**context))
 
         def do_GET(self):
@@ -249,6 +261,8 @@ def make_server(root=ROOT,port=None,start_workers=False):
                         return self.send(200,recent_availability.get((batch,index),None,force=query['view']==['refresh'],known=query.get('known',[None])[0]))
                     return self.send(200,result_availability.inspect(root,batch,index) if index is not None else result_availability.listing(root,batch))
                 if route=='/storage-management.js':return self.send(200,(root/'static/storage-management.js').read_bytes(),'text/javascript; charset=utf-8')
+                if route=='/archive-records.js':return self.send(200,(root/'static/archive-records.js').read_bytes(),'text/javascript; charset=utf-8')
+                if route=='/api/storage-management/archives':return self.send(200,archive_records.listing(root))
                 if route=='/api/storage-management':return self.send(200,storage_management.inventory(root))
                 if route=='/study-relations.js':return self.send(200,(root/'static/study-relations.js').read_bytes(),'text/javascript; charset=utf-8')
                 if route=='/api/study-relations':return self.send(200,study_relations.listing(root))
@@ -256,6 +270,18 @@ def make_server(root=ROOT,port=None,start_workers=False):
                 if route=='/api/plan-deletion/history':return self.send(200,plan_deletion.history(root))
                 if route=='/api/storage-management/history':return self.send(200,storage_management.history(root))
                 if route=='/api/storage-management/result-impact':return self.send(200,result_storage.inspect(root,parse_qs(urlparse(self.path).query).get('attempt',[''])[0]))
+                if route=='/api/material-site-budget-progress':
+                    key=(query.get('token',[''])[0],query.get('site_id',[''])[0])
+                    return self.send(200,material_site_progress.get(key,{}))
+                if route=='/api/material-scope-design':
+                    from material_scope_design import handle
+                    request=dict(action='read-material-scope',id=query['design'][0],revision=int(query['revision'][0]))
+                    return self.send(200,candidate_receipts.read(lambda:handle(store,request)))
+                if route=='/api/material-site-confirmation':
+                    from material_site_confirmation import read as read_site_confirmation
+                    return self.send(200,read_site_confirmation(store,query['design'][0],int(query['revision'][0]),query['site_id'][0],
+                                                               inventory=query.get('view')==['inventory'],
+                                                               known_token=query.get('report_token',[None])[0]))
                 if route=='/api/input-preparations/latest':
                     ident=query.get('id',[''])[0]
                     revision=record_revision(ident,query.get('revision',[None])[0])
@@ -333,7 +359,7 @@ def make_server(root=ROOT,port=None,start_workers=False):
                     return self.send(200,daily_inspections.get(route.rsplit('/',1)[-1]))
                 if route=='/result-review.js':return self.send(200,(root/'static/result-review.js').read_bytes(),'text/javascript; charset=utf-8')
                 if route=='/api/result-review':
-                    return self.send(200,result_reviews.latest(query['batch'][0],int(query['index'][0])))
+                    return self.send(200,result_reviews.latest(query['batch'][0],int(query['index'][0]),query.get('purpose',[None])[0]))
                 match=re.fullmatch(r'/api/result-reviews/(review_[a-f0-9]{32})(/download)?',route)
                 if match:
                     if match[2]:return self.send(200,result_review.export_review(root,match[1]),'application/zip')
@@ -346,7 +372,14 @@ def make_server(root=ROOT,port=None,start_workers=False):
                 if route=='/component-updates.js':return self.send(200,(root/'static/component-updates.js').read_bytes(),'text/javascript; charset=utf-8')
                 if route=='/weather-import.js':return self.send(200,(root/'static/weather-import.js').read_bytes(),'text/javascript; charset=utf-8')
                 if route=='/api/weather-library':return self.send(200,weather_import.listing(root))
-                if route=='/api/weather-library/entries':return self.send(200,weather_import.inventory(root,catalog))
+                if route=='/api/weather-library/entries':
+                    from station_climate import by_epw
+                    refs=by_epw(catalog)
+                    entries=weather_import.inventory(root,catalog)
+                    for entry in entries:
+                        if not entry['climate'] and entry['sha256'] in refs:
+                            entry['map_climate_source']=refs[entry['sha256']]
+                    return self.send(200,entries)
                 if route=='/accdb-import.js':return self.send(200,(root/'static/accdb-import.js').read_bytes(),'text/javascript; charset=utf-8')
                 if route=='/workbench-theme.css':return self.send(200,(root/'static/workbench-theme.css').read_bytes(),'text/css; charset=utf-8')
                 if route=='/api/building-imports':return self.send(200,accdb_import.listing(root))
@@ -468,8 +501,10 @@ def make_server(root=ROOT,port=None,start_workers=False):
                     return self.send(200,status)
                 match=re.fullmatch(r'/api/execution/(batch_[a-f0-9]{32})/summary',route)
                 if match and query.get('view') in (['recent'],['refresh']):
-                    return self.send(200,recent_batches.get(match[1],catalog,force=query['view']==['refresh'],
-                                                            known=query.get('known',[None])[0]))
+                    from independent_rerun import batch_links
+                    view=recent_batches.get(match[1],catalog,force=query['view']==['refresh'],
+                                            known=query.get('known',[None])[0])
+                    return self.send(200,dict(view,independent_runs=batch_links(queue,match[1])))
                 if match:return self.send(200,batch_results.build(match[1],catalog,root))
                 match=re.fullmatch(r'/api/batch-exports/(batch_export_[a-f0-9]{32})/([^/]+)',route)
                 if match:
@@ -507,15 +542,6 @@ def make_server(root=ROOT,port=None,start_workers=False):
                     state['shared_dispatch']=shared_state()
                     state['cpu_budget']=resources.cpu_budget.admission(state['resources'],state['machine'],[])
                     return self.send(200,state)
-                if route=='/api/execution/validation':
-                    proof=read_json(root/'verification/numerical-validation.json')
-                    sample_root=owned(proof['root'],root/'verification');sample=Queue(sample_root);values=[]
-                    scope=read_json(sample_root/'validation.json')
-                    included={scope['equal_R'],*[x['batch'] for x in scope['annual']],*[p[k] for p in scope['pairs'] for k in ('old','new')]}
-                    for b in reversed(sample.state()['batches']):
-                        if b['id'] not in included:continue
-                        for r in sample.results(b['id'])['results']:values.append(dict(**r,validation_label=b['record_name']))
-                    return self.send(200,dict(validation=True,id='validation',record_name='执行验收样本（非正式研究方案）',revision='本轮验证记录',results=values,proof=proof))
                 match=re.fullmatch(r'/api/execution/(batch_[a-f0-9]{32})/results',route)
                 if match:
                     from result_reading import results as readable_results
@@ -582,6 +608,11 @@ def make_server(root=ROOT,port=None,start_workers=False):
         def do_POST(self):
             route=unquote(urlparse(self.path).path)
             try:
+                ack=re.fullmatch(PREFIX+r'notice-read/([0-9a-f]{64})/([0-9a-f]{32}|[0-9a-f]{64})',route)
+                if ack:
+                    if not self.safe_host() or not panel.authorized(self.headers):
+                        return self.error(403,'请从当前工作区的控制面板操作。','panel_unauthorized')
+                    return self.send(200,panel.acknowledge(*ack.groups()))
                 if route in (PREFIX+'stop',PREFIX+'cancel'):
                     if not self.safe_host() or not panel.authorized(self.headers):
                         return self.error(403,'请从当前工作区的控制面板操作。','panel_unauthorized')
@@ -609,7 +640,13 @@ def make_server(root=ROOT,port=None,start_workers=False):
                 if not isinstance(body,dict):raise ValueError('请求应为对象。')
                 route=unquote(urlparse(self.path).path)
                 from foundation import digest
-                self.panel_issue_key=digest([route,{k:body[k] for k in ('id','revision','batch','index','review_id','path','action') if k in body}])
+                identity={k:body[k] for k in ('id','revision','batch','index','review_id','path','action') if k in body}
+                if route=='/api/comparison-map-preview':
+                    identity.update({k:body.get(k) for k in ('left_source','right_source','mode','map_view','expected_dataset_sha256')})
+                self.panel_issue_key=digest([route,identity])
+                self.panel_trace=secrets.token_hex(16)
+                self.panel_origin={k:v for k,v in identity.items() if k in ('id','revision','batch','index','review_id','left_source','right_source','mode')
+                                   and (type(v) is int or isinstance(v,str) and 0<len(v)<=160)}
                 if recovery_copy and route not in ('/api/calculation-budget','/api/capabilities','/api/preview','/api/research-input-notes'):
                     return self.error(403,'隔离恢复副本仅供核对，不提交计算或修改数据。','recovery_readonly')
                 if route=='/api/agent-notices':
@@ -625,12 +662,16 @@ def make_server(root=ROOT,port=None,start_workers=False):
                         with input_jobs.lock:
                             for job_id in receipt['input_jobs']:input_jobs.jobs.pop(job_id,None)
                     return self.send(200,receipt)
+                if route=='/api/storage-management/archive-check':return self.send(200,archive_records.verify(root,body['revision'],body['file_id']))
                 if route=='/api/storage-management/retention-preview':return self.send(200,retention_cleanup.preview(root,body['attempt'],cleanup_active()))
                 if route=='/api/storage-management/retention-execute':return self.send(200,retention_cleanup.execute(root,body['id'],body['sha256'],body.get('confirmed'),cleanup_active()))
                 if route=='/api/storage-management/result-preview':return self.send(200,result_storage.preview(root,body['attempt'],cleanup_active()))
                 if route=='/api/storage-management/result-execute':return self.send(200,result_storage.execute(root,body['id'],body['sha256'],body.get('confirmed'),cleanup_active()))
                 if route=='/api/storage-management/preview':return self.send(200,storage_management.preview(root,cleanup_active()))
                 if route=='/api/storage-management/execute':return self.send(200,storage_management.execute(root,body['id'],body['sha256'],body.get('confirmed'),cleanup_active()))
+                if route=='/api/workspace/engine/find':
+                    from engine_discovery import candidates
+                    return self.send(200,candidates(root))
                 if route=='/api/workspace/engine/browse':
                     from database_picker import browse
                     return self.send(200,browse(root,body.get('path',''),kind='engine'))
@@ -669,7 +710,11 @@ def make_server(root=ROOT,port=None,start_workers=False):
                 if route=='/api/weather-import/browse':
                     from database_picker import browse
                     return self.send(200,browse(root,body.get('path',''),kind='weather'))
-                if route=='/api/weather-import/inspect':return self.send(200,weather_import.inspect(body.get('path'))[0])
+                if route=='/api/weather-import/inspect':
+                    from station_climate import by_epw
+                    checked,_=weather_import.inspect(body.get('path'))
+                    checked['map_climate_source']=by_epw(catalog).get(checked.get('sha256'))
+                    return self.send(200,checked)
                 if route=='/api/weather-library/verify':
                     if not isinstance(body.get('id'),str):raise ValueError('请选择已登记的气象。')
                     return self.send(200,weather_import.inventory(root,catalog,body['id'])[0])
@@ -715,7 +760,7 @@ def make_server(root=ROOT,port=None,start_workers=False):
                 if route=='/api/bulk-result-reviews':return self.send(202,bulk_reviews.start(body.get('batch')))
                 if route=='/api/bulk-result-reviews/accept':return self.send(202,bulk_reviews.accept(body['id'],body['preview_sha256'],body.get('decision'),body.get('confirmed') is True))
                 if route=='/api/result-reviews':
-                    return self.send(200,result_reviews.start(body['batch'],body['index'],body.get('force') is True))
+                    return self.send(200,result_reviews.start(body['batch'],body['index'],body.get('force') is True,body.get('purpose')))
                 if route=='/api/result-reviews/accept':
                     if body.get('confirmed') is not True:raise ValueError('请先确认已查看结论及适用范围。')
                     return self.send(200,result_review.accept(root,body['id'],body['report_sha256'],body.get('decision')))
@@ -767,16 +812,19 @@ def make_server(root=ROOT,port=None,start_workers=False):
                     scope=tuple(body[k] for k in ('id','left_source','right_source','mode'))
                     if not all(isinstance(x,str) and x for x in scope):raise ValueError('请选择比较及双方结果来源。')
                     result=recent_comparisons.get(scope,catalog)['summary']
+                    if subject := (result.get('comparison') or {}).get('name'):
+                        self.panel_origin['subject']=subject
                     if result['dataset_sha256']!=body.get('expected_dataset_sha256'):
                         return self.error(409,'结果已有变化，请重新读取配对结果。','result_changed',retryable=True)
-                    from estimate_maps import map_view
-                    return self.send(200,dict(png=regional_previews.image(result,map_view(body.get('map_view'),result,store))))
+                    from estimate_maps import map_inputs
+                    data,view=map_inputs(body.get('map_view'),result,store,catalog)
+                    return self.send(200,dict(png=regional_previews.image(data,view)))
                 if route in ('/api/comparison-export','/api/comparison-origin'):
                     result=comparison_results.build(body['id'],body['left_source'],body['right_source'],body['mode'],catalog,root)
                     if body.get('expected_dataset_sha256')!=result['dataset_sha256']:
                         return self.error(409,'结果已有变化，请重新读取配对结果后再导出。','result_changed',retryable=True)
-                    from estimate_maps import map_view
-                    view=map_view(body.get('map_view'),result,store)
+                    from estimate_maps import map_inputs
+                    result,view=map_inputs(body.get('map_view'),result,store,catalog)
                     if route=='/api/comparison-origin':
                         from origin_exports import export as export_origin
                         return self.send(201,export_origin(result,root,view))
@@ -901,7 +949,9 @@ def make_server(root=ROOT,port=None,start_workers=False):
                     else:raise ValueError('组件类型不受支持。')
                     return self.send(201,Library(root).save(kind,body['name'],content,body.get('parent'),example_origin=body.get('example_origin')))
                 if route=='/api/capabilities':
-                    record=store.draft_payload(store.get(body['id'],body['revision']),body.get('changes',{}))
+                    saved=store.get(body['id'],body['revision'])
+                    self.panel_origin['subject']=saved['name']
+                    record=store.draft_payload(saved,body.get('changes',{}))
                     return self.send(200,dict(capability_summary.describe(record,catalog),check_stage='settings',model_input_verified=False))
                 if route=='/api/plan-workflow':
                     saved=store.get(body['id'],body['revision'])
@@ -912,6 +962,8 @@ def make_server(root=ROOT,port=None,start_workers=False):
                     return self.send(200,inspections.start(record,current(root),body.get('force') is True,body.get('transition_confirmations')))
                 if route=='/api/plan-workflow/preparation':
                     return self.send(200,plan_workflow.restore(store.get(body['id'],body['revision']),body['review'],catalog,store,root))
+                if route=='/api/plan-workflow/historical-budget':
+                    return self.send(200,plan_workflow.historical_budget(root,store,body['review'],body['plan_sha256']))
                 if route=='/api/reference-readiness':
                     record=store.update_payload(store.get(body['id'],body['revision']),body.get('changes',{}))
                     return self.send(200,reference_readiness.build(record,catalog,root))
@@ -949,6 +1001,19 @@ def make_server(root=ROOT,port=None,start_workers=False):
                 if route=='/api/reading-collections':
                     readings=reading_collections.Readings(catalog,root)
                     action=body.get('action','add')
+                    if action=='prepare-material-site-budgets':
+                        from material_scope_design import prepare_site_budgets
+                        with preparation_slot(root):
+                            key=(body['token'],body['site_id'])
+                            def progress(**state):material_site_progress[key]=state
+                            try:result=prepare_site_budgets(store,body,progress)
+                            finally:material_site_progress.pop(key,None)
+                        return self.send(200,result)
+                    if action in ('material-scope-options','preview-material-scope','confirm-material-scope','read-material-scope','preview-original-wall','confirm-original-wall'):
+                        import material_scope_design
+                        if action in ('confirm-material-scope','confirm-original-wall'):
+                            return self.send(200,material_scope_design.handle(store,body))
+                        return self.send(200,candidate_receipts.read(lambda:material_scope_design.handle(store,body)))
                     if action in ('preview-design-cell','confirm-design-cell'):
                         from design_derivation import resolve_cell
                         return self.send(200,resolve_cell(store,body,confirm=action=='confirm-design-cell'))
@@ -1030,6 +1095,17 @@ def make_server(root=ROOT,port=None,start_workers=False):
                 if route=='/api/output-storage/browse':
                     from output_picker import browse
                     return self.send(200,browse(root,body.get('path','')))
+                if route in ('/api/independent-rerun/history','/api/independent-rerun/preview','/api/independent-rerun/confirm'):
+                    import independent_rerun
+                    args=(queue,body['batch'],body['index'])
+                    if route.endswith('/history'):
+                        return self.send(200,independent_rerun.describe(*args))
+                    if route.endswith('/preview'):
+                        return self.send(200,independent_rerun.preview(*args))
+                    result=independent_rerun.submit(*args,body['after'],body['confirmation'])
+                    if not start_workers or not result['reused_submission']:
+                        result['startup']=worker_startup()
+                    return self.send(201,result)
                 if route=='/api/site-recalculation/submit':
                     from site_recalculation import submit
                     result=submit(queue,body['parent'],body['index'],body['attempt'],body['step_minutes'],body.get('purpose','recovery'))
@@ -1081,7 +1157,7 @@ def make_server(root=ROOT,port=None,start_workers=False):
             except ResultChanged as error:return self.error(400,str(error),'result_changed',retryable=True)
             except (ValueError,TypeError,AttributeError) as error:return self.error(400,str(error),'invalid_request')
             except Exception:
-                traceback.print_exc()
+                print(now(),'请求',getattr(self,'panel_trace','—'),route,traceback.format_exc(),file=sys.stderr,flush=True)
                 if urlparse(self.path).path=='/api/preview':
                     return self.error(500,'算例范围核对失败。可以重试；若再次失败，请查看工作区服务日志。','server_error')
                 return self.error(500,'工作区未能完成这次操作。请查看服务日志及当前记录。','server_error')

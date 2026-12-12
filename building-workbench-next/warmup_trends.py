@@ -106,6 +106,8 @@ def screen(folder, checks=None):
             raise ValueError('无效的负荷限值')
         result.update(first=first['day'], last=last['day'], step=step, ended=ended, loads=has_loads, daily_means=settings.get('schema') == 3,
                       minimum_days=settings.get('minimum_days', 6), maximum_days=settings.get('maximum_days'))
+        if checks is None:
+            result['series'] = []
         candidates = checks if checks is not None else (
             dict(zone=z, measure=m) for z in last['rooms'] for m, (i, _) in MEASURES.items()
             if i<2 or has_loads)
@@ -141,6 +143,8 @@ def screen(folder, checks=None):
                 continue
             stats = classify(values, limit, load)
             if checks is None:
+                result['series'].append(dict(zone=check['zone'], label=label, values=values,
+                                             delta=stats['delta'], tolerance=limit, unit='W' if load else '°C'))
                 if stats['delta'] <= limit:
                     continue
             elif not (check.get('environment_kind') == 'RunPeriod' and
@@ -173,13 +177,56 @@ def screen(folder, checks=None):
 def case_view(root, batch, index):
     from warmup_review import source
     from execution_failure_view import describe
+    from warmup_scope import summary
     _, job = source(root, batch, index)
-    if job['status'] == 'failed':
-        info = describe(job, root) or {}
-        return info.get('warmup_trend') or dict(rows=[], note='请查看本次引擎错误记录。')
-    if job['status'] == 'running':
-        return screen(output_storage.attempt_folder(root, job['attempt']))
-    return dict(rows=[], note='本次计算已结束，可在结果明细查看核验状态。')
+    status, attempt = job['status'], job.get('attempt')
+    if not attempt or status not in ('running', 'passed', 'review', 'failed'):
+        return dict(rows=[], note='本次计算已结束，可在结果明细查看核验状态。')
+    try:
+        folder = output_storage.attempt_folder(root, attempt)
+    except (OSError, ValueError) as error:
+        return dict(rows=[], note='预热记录暂时无法读取。'+str(error), attempt=attempt, live=status=='running')
+    failure = job if status == 'failed' else None
+    review = {}
+    observed = None
+    info = None
+    if status == 'running':
+        observed = screen(folder)
+        if observed.get('ended'):
+            info = describe(job, root, during_run=True)
+    if status in ('passed','review') and job.get('result'):
+        # The registered candidate and the later accepted result both retain
+        # the original diagnostic. Resolve the review against this exact job.
+        try:
+            raw = read_json(output_storage.checked_path(job['result'], root))
+            if raw.get('warmup_diagnostic'):
+                from result_review import latest
+                review = latest(root, batch, index) or {}
+                original = review.get('original_failure') or {}
+                if original.get('attempt') == attempt and original.get('identity') == job['identity']:
+                    failure = original
+        except (OSError, ValueError):
+            review = {}
+    if failure or info:
+        info = info or describe(failure, root) or {}
+        trend = info.get('warmup_trend') or dict(rows=[], note='请查看本次引擎错误记录。')
+        trend['engineChecks'] = info.get('engine_checks', [])
+        if info.get('failed_checks'):
+            windows = summary(root, folder, info, attempt)
+            trend['scope_windows'] = windows
+            # Use a recorded tolerance only with the windows the user reviewed.
+            if (review.get('report') or {}).get('warmup_windows') == windows:
+                decision = review.get('user_decision') or {}
+                trend['scope_limits'] = (decision.get('warmup_basis') or {}).get('limits') or {}
+                trend['scope_report_hash'] = review.get('report_sha256')
+            if status != 'failed':
+                observed = observed or screen(folder)
+                if observed.get('series'):
+                    trend['series'] = observed['series']
+    else:
+        trend = observed or screen(folder)
+    trend.update(live=status=='running', attempt=attempt, job_status=status)
+    return trend
 
 
 def registered_replay(root, attempt, original_folder, checks, log_sha256):

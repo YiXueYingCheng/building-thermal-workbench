@@ -1,5 +1,6 @@
 /* Visible categories and labels only; stored names, versions and results stay intact. */
 S.libraryGroups={workspace:true,sources:false,archived:false};S.compareCatalog='workspace';
+S.librarySearchGroups={};
 const libraryTitles={workspace:'本工作区方案',sources:'原平台来源',archived:'已归档来源'};
 function recordGroup(r){return r.research_set?'members':r.archived?'archived':r.status==='draft'?'workspace':'sources';}
 function readableTime(value){if(!value)return '原正式来源';const d=new Date(value);return Number.isNaN(d.getTime())?String(value):new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(d);}
@@ -8,6 +9,39 @@ function batchCountSummary(counts){
  return Object.entries(labels).filter(([key])=>counts[key]>0).map(([key,label])=>counts[key]+' 项'+label).join(' · ')||'暂无算例状态记录';
 }
 function periodLabel(p){return !p?'时段见来源':JSON.stringify(p)==='[1,1,12,31]'?'全年':`${p[0]}月${p[1]}日—${p[2]}月${p[3]}日`;}
+// Search the displayed result scope. A standalone month selects a run contained in that month.
+function resultSearchTerms(query){
+ return String(query||'').normalize('NFKC').trim().toLowerCase()
+  .replace(/(\d)\s+月/g,'$1月').replace(/(\p{L})(\d{1,2}月)(?=\s|$)/gu,'$1 $2')
+  .replace(/(\d)\s*(min|分钟)/gi,'$1min').split(/\s+/).filter(Boolean);
+}
+function matchesResultScope(terms,labels,period,steps){
+ const facts=[...labels,periodLabel(period),...steps.map(step=>step+' min')];
+ return terms.every(term=>{
+  const month=/^(0?[1-9]|1[0-2])月$/.exec(term);
+  if(month)return period?.[0]===Number(month[1])&&period[2]===Number(month[1]);
+  const step=/^(\d+)min$/.exec(term);
+  if(step)return steps.some(n=>Number(n)===Number(step[1]));
+  return opticalSearch(facts,term);
+ });
+}
+function resultPeriodTitle(period){
+ if(!period)return '时段见来源';
+ if(periodLabel(period)==='全年')return '全年';
+ const [start,first,end,last]=period;
+ if(start===end)return first===last?`${start} 月 ${first} 日`:`${start} 月 ${first}–${last} 日`;
+ return periodLabel(period);
+}
+function hasVerifiedBatchResult(batch){
+ return Boolean(batch.counts.passed||batch.counts.reused||batch.adopted_count||batch.jobs?.some(job=>job.recalculations?.some(link=>link.adopted)));
+}
+function batchResultLinkText(batch){
+ if(hasVerifiedBatchResult(batch))return '查看计算结果';
+ return batch.counts.review?'查看待复核结果':'查看批次记录';
+}
+function resultSitePreview(names){
+ return names.slice(0,3).join('、')+(names.length>3?' 等 '+names.length+' 个地点':'');
+}
 function selectInitialRecord(){
  if(!S.boot.records.some(r=>r.id===S.id))S.id=S.boot.records[0]?.id;
  if(!S.boot.records.some(r=>r.id===S.left))S.left=S.id;
@@ -28,7 +62,12 @@ function regionalOriginNote(r){
  const role=p.daily?'准备当地 W00 逐日参考，供生成光学切换日历使用。':'研究工况为「'+esc(p.label)+'」。';
  return `<details class="version-note"><summary>平台派生 · 查看来源</summary>${group}${source}<p>${p.group_sites?'地区组共 '+esc(p.group_sites)+' 个地点，':''}本版本覆盖 ${esc(p.sites)} 个地点。${role}</p></details>`;
 }
-function libraryButton(r){return `<button type="button" data-record="${esc(r.id)}" aria-pressed="${S.id===r.id}">${esc(r.name)}<small>${r.status==='draft'?'保存版本 '+r.revision:'只读来源'}${regionalOrigin(r)?' · 平台派生':''}${r.batch_count?' · 已有计算批次':''}</small><small>${r.site_count} 地点 · ${periodLabel(r.period)} · ${r.step_minutes} min</small></button>`;}
+function libraryButton(r){
+ const selected=S.saved?.id===r.id,current=selected?S.saved:null,scope=current?.factors.scope;
+ const version=r.status==='draft'?'版本 '+(current?.revision??r.revision):'只读来源';
+ const sites=scope?.site_ids.length??r.site_count,period=scope?.period??r.period,step=current?.numerics.step_minutes??r.step_minutes;
+ return `<button type="button" data-record="${esc(r.id)}" aria-pressed="${selected}">${esc(current?.name??r.name)}<small>${selected?'正在查看 · ':''}${esc(version)}${regionalOrigin(r)?' · 平台派生':''}${r.batch_count?' · 已有计算批次':''}</small><small>${sites} 地点 · ${esc(periodLabel(period))} · ${esc(step)} min</small></button>`;
+}
 function libraryList(){
  const rows=filteredRecords();
  return ['workspace','sources','archived'].map(key=>{
@@ -36,10 +75,10 @@ function libraryList(){
   const all=S.boot.records.filter(r=>recordGroup(r)===key),filtered=rows.filter(r=>recordGroup(r)===key);
   if(key==='workspace')filtered.sort((a,b)=>(b.latest_batch_created||'').localeCompare(a.latest_batch_created||''));
   if(!filtered.length&&S.search)return '';
-  return `<details class="library-group" data-library-group="${key}"${S.search||S.libraryGroups[key]?' open':''}><summary>${libraryTitles[key]} <span class="tag">${S.search?filtered.length:all.length}</span></summary>${key==='sources'?'<p class="muted">可另存为本工作区方案；原来源保持只读。</p>':''}${filtered.map(libraryButton).join('')||'<p class="muted">暂无记录。</p>'}</details>`;
+  return `<details class="library-group" data-library-group="${key}"${(S.search?(S.librarySearchGroups[key]??true):S.libraryGroups[key])?' open':''}><summary>${libraryTitles[key]} <span class="tag">${S.search?filtered.length:all.length}</span></summary>${key==='sources'?'<p class="muted">可另存为本工作区方案；原来源保持只读。</p>':''}${filtered.map(libraryButton).join('')||'<p class="muted">暂无记录。</p>'}</details>`;
  }).join('')||'<p class="empty">没有匹配项；需要时可勾选“包含已归档来源”。</p>';
 }
-function librarySidebar(){return `<aside class="sidebar"><h2>方案库</h2><p class="muted">当前方案与原来源分开展示。</p><label class="field">查找方案<input id="search" value="${esc(S.search)}" placeholder="名称或建筑"></label><label class="check"><input id="archived" type="checkbox"${S.archived?' checked':''}>包含已归档来源</label><div class="record-list">${libraryList()}</div></aside>`;}
+function librarySidebar(){return `<aside class="sidebar plan-library"><h2>方案库</h2>${buildingSourcePicker()}<label class="field">查找方案<input id="search" value="${esc(S.search)}" placeholder="方案、建筑、地点或月份"></label><label class="check"><input id="archived" type="checkbox"${S.archived?' checked':''}>包含已归档来源</label><div class="record-list">${libraryList()}</div></aside>`;}
 function comparisonCatalogControl(){return `<label class="field comparison-catalog">选择方案的范围<select id="comparison-catalog">${options([['workspace','本工作区方案'],['sources','原平台来源'],['archived','已归档来源'],['all','全部记录']],S.compareCatalog)}</select><small>改变此范围只筛选候选项，已选方案和保存版本保持。</small></label>`;}
 function comparisonPlanOptions(side){
  const selected=S[side],rows=S.boot.records.filter(r=>S.compareCatalog==='all'||recordGroup(r)===S.compareCatalog),outside=!rows.some(x=>x.id===selected)&&(S.boot.records.find(r=>r.id===selected)||[S.comparison?.left,S.comparison?.right].find(r=>r?.id===selected));
@@ -81,5 +120,8 @@ async function alignResultComparison(data){
   if(!S.comparison||['left','right'].some(side=>S.comparison[side].id!==c[side].id||S.comparison[side].revision!==c[side].revision))await loadComparison(c.id);
  }catch(error){Object.assign(S,previous);throw error;}
 }
-document.addEventListener('toggle',event=>{const key=event.target.dataset?.libraryGroup;if(key&&!S.search)S.libraryGroups[key]=event.target.open;},true);
+document.addEventListener('toggle',event=>{
+ const key=event.target.dataset?.libraryGroup;
+ if(key&&app.contains(event.target))(S.search?S.librarySearchGroups:S.libraryGroups)[key]=event.target.open;
+},true);
 document.addEventListener('change',event=>{if(event.target.id==='comparison-catalog'){capturePlanComparisonDraft();S.compareCatalog=event.target.value;render();}});

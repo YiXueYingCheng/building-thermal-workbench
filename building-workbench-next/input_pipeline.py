@@ -68,26 +68,32 @@ def verify_case(folder,row):
 
 def code_identity():
     import model_adapter
-    names=('composite_materials.py','research_materials.py','spectral_boundary.py','spectral_solar.py','construction_library.py','material_types.py','surface_materials.py','surface_controls.py','model_adapter.py','dynamic_adapter.py','calendar_library.py','calendar_preview.py',
+    names=('input_file_sharing.py','composite_materials.py','research_materials.py','spectral_boundary.py','spectral_solar.py','construction_library.py','material_types.py','surface_materials.py','surface_controls.py','model_adapter.py','dynamic_adapter.py','calendar_library.py','calendar_preview.py',
         'weather_import.py','source_locations.py','building_configuration.py','component_library.py',
         'drawing_wall_scope.py','usage_schedules.py','ordinary_building.py','ordinary_envelope.py','ordinary_materials.py',
         'ordinary_orientation.py','solid_eca.py','solid_feedback.py','queue_calendar.py','transition_confirmation.py','workspace_setup.py')
     base=Path(model_adapter.__file__).parent
     return {n:sha(base/n) for n in names}|{'input_pipeline.py':sha(__file__)}
 
-def build_bundle(record,catalog,root=ROOT,site_ids=None,progress=None):
-    with BUILD_LOCK:return _build(record,catalog,Path(root).resolve(),site_ids,progress or (lambda **kw:None))
+def build_bundle(record,catalog,root=ROOT,site_ids=None,progress=None,*,selected_mode=None):
+    with BUILD_LOCK:return _build(record,catalog,Path(root).resolve(),site_ids,progress or (lambda **kw:None),selected_mode)
 
-def _build(record,catalog,root,site_ids,progress):
+def _build(record,catalog,root,site_ids,progress,selected_mode=None):
     from source_locations import prepare_case
     sites=record['factors']['scope']['site_ids']
     if site_ids is not None and (not isinstance(site_ids,list) or not site_ids or len(set(site_ids))!=len(site_ids) or not set(site_ids)<=set(sites)):
         raise ValueError('本批地点必须是保存范围内的非重复子集。')
     selected=sites if site_ids is None else [s for s in sites if s in site_ids]
     modes=['controlled','natural'] if record['factors']['condition']['operation']['mode']=='both' else [None]
+    narrow_mode=selected_mode is not None and len(modes)>1
+    if selected_mode is not None:
+        if selected_mode not in ('controlled','natural') or (not narrow_mode and selected_mode!=record['factors']['condition']['operation']['mode']):
+            raise ValueError('选定运行模式不在保存方案范围内。')
+        if narrow_mode:modes=[selected_mode]
     requested=[(s,m) for s in selected for m in modes];total=len(requested)
     codes=code_identity();identity=dict(recipe=recipe_digest(normalize(record)),record=digest(record),
         adapter_sha256=digest(codes),format=FORMAT,catalog_sha256=digest(catalog),selected_site_ids=selected)
+    if narrow_mode:identity['selected_mode']=selected_mode
     ident='inputs_'+digest(identity)[:32];final=owned(root/'data/model-inputs'/ident,root)
     work=owned(final.parent/('.building_'+ident),root)
     from workspace_setup import engine_files
@@ -155,6 +161,8 @@ def _build(record,catalog,root,site_ids,progress):
         generated_bytes=sum(p.stat().st_size for p in work.glob('*.epJSON')),case_seconds=durations,resumed_cases=resumed)
     if selected!=sites:manifest.update(selected_site_ids=selected,scope_site_count=len(sites),partial_scope=True)
     compact_write(work/'record.json',record,root);compact_write(work/'manifest.json',manifest,root)
+    from input_file_sharing import share_bundle_files
+    share_bundle_files(work,rows,identity['record'])
     owned(work,root);owned(final,root);work.rename(final)
     return manifest
 

@@ -93,10 +93,16 @@ async function api(route,body){
  }
  const serialized=body===undefined?undefined:JSON.stringify(body);
  if(serialized!==undefined&&new Blob([serialized]).size>32*1024*1024)throw new Error('本次请求超过 32 MiB，请缩小本次内容；尚未发送。');
- let response;
- try{response=await fetch(route,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Workbench-Token':S.boot.token},body:serialized});}
- catch(error){throw new Error('未能连接工作区服务。请稍后重试或刷新页面；若刚提交保存或计算，请先查看记录，避免重复提交。');}
- const value=await response.json();if(!response.ok)throw new Error(value.error||'操作未完成。');return value;
+ let response,value;
+ try{
+  response=await fetch(route,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Workbench-Token':S.boot.token},body:serialized});
+  value=await response.json();
+ }catch(error){
+  if(route==='/api/execution/submit')throw new Error('未收到完整的提交回执。可用这份预算再次确认，系统会先查找已登记的批次。');
+  if(response)throw error;
+  throw new Error('未能连接工作区服务。请稍后重试或刷新页面；若刚提交保存或计算，请先查看记录，避免重复提交。');
+ }
+ if(!response.ok)throw new Error(value.error||'操作未完成。');return value;
 }
 function readonly(){const item=S.boot.records.find(r=>r.id===S.id);return !S.record||S.record.status!=='draft'||S.record.revision!==item?.revision;}
 function disabled(){return readonly()?' disabled':'';}
@@ -112,12 +118,17 @@ function updateDirtyStatus(){
  let discard=app.querySelector('[data-action="discard"]');
  if(!discard&&S.dirty&&save){discard=document.createElement('button');discard.dataset.action='discard';discard.textContent='撤销未保存修改';save.parentElement.append(discard);}
  if(discard)discard.hidden=!S.dirty;
- const status=app.querySelector('.two-views > .section .row .muted');if(status)status.textContent=(readonly()?'来源或历史版本只读':'新方案可编辑')+' · '+planVersionLabel(S.record)+(S.dirty?' · 有未保存修改':'');
+ const status=app.querySelector('[data-editor-status]');if(status)status.textContent=editorStatus();
+ const title=app.querySelector('[data-editor-title]');if(title)title.textContent=S.record.name;
+ const scope=app.querySelector('[data-editor-scope]');if(scope)scope.innerHTML=editorScopeFacts(S.record);
 }
 function changes(){return Object.fromEntries(['name','factors','numerics','execution'].map(k=>[k,S.record[k]]));}
 function format(value,digits=2){return value==null?'无数据':Number(value).toLocaleString('zh-CN',{maximumFractionDigits:digits,minimumFractionDigits:digits});}
 function renderNav(){nav.innerHTML=[['editor','编辑方案'],['compare','对照总览'],['execution','计算队列'],['result-index','结果索引'],['sources','来源与迁移'],['guide','工作区说明']].map(([key,label])=>`<button type="button" data-view="${key}" aria-pressed="${S.view===key||(key==='result-index'&&S.view==='results')}">${label}</button>`).join('');}
-function filteredRecords(){return S.boot.records.filter(r=>(S.archived||!r.archived)&&(!S.search||opticalSearch([r.name,r.building],S.search)));}
+function filteredRecords(){
+ const terms=resultSearchTerms(S.search);
+ return S.boot.records.filter(r=>(S.archived||!r.archived)&&matchesResultScope(terms,[r.name,r.building,...(r.site_ids||[]).map(id=>S.boot.sites[id]?.name||id)],r.period,[r.step_minutes]));
+}
 function sidebar(){return librarySidebar();}
 function buildingPanel(){return buildingSummaryMarkup();}
 function materialsPanel(){
@@ -149,11 +160,36 @@ function generatedPanel(){
  const base='/api/model-inputs/'+p.id;
  return `<section class="section" id="generated-inputs"><div class="row"><h2>模型输入已保存</h2><button class="primary" data-action="prepare-execution">准备计算清单</button></div><p>${p.case_count} 个输入，${p.exact_matches} 个与原冻结输入逐字段相同；新增模拟 0 次。</p><p class="muted">生成器沿用已核实的建筑，将材料参数、固定或反馈状态、光学参数组、时段与步长写入输入。变更后的结果需要另行计算验证。</p><div class="actions"><a href="${base}/manifest.json" target="_blank" rel="noopener">查看差异与来源清单 ↗</a><a href="${base}/record.json" target="_blank" rel="noopener">查看绑定方案版本 ↗</a></div><button data-inspect-input="${esc(p.id)}">查看完整输入与字段变化</button>${caseListView('generated')}</section>`;
 }
+function isBuildingSource(record){
+ return record.id==='global_w00'||(record.status==='imported'&&(record.adapter||record.provenance?.adapter)==='ordinary_building_v1');
+}
+function editorStatus(){
+ if(isBuildingSource(S.record))return '建筑原配置只读';
+ if(readonly())return S.record.status==='draft'?'历史版本 · 只读':'来源方案 · 只读';
+ return S.dirty?'有未保存修改':'最新保存版 · 可编辑';
+}
+function editorScopeFacts(r){
+ const scope=r.factors.scope,names=scope.site_ids.map(id=>S.boot.sites[id]?.name||id);
+ const period=scope.period?.every(Number.isInteger)?resultPeriodTitle(scope.period):'待填写';
+ return [['计算地点',resultSitePreview(names)||'待选择'],['计算时段',period],['求解步长',r.numerics.step_minutes+' min']]
+  .map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('');
+}
+function editorOverview(r,dailyPlan){
+ const buildingSource=isBuildingSource(r);
+ return `<section class="section editor-overview">
+ <div class="editor-heading"><div><div class="editor-version"><strong>${esc(planVersionLabel(r))}</strong><span data-editor-status>${editorStatus()}</span></div>
+ <h1 data-editor-title>${esc(r.name)}</h1></div><div class="actions"><button class="primary" data-action="preview">${dailyPlan?'计算安排 · 查看逐日核对':'计算安排'}</button>${!dailyPlan&&isRegionalDaily(r)?'<button data-daily-reference="open">查看逐日核对</button>':''}</div></div>
+ <dl class="editor-scope" data-editor-scope>${editorScopeFacts(r)}</dl>
+ ${buildingSource?'<div class="editor-tools"><h2>从这栋建筑建立研究方案</h2><button class="primary" data-action="copy">另存为研究方案</button></div>':`<div class="editor-tools"><label class="field">方案名称<input data-path="name" value="${esc(r.name)}" maxlength="100"${disabled()}></label>
+ <div class="actions"><button data-action="save"${readonly()||!S.dirty?' disabled':''}>保存版本</button>${S.dirty?'<button data-action="discard">撤销未保存修改</button>':''}<button data-action="copy">另存为研究方案</button></div></div>`}
+ <div class="editor-history-actions"><button data-action="history">查看版本记录</button>${latestVersionButton()}</div>
+ ${regionalOriginNote(S.saved)}${versionNoteMarkup(S.saved,true)}${versionHistoryPanel()}</section>`;
+}
 function editor(){
  const r=S.record;if(!r)return '<p>正在读取方案…</p>';
  const dailyPlan=!S.dirty&&regionalOrigin(r)?.daily;
  const body={building:buildingPanel,materials:materialsPanel,condition:conditionPanel,scope:scopePanel}[S.factor]();
- return `<div class="workspace">${sidebar()}<div class="two-views"><section class="section"><div class="row"><div><h1>${esc(r.name)}</h1><p class="muted">${readonly()?'来源或历史版本只读':'新方案可编辑'} · ${esc(planVersionLabel(r))}${S.dirty?' · 有未保存修改':''}</p></div><div class="actions">${latestVersionButton()}<button data-action="history">查看版本记录</button><button data-action="preview">计算安排 · ${dailyPlan?'查看逐日核对':esc(r.numerics.step_minutes)+' min'}</button>${!dailyPlan&&isRegionalDaily(r)?'<button data-daily-reference="open">查看逐日核对</button>':''}<button data-action="copy">另存为研究方案</button><button data-action="save" class="primary"${readonly()||!S.dirty?' disabled':''}>保存版本</button>${S.dirty?'<button data-action="discard">撤销未保存修改</button>':''}</div></div><label class="field">方案名称<input data-path="name" value="${esc(r.name)}" maxlength="100"${disabled()}></label>${regionalOriginNote(S.saved)}${versionNoteMarkup(S.saved,true)}${versionHistoryPanel()}</section>${planningPanel()}<nav class="factor-nav" aria-label="方案四因素">${factors.map(([k,label],i)=>`<button data-factor="${k}" aria-pressed="${S.factor===k}">${i+1} · ${label}</button>`).join('')}</nav><section class="section">${capabilityPanel()}${body}</section>${inputInspectionView()}${planActivityView()}<details class="footer"><summary>来源与映射说明</summary>${r.provenance.notes.map(n=>`<p class="muted">${esc(n)}</p>`).join('')}<p class="source-path">${esc(r.provenance.source_path||'')}</p></details></div></div>`;
+ return `<div class="workspace">${sidebar()}<div class="two-views">${editorOverview(r,dailyPlan)}${planningPanel()}<nav class="factor-nav" aria-label="方案四因素">${factors.map(([k,label],i)=>`<button data-factor="${k}" aria-pressed="${S.factor===k}">${i+1} · ${label}</button>`).join('')}</nav><section class="section">${capabilityPanel()}${body}</section>${inputInspectionView()}${planActivityView()}<details class="footer"><summary>来源与映射说明</summary>${r.provenance.notes.map(n=>`<p class="muted">${esc(n)}</p>`).join('')}<p class="source-path">${esc(r.provenance.source_path||'')}</p></details></div></div>`;
 }
 function compactFactor(r,key){
  const f=r.factors;if(key==='building')return f.building.name+(f.building.usage_profile?'；'+f.building.usage_profile.name+' · 配置版本 '+f.building.usage_profile.revision:'；原默认作息');
@@ -260,9 +296,27 @@ document.addEventListener('change',async event=>{
    if(t.dataset.site){const ids=new Set(S.record.factors.scope.site_ids),site=t.dataset.site,list=t.closest('.scope-site-list'),listY=list?.scrollTop,mainY=scrollY;t.checked?ids.add(site):ids.delete(site);setPath('factors.scope.site_ids',[...ids]);render();if(listY!==undefined){const current=document.querySelector('.scope-site-list');if(current)current.scrollTop=listY;}document.querySelector(`[data-site="${CSS.escape(site)}"]`)?.focus({preventScroll:true});scrollTo({top:mainY,behavior:'instant'});}
  }catch(error){notice(error.message,'error');}
 });
-document.addEventListener('input',event=>{const t=event.target;if(t.id==='search'){S.search=t.value;const list=document.querySelector('.record-list');list.innerHTML=libraryList();}else if(t.matches('input[data-path]')&&!readonly()){setPath(t.dataset.path,t.type==='number'?(t.value===''?null:Number(t.value)):t.value);updateDirtyStatus();}});
+document.addEventListener('input',event=>{const t=event.target;if(t.id==='search'){S.search=t.value;S.librarySearchGroups={};const list=document.querySelector('.record-list');list.innerHTML=libraryList();}else if(t.matches('input[data-path]')&&!readonly()){setPath(t.dataset.path,t.type==='number'?(t.value===''?null:Number(t.value)):t.value);updateDirtyStatus();}});
 async function startWorkbench(){
- try{await bootstrap();if(S.boot.records.length){selectInitialRecord();await loadRecord(S.id);}else{S.id=null;S.view='workspace';}render();}
+ try{
+  await bootstrap();
+  if(S.boot.records.length){
+   selectInitialRecord();
+   const query=new URLSearchParams(location.search),record=query.get('panel')==='editor'&&query.get('record');
+   if(record&&S.boot.records.some(r=>r.id===record)){
+    try{await loadRecord(record,query.get('revision')??undefined);}
+    catch(error){
+     if(!query.has('revision'))throw error;
+     await loadRecord(record);
+     notice('指定版本未能打开，已显示该方案的当前版本。'+error.message,'error');
+    }
+   }else{
+    await loadRecord(S.id);
+    if(record)notice('找不到链接中的方案，请从方案库选择。','error');
+   }
+  }else{S.id=null;S.view='workspace';}
+  render();
+ }
  catch(error){
   notice('工作区未能完整加载，请重新加载后重试。','error');
   const explanation=document.createElement('p'),retry=document.createElement('button');
@@ -273,7 +327,52 @@ async function startWorkbench(){
   return;
  }
  const target=new URLSearchParams(location.search);
- if(['queue','case','budget'].includes(target.get('panel'))){
+ if(target.get('panel')==='material-site-grid'){
+  openComparisonDesign(document.body,{id:target.get('design'),revision:Number(target.get('revision')),materialSite:target.get('site_id')});
+ }else if(target.get('panel')==='material-site-confirmation'){
+  openMaterialSiteConfirmation(document.body,target);
+ }else if(target.get('panel')==='storage'){
+  SM.category=target.get('category')==='results'?'results':'all';
+  SM.query=target.get('q')||'';
+  await smOpenPage();
+ }else if(target.get('panel')==='sources'){
+  const scope=target.get('scope');
+  S.sourceOverviewFilter={status:Object.hasOwn(sourceScopes,scope)?scope:'all',query:target.get('q')||'',archived:false};
+  await openListLocally('sources');
+ }else if(target.get('panel')==='workspace'){
+  S.view='workspace';render();
+ }else if(target.get('panel')==='compare'){
+  S.view='compare';S.comparePage='overview';S.comparisonSearch=target.get('q')||'';S.comparisonLibraryPage=0;
+  render();
+  if(target.has('comparison')){
+   try{
+    await openSavedComparison(target.get('comparison'),true);
+    const c=S.resultComparison;
+    if(target.has('left_source')&&target.has('right_source')){
+     const left=target.get('left_source'),right=target.get('right_source'),mode=target.get('mode');
+     if(!c.left.some(r=>r.id===left)||!c.right.some(r=>r.id===right)||!['controlled','natural'].includes(mode)){
+      throw Error('原请求选择的结果来源或模式已变化，请在这份对照中重新选择。');
+     }
+     S.comparisonSources={left,right,mode};
+    }
+   }catch(error){notice(error.message,'error');}
+   render();
+  }
+ }else if(target.get('panel')==='weather'){
+  const section=target.get('tab');
+  const tab=Object.hasOwn(wdSections,section)?section:'library';
+  if(tab==='library')wd().entryQuery=target.get('q')||'';
+  if(tab==='sources'){wd().query=target.get('q')||'';if(wd().query)wd().group='all';}
+  await wdOpen(tab);
+ }else if(target.get('panel')==='material-library'){
+  await openMaterialCatalog();
+  if(target.has('material')&&mc().data&&S.view==='material-library'){
+   const rows=mcRows().filter(r=>r.id===target.get('material')).sort((a,b)=>b.revision-a.revision);
+   const selected=target.has('revision')?rows.find(r=>String(r.revision)===target.get('revision')):rows[0];
+   if(selected){await mcAction({dataset:{mcSelect:selected.id+':'+selected.revision}});mcRevealSelection();}
+   else notice('材料库中找不到此材料版本。','error');
+  }
+ }else if(['queue','case','budget'].includes(target.get('panel'))){
   try{await openPanelDestination(target);}catch(error){notice(error.message,'error');}
  }
 }

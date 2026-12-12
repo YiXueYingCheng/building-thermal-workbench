@@ -1189,22 +1189,78 @@
       "climate_label_from_historical_table": "Cwb"
     },
     {
-      "id": "global_BOL_Achacachi_3924610_2005_2023",
-      "name": "Achacachi",
+      "id": "global_BOL_Achacachi_3924610_2005_2023_20261204",
+      "name": "Achacachi · 2026-12-04 复核版",
       "country": "玻利维亚",
       "source_group": "climate_expansion_74",
       "dataset": "PVGIS/ERA5格点替代",
       "period": "2005—2023",
       "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=-16.04707&lon=-68.68534&startyear=2005&endyear=2023&outputformat=epw&usehorizon=1",
-      "epw_filename": "BOL_Achacachi_3924610_2005_2023_PVGIS.epw",
-      "epw_sha256": "e3e396229bdb74be83431694b87e1049228d6cd01d0c3430e31198b8799f9b8e",
-      "bytes": 1856549,
+      "epw_filename": "BOL_Achacachi_3924610_2005_2023_PVGIS_20261204.epw",
+      "epw_sha256": "54e4b330f9b2c87094fb0f46d755e7b0cb6a211d19cd391f31374ec1359f0cb0",
+      "bytes": 1856413,
       "hours": 8760,
       "distribution": "download_from_provider",
       "retrieval_method": "epw",
       "source_page": "https://joint-research-centre.ec.europa.eu/photovoltaic-geographical-information-system-pvgis_en",
       "note": "安第斯高原小城镇，GeoNames人口8447；该城市坐标周边9/9像元为Cwc。城镇位置不等于已核定的实测站位置。 2011—2023典型年有1小时风速超过EPW导入范围；进一步核验PVGIS完整可用时段2005—2023，保留不同源时段及原始失败记录，不修改任何小时值。采用PVGIS/ERA5格点替代气象，非该站实测记录；与TMYx时段/来源不同，须单独标注。",
-      "climate_label_from_historical_table": "Cwc"
+      "climate_label_from_historical_table": "Cwc",
+      "previous_id": "global_BOL_Achacachi_3924610_2005_2023",
+      "verified_date": "2026-12-04",
+      "months_selected": [
+        {
+          "month": 1,
+          "year": 2005
+        },
+        {
+          "month": 2,
+          "year": 2014
+        },
+        {
+          "month": 3,
+          "year": 2023
+        },
+        {
+          "month": 4,
+          "year": 2014
+        },
+        {
+          "month": 5,
+          "year": 2011
+        },
+        {
+          "month": 6,
+          "year": 2008
+        },
+        {
+          "month": 7,
+          "year": 2014
+        },
+        {
+          "month": 8,
+          "year": 2016
+        },
+        {
+          "month": 9,
+          "year": 2015
+        },
+        {
+          "month": 10,
+          "year": 2011
+        },
+        {
+          "month": 11,
+          "year": 2015
+        },
+        {
+          "month": 12,
+          "year": 2009
+        }
+      ],
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查"
+      ]
     },
     {
       "id": "global_USA_MS_Olive.Branch.AP.722165",
@@ -1477,40 +1533,153 @@
       "climate_label_from_historical_table": "Dsc"
     },
     {
-      "id": "global_RUS_GHCNh_RSMU0024166_Khaptay",
-      "name": "Khaptay",
+      "id": "global_RUS_GHCNh_RSMU0024166_Khaptay_20261204",
+      "name": "Khaptay · 2026-12-04 复核版",
       "country": "俄罗斯",
       "source_group": "climate_expansion_74",
       "dataset": "PVGIS/ERA5格点替代",
       "period": "2011—2023",
       "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=68.33&lon=134.88&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
-      "epw_filename": "RUS_GHCNh_RSMU0024166_Khaptay_PVGIS.epw",
-      "epw_sha256": "140ee4dc1d5a57cb0c724b18418671f8eafdeb4b5606c5bd7884a3b3a198a04c",
-      "bytes": 1871327,
+      "epw_filename": "RUS_GHCNh_RSMU0024166_Khaptay_PVGIS_20261204.epw",
+      "epw_sha256": "a4688eaa810f9ea45dfba6d65888dc47cc7bccd69f22010a6b93a2ba0873647f",
+      "bytes": 1872610,
       "hours": 8760,
       "distribution": "download_from_provider",
       "retrieval_method": "epw",
       "source_page": "https://joint-research-centre.ec.europa.eu/photovoltaic-geographical-information-system-pvgis_en",
       "note": "NOAA GHCNh目录RSMU0024166，WMO24166；当前运行状态、逐时要素完整性和可用年限尚未核实。 采用PVGIS/ERA5格点替代气象，非该站实测记录；与TMYx时段/来源不同，须单独标注。",
-      "climate_label_from_historical_table": "Dsd"
+      "climate_label_from_historical_table": "Dsd",
+      "previous_id": "global_RUS_GHCNh_RSMU0024166_Khaptay",
+      "verified_date": "2026-12-04",
+      "months_selected": [
+        {
+          "month": 1,
+          "year": 2011
+        },
+        {
+          "month": 2,
+          "year": 2012
+        },
+        {
+          "month": 3,
+          "year": 2021
+        },
+        {
+          "month": 4,
+          "year": 2023
+        },
+        {
+          "month": 5,
+          "year": 2015
+        },
+        {
+          "month": 6,
+          "year": 2017
+        },
+        {
+          "month": 7,
+          "year": 2012
+        },
+        {
+          "month": 8,
+          "year": 2017
+        },
+        {
+          "month": 9,
+          "year": 2021
+        },
+        {
+          "month": 10,
+          "year": 2019
+        },
+        {
+          "month": 11,
+          "year": 2018
+        },
+        {
+          "month": 12,
+          "year": 2012
+        }
+      ],
+      "quality_notes": [
+        "风速超出文档数值范围",
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查"
+      ]
     },
     {
-      "id": "global_RUS_GHCNh_RSMU0025503_Stolbovoye",
-      "name": "Stolbovoye",
+      "id": "global_RUS_GHCNh_RSMU0025503_Stolbovoye_20261204",
+      "name": "Stolbovoye · 2026-12-04 复核版",
       "country": "俄罗斯",
       "source_group": "climate_expansion_74",
       "dataset": "PVGIS/ERA5格点替代",
       "period": "2011—2023",
       "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=64.75&lon=153.83&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
-      "epw_filename": "RUS_GHCNh_RSMU0025503_Stolbovoye_PVGIS.epw",
-      "epw_sha256": "e430b7a287fa73d69cb1ff5100da41547f63ee3615ee220759b55f860eb0096f",
-      "bytes": 1872945,
+      "epw_filename": "RUS_GHCNh_RSMU0025503_Stolbovoye_PVGIS_20261204.epw",
+      "epw_sha256": "04de8fbc374f9d14c39eca3a82b02d251301718819a43ad2073539673eb41cd5",
+      "bytes": 1871625,
       "hours": 8760,
       "distribution": "download_from_provider",
       "retrieval_method": "epw",
       "source_page": "https://joint-research-centre.ec.europa.eu/photovoltaic-geographical-information-system-pvgis_en",
       "note": "NOAA GHCNh目录RSMU0025503，WMO25503；与Khaptay相距约900km，补充东北西伯利亚另一地区；当前运行状态及可用年限待核实。 采用PVGIS/ERA5格点替代气象，非该站实测记录；与TMYx时段/来源不同，须单独标注。",
-      "climate_label_from_historical_table": "Dsd"
+      "climate_label_from_historical_table": "Dsd",
+      "previous_id": "global_RUS_GHCNh_RSMU0025503_Stolbovoye",
+      "verified_date": "2026-12-04",
+      "months_selected": [
+        {
+          "month": 1,
+          "year": 2014
+        },
+        {
+          "month": 2,
+          "year": 2012
+        },
+        {
+          "month": 3,
+          "year": 2015
+        },
+        {
+          "month": 4,
+          "year": 2011
+        },
+        {
+          "month": 5,
+          "year": 2020
+        },
+        {
+          "month": 6,
+          "year": 2012
+        },
+        {
+          "month": 7,
+          "year": 2020
+        },
+        {
+          "month": 8,
+          "year": 2013
+        },
+        {
+          "month": 9,
+          "year": 2016
+        },
+        {
+          "month": 10,
+          "year": 2014
+        },
+        {
+          "month": 11,
+          "year": 2015
+        },
+        {
+          "month": 12,
+          "year": 2019
+        }
+      ],
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查"
+      ]
     },
     {
       "id": "global_CHN_LN_Jinzhou.543370",
@@ -1907,6 +2076,62 @@
       "source_page": "https://climate.onebuilding.org/sources/default.html",
       "note": "北美洲区域代表；优先气候分布核心与50km周边一致性。非城市站点。站点标签不等于整个城市气候。",
       "climate_label_from_historical_table": "EF"
+    }
+  ],
+  "legacy_weather": [
+    {
+      "id": "global_BOL_Achacachi_3924610_2005_2023",
+      "name": "Achacachi",
+      "country": "玻利维亚",
+      "source_group": "climate_expansion_74",
+      "dataset": "PVGIS/ERA5格点替代",
+      "period": "2005—2023",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=-16.04707&lon=-68.68534&startyear=2005&endyear=2023&outputformat=epw&usehorizon=1",
+      "epw_filename": "BOL_Achacachi_3924610_2005_2023_PVGIS.epw",
+      "epw_sha256": "e3e396229bdb74be83431694b87e1049228d6cd01d0c3430e31198b8799f9b8e",
+      "bytes": 1856549,
+      "hours": 8760,
+      "distribution": "download_from_provider",
+      "retrieval_method": "epw",
+      "source_page": "https://joint-research-centre.ec.europa.eu/photovoltaic-geographical-information-system-pvgis_en",
+      "note": "安第斯高原小城镇，GeoNames人口8447；该城市坐标周边9/9像元为Cwc。城镇位置不等于已核定的实测站位置。 2011—2023典型年有1小时风速超过EPW导入范围；进一步核验PVGIS完整可用时段2005—2023，保留不同源时段及原始失败记录，不修改任何小时值。采用PVGIS/ERA5格点替代气象，非该站实测记录；与TMYx时段/来源不同，须单独标注。",
+      "climate_label_from_historical_table": "Cwc"
+    },
+    {
+      "id": "global_RUS_GHCNh_RSMU0024166_Khaptay",
+      "name": "Khaptay",
+      "country": "俄罗斯",
+      "source_group": "climate_expansion_74",
+      "dataset": "PVGIS/ERA5格点替代",
+      "period": "2011—2023",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=68.33&lon=134.88&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "epw_filename": "RUS_GHCNh_RSMU0024166_Khaptay_PVGIS.epw",
+      "epw_sha256": "140ee4dc1d5a57cb0c724b18418671f8eafdeb4b5606c5bd7884a3b3a198a04c",
+      "bytes": 1871327,
+      "hours": 8760,
+      "distribution": "download_from_provider",
+      "retrieval_method": "epw",
+      "source_page": "https://joint-research-centre.ec.europa.eu/photovoltaic-geographical-information-system-pvgis_en",
+      "note": "NOAA GHCNh目录RSMU0024166，WMO24166；当前运行状态、逐时要素完整性和可用年限尚未核实。 采用PVGIS/ERA5格点替代气象，非该站实测记录；与TMYx时段/来源不同，须单独标注。",
+      "climate_label_from_historical_table": "Dsd"
+    },
+    {
+      "id": "global_RUS_GHCNh_RSMU0025503_Stolbovoye",
+      "name": "Stolbovoye",
+      "country": "俄罗斯",
+      "source_group": "climate_expansion_74",
+      "dataset": "PVGIS/ERA5格点替代",
+      "period": "2011—2023",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=64.75&lon=153.83&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "epw_filename": "RUS_GHCNh_RSMU0025503_Stolbovoye_PVGIS.epw",
+      "epw_sha256": "e430b7a287fa73d69cb1ff5100da41547f63ee3615ee220759b55f860eb0096f",
+      "bytes": 1872945,
+      "hours": 8760,
+      "distribution": "download_from_provider",
+      "retrieval_method": "epw",
+      "source_page": "https://joint-research-centre.ec.europa.eu/photovoltaic-geographical-information-system-pvgis_en",
+      "note": "NOAA GHCNh目录RSMU0025503，WMO25503；与Khaptay相距约900km，补充东北西伯利亚另一地区；当前运行状态及可用年限待核实。 采用PVGIS/ERA5格点替代气象，非该站实测记录；与TMYx时段/来源不同，须单独标注。",
+      "climate_label_from_historical_table": "Dsd"
     }
   ]
 }

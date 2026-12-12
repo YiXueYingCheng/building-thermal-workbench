@@ -1,7 +1,2371 @@
 {
   "schema_version": 1,
-  "notice": "仅提供来源清单；EPW 从 JRC 下载，不随包分发。备用不能视为原数据集复现，历史气候标签未重新验证。",
+  "notice": "仅提供来源清单；EPW 从 JRC 下载，不随包分发。备用不能视为原数据集复现，历史气候标签未重新验证。 weather 为新批次可选清单；legacy_weather 为已有批次保留的精确历史记录。同一下载地址可能返回不同选月的 EPW。",
   "weather": [
+    {
+      "id": "pvgis_Af_20261204",
+      "original_id": "global_BRA_AM_Sao.Gabriel.da.Cachoeira.AP.821070",
+      "name": "São Gabriel da Cachoeira · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=-0.148&lon=-66.986&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_Af_2011-2023_20261204.epw",
+      "epw_sha256": "3e6a7924a4d4c6c400facf5119f8af5307b7e3209f55e4f8a220139d9d071eb2",
+      "bytes": 1874741,
+      "climate_label_from_historical_table": "Af",
+      "latitude": -0.148,
+      "longitude": -66.986,
+      "timezone": -4.0,
+      "original_timezone": -4.0,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "5ee905ffe6ada7cfca7d448d40069e1d529f9bf0f6129abb79dc2faa41950e70",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": -0.148,
+            "longitude": -66.986,
+            "elevation": 71.0,
+            "irradiance_time_offset": 0.5
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-ERA5",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2023
+          },
+          {
+            "month": 2,
+            "year": 2014
+          },
+          {
+            "month": 3,
+            "year": 2013
+          },
+          {
+            "month": 4,
+            "year": 2015
+          },
+          {
+            "month": 5,
+            "year": 2016
+          },
+          {
+            "month": 6,
+            "year": 2017
+          },
+          {
+            "month": 7,
+            "year": 2021
+          },
+          {
+            "month": 8,
+            "year": 2019
+          },
+          {
+            "month": 9,
+            "year": 2017
+          },
+          {
+            "month": 10,
+            "year": 2017
+          },
+          {
+            "month": 11,
+            "year": 2020
+          },
+          {
+            "month": 12,
+            "year": 2012
+          }
+        ]
+      },
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_Af"
+    },
+    {
+      "id": "pvgis_Am_20261204",
+      "original_id": "global_BRA_PA_Santerem-Fonseca.Intl.AP.822440",
+      "name": "Santarém · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=-2.422&lon=-54.793&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_Am_2011-2023_20261204.epw",
+      "epw_sha256": "025dc2db05a334353de6ba8aebb44523a692cd2a1b76e7c143f235767414a442",
+      "bytes": 1871576,
+      "climate_label_from_historical_table": "Am",
+      "latitude": -2.422,
+      "longitude": -54.793,
+      "timezone": -3.0,
+      "original_timezone": -4.0,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 原文件时区 UTC-4，备用文件 UTC-3；未平移逐时数据，使用前需核对作息对应时间。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "6af15019bc0a6860a41acdd8d82b10488c913606193788facc908f757af77763",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": -2.422,
+            "longitude": -54.793,
+            "elevation": 60.0,
+            "irradiance_time_offset": 0.0956
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-SARAH3",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2014
+          },
+          {
+            "month": 2,
+            "year": 2021
+          },
+          {
+            "month": 3,
+            "year": 2013
+          },
+          {
+            "month": 4,
+            "year": 2022
+          },
+          {
+            "month": 5,
+            "year": 2014
+          },
+          {
+            "month": 6,
+            "year": 2018
+          },
+          {
+            "month": 7,
+            "year": 2019
+          },
+          {
+            "month": 8,
+            "year": 2012
+          },
+          {
+            "month": 9,
+            "year": 2011
+          },
+          {
+            "month": 10,
+            "year": 2012
+          },
+          {
+            "month": 11,
+            "year": 2014
+          },
+          {
+            "month": 12,
+            "year": 2013
+          }
+        ]
+      },
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_Am"
+    },
+    {
+      "id": "pvgis_Aw_20261204",
+      "original_id": "global_CAF_BG_Bangui.M-Poko.Intl.AP.646500",
+      "name": "Bangui · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=4.398&lon=18.519&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_Aw_2011-2023_20261204.epw",
+      "epw_sha256": "d4260d4c71289c9646c1970681cf42a1346780ea8ab00f4aeeed98e320162784",
+      "bytes": 1869744,
+      "climate_label_from_historical_table": "Aw",
+      "latitude": 4.398,
+      "longitude": 18.519,
+      "timezone": 1.0,
+      "original_timezone": 1.0,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "967698e20da3a77435d0b3b6c25330565c60bd15ecc8d6d85876fd1fa3b3bdd8",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": 4.398,
+            "longitude": 18.519,
+            "elevation": 366.0,
+            "irradiance_time_offset": 0.1086
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-SARAH3",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2012
+          },
+          {
+            "month": 2,
+            "year": 2019
+          },
+          {
+            "month": 3,
+            "year": 2011
+          },
+          {
+            "month": 4,
+            "year": 2011
+          },
+          {
+            "month": 5,
+            "year": 2019
+          },
+          {
+            "month": 6,
+            "year": 2017
+          },
+          {
+            "month": 7,
+            "year": 2022
+          },
+          {
+            "month": 8,
+            "year": 2016
+          },
+          {
+            "month": 9,
+            "year": 2016
+          },
+          {
+            "month": 10,
+            "year": 2016
+          },
+          {
+            "month": 11,
+            "year": 2013
+          },
+          {
+            "month": 12,
+            "year": 2021
+          }
+        ]
+      },
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_Aw"
+    },
+    {
+      "id": "pvgis_BSh_20261204",
+      "original_id": "global_AGO_LUA_Luanda-Quatro.de.Fevereiro.Intl.AP.661600",
+      "name": "Luanda · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=-8.858&lon=13.231&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_BSh_2011-2023_20261204.epw",
+      "epw_sha256": "05143ec15a5e9e14aa9c59c41d0d921b88c17438cfaa8e29dcba72cab7c97792",
+      "bytes": 1877563,
+      "climate_label_from_historical_table": "BSh",
+      "latitude": -8.858,
+      "longitude": 13.231,
+      "timezone": 1.0,
+      "original_timezone": 1.0,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "d51f861101f602731a399d158a18d9005e512957f6d113f6a2167d2d5786ce56",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": -8.858,
+            "longitude": 13.231,
+            "elevation": 73.0,
+            "irradiance_time_offset": 0.0826
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-SARAH3",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2015
+          },
+          {
+            "month": 2,
+            "year": 2019
+          },
+          {
+            "month": 3,
+            "year": 2021
+          },
+          {
+            "month": 4,
+            "year": 2011
+          },
+          {
+            "month": 5,
+            "year": 2016
+          },
+          {
+            "month": 6,
+            "year": 2019
+          },
+          {
+            "month": 7,
+            "year": 2015
+          },
+          {
+            "month": 8,
+            "year": 2017
+          },
+          {
+            "month": 9,
+            "year": 2011
+          },
+          {
+            "month": 10,
+            "year": 2017
+          },
+          {
+            "month": 11,
+            "year": 2020
+          },
+          {
+            "month": 12,
+            "year": 2022
+          }
+        ]
+      },
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_BSh"
+    },
+    {
+      "id": "pvgis_BSk_20261204",
+      "original_id": "global_CHN_XZ_Urumqi-Diwopu.AP.514635",
+      "name": "乌鲁木齐 Ürümqi · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=43.907&lon=87.474&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_BSk_2011-2023_20261204.epw",
+      "epw_sha256": "31180a5864b2db25189649b5dbec7061d37eb5ca29220af10bbacb5a46cff535",
+      "bytes": 1868417,
+      "climate_label_from_historical_table": "BSk",
+      "latitude": 43.907,
+      "longitude": 87.474,
+      "timezone": 8.0,
+      "original_timezone": 8.0,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "2ffa7cd4d16a433f72dbe77c25b57d3c3a00405ee7eee270155a4bd22821bc6a",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": 43.907,
+            "longitude": 87.474,
+            "elevation": 641.0,
+            "irradiance_time_offset": 0.5
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-ERA5",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2021
+          },
+          {
+            "month": 2,
+            "year": 2017
+          },
+          {
+            "month": 3,
+            "year": 2015
+          },
+          {
+            "month": 4,
+            "year": 2015
+          },
+          {
+            "month": 5,
+            "year": 2015
+          },
+          {
+            "month": 6,
+            "year": 2015
+          },
+          {
+            "month": 7,
+            "year": 2018
+          },
+          {
+            "month": 8,
+            "year": 2020
+          },
+          {
+            "month": 9,
+            "year": 2017
+          },
+          {
+            "month": 10,
+            "year": 2018
+          },
+          {
+            "month": 11,
+            "year": 2014
+          },
+          {
+            "month": 12,
+            "year": 2014
+          }
+        ]
+      },
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_BSk"
+    },
+    {
+      "id": "pvgis_BWh_20261204",
+      "original_id": "global_NER_AG_Bilma.610170",
+      "name": "Bilma · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=18.683&lon=12.917&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_BWh_2011-2023_20261204.epw",
+      "epw_sha256": "020e26ab91727c09830a604723324a210187385484a5281149d4f6d59ac1b159",
+      "bytes": 1864212,
+      "climate_label_from_historical_table": "BWh",
+      "latitude": 18.683,
+      "longitude": 12.917,
+      "timezone": 1.0,
+      "original_timezone": 1.0,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "eb0c8202ee0502b0340964337422229aab4aba8b34346a0c872d63cbfe0c33df",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": 18.683,
+            "longitude": 12.917,
+            "elevation": 359.0,
+            "irradiance_time_offset": 0.1359
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-SARAH3",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2016
+          },
+          {
+            "month": 2,
+            "year": 2014
+          },
+          {
+            "month": 3,
+            "year": 2014
+          },
+          {
+            "month": 4,
+            "year": 2023
+          },
+          {
+            "month": 5,
+            "year": 2020
+          },
+          {
+            "month": 6,
+            "year": 2012
+          },
+          {
+            "month": 7,
+            "year": 2022
+          },
+          {
+            "month": 8,
+            "year": 2022
+          },
+          {
+            "month": 9,
+            "year": 2019
+          },
+          {
+            "month": 10,
+            "year": 2016
+          },
+          {
+            "month": 11,
+            "year": 2023
+          },
+          {
+            "month": 12,
+            "year": 2014
+          }
+        ]
+      },
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_BWh"
+    },
+    {
+      "id": "pvgis_BWk_20261204",
+      "original_id": "global_CHN_XZ_Kuqa.516440",
+      "name": "库车 Kuqa · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=41.7167&lon=82.95&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_BWk_2011-2023_20261204.epw",
+      "epw_sha256": "d3da3fc8af4d7cd2fa097f8bcc1972dd29bdabfbb3eeb26e61798dbdc300ff2a",
+      "bytes": 1866522,
+      "climate_label_from_historical_table": "BWk",
+      "latitude": 41.7167,
+      "longitude": 82.95,
+      "timezone": 8.0,
+      "original_timezone": 8.0,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "6982d91b7ce24ff38601c44a7e082f2add868582086add6ec159a6c5839d32d5",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": 41.7167,
+            "longitude": 82.95,
+            "elevation": 1064.0,
+            "irradiance_time_offset": 0.5
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-ERA5",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2017
+          },
+          {
+            "month": 2,
+            "year": 2013
+          },
+          {
+            "month": 3,
+            "year": 2014
+          },
+          {
+            "month": 4,
+            "year": 2016
+          },
+          {
+            "month": 5,
+            "year": 2018
+          },
+          {
+            "month": 6,
+            "year": 2012
+          },
+          {
+            "month": 7,
+            "year": 2018
+          },
+          {
+            "month": 8,
+            "year": 2020
+          },
+          {
+            "month": 9,
+            "year": 2013
+          },
+          {
+            "month": 10,
+            "year": 2014
+          },
+          {
+            "month": 11,
+            "year": 2019
+          },
+          {
+            "month": 12,
+            "year": 2015
+          }
+        ]
+      },
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_BWk"
+    },
+    {
+      "id": "pvgis_Cfa_20261204",
+      "original_id": "global_USA_MS_Olive.Branch.AP.722165",
+      "name": "Memphis / Olive Branch · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=34.979&lon=-89.787&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_Cfa_2011-2023_20261204.epw",
+      "epw_sha256": "c439a9f4a7a16ad26af8d877bbd767a6385b723ca6b45323afb5d3caf04e2d00",
+      "bytes": 1871373,
+      "climate_label_from_historical_table": "Cfa",
+      "latitude": 34.979,
+      "longitude": -89.787,
+      "timezone": -6.0,
+      "original_timezone": -6.0,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "f1df3abef3146ca805ccbfc189abcba2747cc25eb96fab080e1c4327749abea8",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": 34.979,
+            "longitude": -89.787,
+            "elevation": 120.0,
+            "irradiance_time_offset": 0.5
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-ERA5",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2019
+          },
+          {
+            "month": 2,
+            "year": 2016
+          },
+          {
+            "month": 3,
+            "year": 2018
+          },
+          {
+            "month": 4,
+            "year": 2014
+          },
+          {
+            "month": 5,
+            "year": 2014
+          },
+          {
+            "month": 6,
+            "year": 2019
+          },
+          {
+            "month": 7,
+            "year": 2016
+          },
+          {
+            "month": 8,
+            "year": 2014
+          },
+          {
+            "month": 9,
+            "year": 2013
+          },
+          {
+            "month": 10,
+            "year": 2023
+          },
+          {
+            "month": 11,
+            "year": 2013
+          },
+          {
+            "month": 12,
+            "year": 2019
+          }
+        ]
+      },
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_Cfa"
+    },
+    {
+      "id": "pvgis_Cfb_20261204",
+      "original_id": "global_BEL_VLG_Uccle.064470",
+      "name": "Brussels / Uccle · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=50.7969&lon=4.3581&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_Cfb_2011-2023_20261204.epw",
+      "epw_sha256": "373507127a837d6cf26129ed21feb48623a8b3ae8d27be415b3848d8c72d971f",
+      "bytes": 1863152,
+      "climate_label_from_historical_table": "Cfb",
+      "latitude": 50.7969,
+      "longitude": 4.3581,
+      "timezone": 1.0,
+      "original_timezone": 1.0,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "7d5665527a052eca67a996cb5e887eaeb421158b470818624ba2b78438cc849c",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": 50.7969,
+            "longitude": 4.3581,
+            "elevation": 101.0,
+            "irradiance_time_offset": 0.1824
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-SARAH3",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2012
+          },
+          {
+            "month": 2,
+            "year": 2016
+          },
+          {
+            "month": 3,
+            "year": 2021
+          },
+          {
+            "month": 4,
+            "year": 2015
+          },
+          {
+            "month": 5,
+            "year": 2016
+          },
+          {
+            "month": 6,
+            "year": 2020
+          },
+          {
+            "month": 7,
+            "year": 2020
+          },
+          {
+            "month": 8,
+            "year": 2012
+          },
+          {
+            "month": 9,
+            "year": 2012
+          },
+          {
+            "month": 10,
+            "year": 2012
+          },
+          {
+            "month": 11,
+            "year": 2012
+          },
+          {
+            "month": 12,
+            "year": 2019
+          }
+        ]
+      },
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_Cfb"
+    },
+    {
+      "id": "pvgis_Cfc_20261204",
+      "original_id": "global_ARG_TF_Rio.Grande-Quijada.Intl.AP.879340",
+      "name": "Río Grande · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=-53.7803&lon=-67.7586&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_Cfc_2011-2023_20261204.epw",
+      "epw_sha256": "b370cb67f339a73d86e3ff9d6c716acf3bde7525aef8d95b492ec774ea9b98d5",
+      "bytes": 1863566,
+      "climate_label_from_historical_table": "Cfc",
+      "latitude": -53.7803,
+      "longitude": -67.7586,
+      "timezone": -3.0,
+      "original_timezone": -3.0,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "5fe4fae762f6413050966420d09ab6f5122b09af20591c453a9605e3ff17f0ab",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": -53.7803,
+            "longitude": -67.7586,
+            "elevation": 20.0,
+            "irradiance_time_offset": 0.5
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-ERA5",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2017
+          },
+          {
+            "month": 2,
+            "year": 2015
+          },
+          {
+            "month": 3,
+            "year": 2022
+          },
+          {
+            "month": 4,
+            "year": 2012
+          },
+          {
+            "month": 5,
+            "year": 2018
+          },
+          {
+            "month": 6,
+            "year": 2011
+          },
+          {
+            "month": 7,
+            "year": 2015
+          },
+          {
+            "month": 8,
+            "year": 2019
+          },
+          {
+            "month": 9,
+            "year": 2018
+          },
+          {
+            "month": 10,
+            "year": 2011
+          },
+          {
+            "month": 11,
+            "year": 2012
+          },
+          {
+            "month": 12,
+            "year": 2022
+          }
+        ]
+      },
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_Cfc"
+    },
+    {
+      "id": "pvgis_Csa_20261204",
+      "original_id": "global_TUR_BM_Batman.AP.172820",
+      "name": "Batman · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=37.933&lon=41.117&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_Csa_2011-2023_20261204.epw",
+      "epw_sha256": "0e45a37d77da07375bcccceb27a714b054cc1c9152714b0d062ac1e262c8e596",
+      "bytes": 1860274,
+      "climate_label_from_historical_table": "Csa",
+      "latitude": 37.933,
+      "longitude": 41.117,
+      "timezone": 2.0,
+      "original_timezone": 3.0,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 原文件时区 UTC+3，备用文件 UTC+2；未平移逐时数据，使用前需核对作息对应时间。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "6bc9ad333008b01c55661381873d29ac128ce12465662fff2dad18c5c0af2f63",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": 37.933,
+            "longitude": 41.117,
+            "elevation": 556.0,
+            "irradiance_time_offset": 0.1649
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-SARAH3",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2015
+          },
+          {
+            "month": 2,
+            "year": 2022
+          },
+          {
+            "month": 3,
+            "year": 2016
+          },
+          {
+            "month": 4,
+            "year": 2013
+          },
+          {
+            "month": 5,
+            "year": 2015
+          },
+          {
+            "month": 6,
+            "year": 2013
+          },
+          {
+            "month": 7,
+            "year": 2014
+          },
+          {
+            "month": 8,
+            "year": 2012
+          },
+          {
+            "month": 9,
+            "year": 2022
+          },
+          {
+            "month": 10,
+            "year": 2012
+          },
+          {
+            "month": 11,
+            "year": 2017
+          },
+          {
+            "month": 12,
+            "year": 2021
+          }
+        ]
+      },
+      "quality_notes": [
+        "风速超出文档数值范围（3 条）",
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_Csa"
+    },
+    {
+      "id": "pvgis_Csb_20261204",
+      "original_id": "global_USA_CA_Redwood.City.994041",
+      "name": "Redwood City · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=37.5068&lon=-122.2119&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_Csb_2011-2023_20261204.epw",
+      "epw_sha256": "a8e9bbeac200bc4199afc076dd4b8a35c7ae4c0a6e7fbfaaa945ad6b494dbd29",
+      "bytes": 1869475,
+      "climate_label_from_historical_table": "Csb",
+      "latitude": 37.5068,
+      "longitude": -122.2119,
+      "timezone": -8.0,
+      "original_timezone": -8.0,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "e4edcdf842c4b5d78c030cd17826b909d56f4eb94fcd8af13ecae98bdc9092a5",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": 37.5068,
+            "longitude": -122.2119,
+            "elevation": -1.0,
+            "irradiance_time_offset": 0.5
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-ERA5",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2021
+          },
+          {
+            "month": 2,
+            "year": 2021
+          },
+          {
+            "month": 3,
+            "year": 2018
+          },
+          {
+            "month": 4,
+            "year": 2018
+          },
+          {
+            "month": 5,
+            "year": 2012
+          },
+          {
+            "month": 6,
+            "year": 2017
+          },
+          {
+            "month": 7,
+            "year": 2023
+          },
+          {
+            "month": 8,
+            "year": 2018
+          },
+          {
+            "month": 9,
+            "year": 2021
+          },
+          {
+            "month": 10,
+            "year": 2023
+          },
+          {
+            "month": 11,
+            "year": 2017
+          },
+          {
+            "month": 12,
+            "year": 2016
+          }
+        ]
+      },
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_Csb"
+    },
+    {
+      "id": "pvgis_Cwa_20261204",
+      "original_id": "global_IND_AS_Dibrugarh.AP.423140",
+      "name": "Dibrugarh · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=27.484&lon=95.017&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_Cwa_2011-2023_20261204.epw",
+      "epw_sha256": "2f7be8ab45bb57d94016e3e0a1c226872a48eac35549936df625222091b4fdf2",
+      "bytes": 1868085,
+      "climate_label_from_historical_table": "Cwa",
+      "latitude": 27.484,
+      "longitude": 95.017,
+      "timezone": 5.0,
+      "original_timezone": 5.5,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 原文件时区 UTC+5.5，备用文件 UTC+5；未平移逐时数据，使用前需核对作息对应时间。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "2fb238a212eeeedcc0eb088e04382560a5ae9be72f803823af5cb910befe860a",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": 27.484,
+            "longitude": 95.017,
+            "elevation": 112.0,
+            "irradiance_time_offset": 0.5
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-ERA5",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2013
+          },
+          {
+            "month": 2,
+            "year": 2014
+          },
+          {
+            "month": 3,
+            "year": 2018
+          },
+          {
+            "month": 4,
+            "year": 2013
+          },
+          {
+            "month": 5,
+            "year": 2016
+          },
+          {
+            "month": 6,
+            "year": 2021
+          },
+          {
+            "month": 7,
+            "year": 2021
+          },
+          {
+            "month": 8,
+            "year": 2020
+          },
+          {
+            "month": 9,
+            "year": 2022
+          },
+          {
+            "month": 10,
+            "year": 2016
+          },
+          {
+            "month": 11,
+            "year": 2023
+          },
+          {
+            "month": 12,
+            "year": 2011
+          }
+        ]
+      },
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_Cwa"
+    },
+    {
+      "id": "pvgis_Cwb_20261204",
+      "original_id": "global_ZAF_GT_Springs.AP.682674",
+      "name": "Springs · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=-26.248&lon=28.398&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_Cwb_2011-2023_20261204.epw",
+      "epw_sha256": "720a04241b7d018a34b6c825bcd82b870378655999659e12d118edd61b772528",
+      "bytes": 1863016,
+      "climate_label_from_historical_table": "Cwb",
+      "latitude": -26.248,
+      "longitude": 28.398,
+      "timezone": 2.0,
+      "original_timezone": 2.0,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "617cd45350e2d911a0e6c41ba0b34d89ab1b8a97e559ac2a52148e37803ee63f",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": -26.248,
+            "longitude": 28.398,
+            "elevation": 1630.0,
+            "irradiance_time_offset": 0.0517
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-SARAH3",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2012
+          },
+          {
+            "month": 2,
+            "year": 2020
+          },
+          {
+            "month": 3,
+            "year": 2021
+          },
+          {
+            "month": 4,
+            "year": 2013
+          },
+          {
+            "month": 5,
+            "year": 2018
+          },
+          {
+            "month": 6,
+            "year": 2015
+          },
+          {
+            "month": 7,
+            "year": 2013
+          },
+          {
+            "month": 8,
+            "year": 2022
+          },
+          {
+            "month": 9,
+            "year": 2013
+          },
+          {
+            "month": 10,
+            "year": 2020
+          },
+          {
+            "month": 11,
+            "year": 2013
+          },
+          {
+            "month": 12,
+            "year": 2011
+          }
+        ]
+      },
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_Cwb"
+    },
+    {
+      "id": "pvgis_Dfa_20261204",
+      "original_id": "global_USA_IA_Cedar.Rapids-Eastern.Iowa.AP.725450",
+      "name": "Cedar Rapids · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=41.883&lon=-91.717&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_Dfa_2011-2023_20261204.epw",
+      "epw_sha256": "bed20aca3effd4f129498aa0aab5e52c7821b25e7fc64df98656c1a19564ac2e",
+      "bytes": 1865881,
+      "climate_label_from_historical_table": "Dfa",
+      "latitude": 41.883,
+      "longitude": -91.717,
+      "timezone": -6.0,
+      "original_timezone": -6.0,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "4f1f5b78c8e21062df6330e28a54549da57f4c5748f2ffc02f4b81a217127713",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": 41.883,
+            "longitude": -91.717,
+            "elevation": 255.0,
+            "irradiance_time_offset": 0.5
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-ERA5",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2015
+          },
+          {
+            "month": 2,
+            "year": 2013
+          },
+          {
+            "month": 3,
+            "year": 2023
+          },
+          {
+            "month": 4,
+            "year": 2016
+          },
+          {
+            "month": 5,
+            "year": 2021
+          },
+          {
+            "month": 6,
+            "year": 2020
+          },
+          {
+            "month": 7,
+            "year": 2017
+          },
+          {
+            "month": 8,
+            "year": 2019
+          },
+          {
+            "month": 9,
+            "year": 2011
+          },
+          {
+            "month": 10,
+            "year": 2013
+          },
+          {
+            "month": 11,
+            "year": 2022
+          },
+          {
+            "month": 12,
+            "year": 2019
+          }
+        ]
+      },
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_Dfa"
+    },
+    {
+      "id": "pvgis_Dfb_20261204",
+      "original_id": "global_CAN_ON_Thunder.Bay.Intl.AP.716670",
+      "name": "Thunder Bay · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=48.3694&lon=-89.3272&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_Dfb_2011-2023_20261204.epw",
+      "epw_sha256": "31f6b1fe904757418ee0a90b78b20819171c364861a439a92ca1d0f7591635f5",
+      "bytes": 1865910,
+      "climate_label_from_historical_table": "Dfb",
+      "latitude": 48.3694,
+      "longitude": -89.3272,
+      "timezone": -5.0,
+      "original_timezone": -5.0,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "aa42ceae585128a29d04a9e47fc034ccda2ceb6cd904dd90a96a8a8625f79fd0",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": 48.3694,
+            "longitude": -89.3272,
+            "elevation": 196.0,
+            "irradiance_time_offset": 0.5
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-ERA5",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2018
+          },
+          {
+            "month": 2,
+            "year": 2018
+          },
+          {
+            "month": 3,
+            "year": 2015
+          },
+          {
+            "month": 4,
+            "year": 2019
+          },
+          {
+            "month": 5,
+            "year": 2019
+          },
+          {
+            "month": 6,
+            "year": 2018
+          },
+          {
+            "month": 7,
+            "year": 2020
+          },
+          {
+            "month": 8,
+            "year": 2020
+          },
+          {
+            "month": 9,
+            "year": 2022
+          },
+          {
+            "month": 10,
+            "year": 2023
+          },
+          {
+            "month": 11,
+            "year": 2012
+          },
+          {
+            "month": 12,
+            "year": 2019
+          }
+        ]
+      },
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_Dfb"
+    },
+    {
+      "id": "pvgis_Dfc_20261204",
+      "original_id": "global_RUS_SA_Udachny.AP.243220",
+      "name": "Udachny · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=66.4&lon=112.03&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_Dfc_2011-2023_20261204.epw",
+      "epw_sha256": "81ed3cee6b1972fc4da5a769e979e5d87972e4cdcfbb719f793dcdc789ffeac6",
+      "bytes": 1871423,
+      "climate_label_from_historical_table": "Dfc",
+      "latitude": 66.4,
+      "longitude": 112.03,
+      "timezone": 10.0,
+      "original_timezone": 9.0,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 原文件时区 UTC+9，备用文件 UTC+10；未平移逐时数据，使用前需核对作息对应时间。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "de2dfca01d3c36f36485a544496be1d2cad6b474093fa33a3a8f3e0d8b47267b",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": 66.4,
+            "longitude": 112.03,
+            "elevation": 512.0,
+            "irradiance_time_offset": 0.5
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-ERA5",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2012
+          },
+          {
+            "month": 2,
+            "year": 2016
+          },
+          {
+            "month": 3,
+            "year": 2018
+          },
+          {
+            "month": 4,
+            "year": 2023
+          },
+          {
+            "month": 5,
+            "year": 2015
+          },
+          {
+            "month": 6,
+            "year": 2013
+          },
+          {
+            "month": 7,
+            "year": 2019
+          },
+          {
+            "month": 8,
+            "year": 2021
+          },
+          {
+            "month": 9,
+            "year": 2019
+          },
+          {
+            "month": 10,
+            "year": 2019
+          },
+          {
+            "month": 11,
+            "year": 2022
+          },
+          {
+            "month": 12,
+            "year": 2018
+          }
+        ]
+      },
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_Dfc"
+    },
+    {
+      "id": "pvgis_Dfd_20261204",
+      "original_id": "global_RUS_SA_Namtsy.247530",
+      "name": "Namtsy · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=62.733&lon=129.667&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_Dfd_2011-2023_20261204.epw",
+      "epw_sha256": "9964aba379ea8abe28dc8212d42e478ece0d338d2a7c7c78c2464a32f18586bb",
+      "bytes": 1876693,
+      "climate_label_from_historical_table": "Dfd",
+      "latitude": 62.733,
+      "longitude": 129.667,
+      "timezone": 10.0,
+      "original_timezone": 9.0,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 原文件时区 UTC+9，备用文件 UTC+10；未平移逐时数据，使用前需核对作息对应时间。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "0fa057c732ee6859c92d1fa2dcd80ffc4c3ea4249495a8e1d87c6188f84ae99b",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": 62.733,
+            "longitude": 129.667,
+            "elevation": 79.0,
+            "irradiance_time_offset": 0.5
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-ERA5",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2019
+          },
+          {
+            "month": 2,
+            "year": 2013
+          },
+          {
+            "month": 3,
+            "year": 2020
+          },
+          {
+            "month": 4,
+            "year": 2013
+          },
+          {
+            "month": 5,
+            "year": 2014
+          },
+          {
+            "month": 6,
+            "year": 2023
+          },
+          {
+            "month": 7,
+            "year": 2019
+          },
+          {
+            "month": 8,
+            "year": 2015
+          },
+          {
+            "month": 9,
+            "year": 2013
+          },
+          {
+            "month": 10,
+            "year": 2012
+          },
+          {
+            "month": 11,
+            "year": 2022
+          },
+          {
+            "month": 12,
+            "year": 2016
+          }
+        ]
+      },
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_Dfd"
+    },
+    {
+      "id": "pvgis_Dsa_20261204",
+      "original_id": "global_IRN_KD_Saqqez.407270",
+      "name": "Saqqez · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=36.25&lon=46.267&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_Dsa_2011-2023_20261204.epw",
+      "epw_sha256": "9b009ffec93ce97f794b1b5d911f9ce7b968265e0b06c9a81388f95f1042e96a",
+      "bytes": 1862393,
+      "climate_label_from_historical_table": "Dsa",
+      "latitude": 36.25,
+      "longitude": 46.267,
+      "timezone": 3.0,
+      "original_timezone": 3.5,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 原文件时区 UTC+3.5，备用文件 UTC+3；未平移逐时数据，使用前需核对作息对应时间。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "dfc5ebe1c3fa296ce7e3742a00eb85792016898f1b029b4d7c04c74875a54445",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": 36.25,
+            "longitude": 46.267,
+            "elevation": 1519.0,
+            "irradiance_time_offset": 0.162
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-SARAH3",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2017
+          },
+          {
+            "month": 2,
+            "year": 2019
+          },
+          {
+            "month": 3,
+            "year": 2014
+          },
+          {
+            "month": 4,
+            "year": 2017
+          },
+          {
+            "month": 5,
+            "year": 2022
+          },
+          {
+            "month": 6,
+            "year": 2014
+          },
+          {
+            "month": 7,
+            "year": 2021
+          },
+          {
+            "month": 8,
+            "year": 2015
+          },
+          {
+            "month": 9,
+            "year": 2018
+          },
+          {
+            "month": 10,
+            "year": 2016
+          },
+          {
+            "month": 11,
+            "year": 2021
+          },
+          {
+            "month": 12,
+            "year": 2014
+          }
+        ]
+      },
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_Dsa"
+    },
+    {
+      "id": "pvgis_Dsb_20261204",
+      "original_id": "global_TUR_SV_Sivas.170900",
+      "name": "Sivas（锡瓦斯站） · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=39.7438&lon=37.002&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_Dsb_2011-2023_20261204.epw",
+      "epw_sha256": "c5bbe6d3e8e82cb2cb29252bff7964a0e5c6a80d873841554bbfeecd1cf5b15b",
+      "bytes": 1860191,
+      "climate_label_from_historical_table": "Dsb",
+      "latitude": 39.7438,
+      "longitude": 37.002,
+      "timezone": 2.0,
+      "original_timezone": 3.0,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 原文件时区 UTC+3，备用文件 UTC+2；未平移逐时数据，使用前需核对作息对应时间。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "96db512a150c8c44aaaa744af7fb4fe4ea959d1ad5fde539f8d9a34a97cd309b",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": 39.7438,
+            "longitude": 37.002,
+            "elevation": 1289.0,
+            "irradiance_time_offset": 0.1677
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-SARAH3",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2015
+          },
+          {
+            "month": 2,
+            "year": 2016
+          },
+          {
+            "month": 3,
+            "year": 2021
+          },
+          {
+            "month": 4,
+            "year": 2017
+          },
+          {
+            "month": 5,
+            "year": 2023
+          },
+          {
+            "month": 6,
+            "year": 2022
+          },
+          {
+            "month": 7,
+            "year": 2016
+          },
+          {
+            "month": 8,
+            "year": 2016
+          },
+          {
+            "month": 9,
+            "year": 2022
+          },
+          {
+            "month": 10,
+            "year": 2018
+          },
+          {
+            "month": 11,
+            "year": 2018
+          },
+          {
+            "month": 12,
+            "year": 2019
+          }
+        ]
+      },
+      "quality_notes": [
+        "风速超出文档数值范围（1 条）",
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_Dsb"
+    },
+    {
+      "id": "pvgis_Dsc_20261204",
+      "original_id": "global_CAN_YT_Whitehorse.Intl.AP.719640",
+      "name": "Whitehorse · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=60.7095&lon=-135.0689&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_Dsc_2011-2023_20261204.epw",
+      "epw_sha256": "b28080a71474885e764978c2386b579684f83a00b175fc87a9786f2f92200e57",
+      "bytes": 1869478,
+      "climate_label_from_historical_table": "Dsc",
+      "latitude": 60.7095,
+      "longitude": -135.0689,
+      "timezone": 0.0,
+      "original_timezone": -8.0,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 原文件时区 UTC-8，备用文件 UTC+0；未平移逐时数据，使用前需核对作息对应时间。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "11debbe360388d9c03747c771b28e031d4e61a2a9d29ed6edd3e8bf6738feee3",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": 60.7095,
+            "longitude": -135.0689,
+            "elevation": 630.0,
+            "irradiance_time_offset": 0.5
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-ERA5",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2011
+          },
+          {
+            "month": 2,
+            "year": 2017
+          },
+          {
+            "month": 3,
+            "year": 2023
+          },
+          {
+            "month": 4,
+            "year": 2014
+          },
+          {
+            "month": 5,
+            "year": 2013
+          },
+          {
+            "month": 6,
+            "year": 2018
+          },
+          {
+            "month": 7,
+            "year": 2013
+          },
+          {
+            "month": 8,
+            "year": 2015
+          },
+          {
+            "month": 9,
+            "year": 2016
+          },
+          {
+            "month": 10,
+            "year": 2017
+          },
+          {
+            "month": 11,
+            "year": 2020
+          },
+          {
+            "month": 12,
+            "year": 2022
+          }
+        ]
+      },
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_Dsc"
+    },
+    {
+      "id": "pvgis_Dwa_20261204",
+      "original_id": "global_CHN_LN_Jinzhou.543370",
+      "name": "锦州 Jinzhou · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=41.1402&lon=121.1224&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_Dwa_2011-2023_20261204.epw",
+      "epw_sha256": "55433097efd3b647f1c804e6e080b361bbec014a9964411a068dbd73feb7666b",
+      "bytes": 1874545,
+      "climate_label_from_historical_table": "Dwa",
+      "latitude": 41.1402,
+      "longitude": 121.1224,
+      "timezone": 8.0,
+      "original_timezone": 8.0,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "b5de9fd94f50c9624add0c75b75fb021084aed00984c6fc73cd7597c59291fb8",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": 41.1402,
+            "longitude": 121.1224,
+            "elevation": 61.0,
+            "irradiance_time_offset": 0.5
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-ERA5",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2022
+          },
+          {
+            "month": 2,
+            "year": 2011
+          },
+          {
+            "month": 3,
+            "year": 2022
+          },
+          {
+            "month": 4,
+            "year": 2016
+          },
+          {
+            "month": 5,
+            "year": 2023
+          },
+          {
+            "month": 6,
+            "year": 2015
+          },
+          {
+            "month": 7,
+            "year": 2016
+          },
+          {
+            "month": 8,
+            "year": 2018
+          },
+          {
+            "month": 9,
+            "year": 2013
+          },
+          {
+            "month": 10,
+            "year": 2017
+          },
+          {
+            "month": 11,
+            "year": 2019
+          },
+          {
+            "month": 12,
+            "year": 2017
+          }
+        ]
+      },
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_Dwa"
+    },
+    {
+      "id": "pvgis_Dwb_20261204",
+      "original_id": "global_CHN_NM_Hailar.505270",
+      "name": "海拉尔 Hailar · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=49.25&lon=119.7&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_Dwb_2011-2023_20261204.epw",
+      "epw_sha256": "6135cfa9b87c723bebcc223c887106027a91910790a45b2285e71f256de91326",
+      "bytes": 1872648,
+      "climate_label_from_historical_table": "Dwb",
+      "latitude": 49.25,
+      "longitude": 119.7,
+      "timezone": 8.0,
+      "original_timezone": 8.0,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "428e77e4a23bd4519b6d880b610849efb1f9000c2174f888dba0e8c1d8ae8eb9",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": 49.25,
+            "longitude": 119.7,
+            "elevation": 650.0,
+            "irradiance_time_offset": 0.5
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-ERA5",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2014
+          },
+          {
+            "month": 2,
+            "year": 2015
+          },
+          {
+            "month": 3,
+            "year": 2022
+          },
+          {
+            "month": 4,
+            "year": 2021
+          },
+          {
+            "month": 5,
+            "year": 2016
+          },
+          {
+            "month": 6,
+            "year": 2015
+          },
+          {
+            "month": 7,
+            "year": 2012
+          },
+          {
+            "month": 8,
+            "year": 2021
+          },
+          {
+            "month": 9,
+            "year": 2015
+          },
+          {
+            "month": 10,
+            "year": 2012
+          },
+          {
+            "month": 11,
+            "year": 2022
+          },
+          {
+            "month": 12,
+            "year": 2016
+          }
+        ]
+      },
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_Dwb"
+    },
+    {
+      "id": "pvgis_Dwc_20261204",
+      "original_id": "global_RUS_BU_Sosnovo-Ozerskoye.307450",
+      "name": "Sosnovo-Ozërskoye · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=52.533&lon=111.55&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_Dwc_2011-2023_20261204.epw",
+      "epw_sha256": "09e1a7f9830361c268e0b2de8310c42d6450bff0a4f72389c36dcfd92020a894",
+      "bytes": 1871939,
+      "climate_label_from_historical_table": "Dwc",
+      "latitude": 52.533,
+      "longitude": 111.55,
+      "timezone": 9.0,
+      "original_timezone": 8.0,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 原文件时区 UTC+8，备用文件 UTC+9；未平移逐时数据，使用前需核对作息对应时间。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "a18651c424b5fa08dc48020379beae8486e608a7efb02c8fdf3f932546c4c38f",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": 52.533,
+            "longitude": 111.55,
+            "elevation": 951.0,
+            "irradiance_time_offset": 0.5
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-ERA5",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2017
+          },
+          {
+            "month": 2,
+            "year": 2014
+          },
+          {
+            "month": 3,
+            "year": 2021
+          },
+          {
+            "month": 4,
+            "year": 2021
+          },
+          {
+            "month": 5,
+            "year": 2012
+          },
+          {
+            "month": 6,
+            "year": 2020
+          },
+          {
+            "month": 7,
+            "year": 2011
+          },
+          {
+            "month": 8,
+            "year": 2016
+          },
+          {
+            "month": 9,
+            "year": 2015
+          },
+          {
+            "month": 10,
+            "year": 2013
+          },
+          {
+            "month": 11,
+            "year": 2021
+          },
+          {
+            "month": 12,
+            "year": 2023
+          }
+        ]
+      },
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_Dwc"
+    },
+    {
+      "id": "pvgis_Dwd_20261204",
+      "original_id": "global_RUS_SA_Tompo.246710",
+      "name": "Tompo · JRC 备用（2011–2023） · 2026-12-04 复核版",
+      "source_url": "https://re.jrc.ec.europa.eu/api/v5_3/tmy?lat=63.95&lon=135.8667&startyear=2011&endyear=2023&outputformat=epw&usehorizon=1",
+      "source_group": "confirmed_alternative",
+      "dataset": "JRC PVGIS 5.3 TMY",
+      "period": "2011–2023",
+      "retrieval_method": "epw",
+      "epw_filename": "JRC_Dwd_2011-2023_20261204.epw",
+      "epw_sha256": "5ca12b66e5298eb79d6cbe4363de60343217a25994896f8823343a28dca4d635",
+      "bytes": 1870642,
+      "climate_label_from_historical_table": "Dwd",
+      "latitude": 63.95,
+      "longitude": 135.8667,
+      "timezone": 11.0,
+      "original_timezone": 9.0,
+      "note": "同坐标的另一套典型年数据，不是 TMYx 原文件的镜像；保留提供方原始 EPW。 原文件时区 UTC+9，备用文件 UTC+11；未平移逐时数据，使用前需核对作息对应时间。 PVGIS 同链接已返回不同选月的 EPW；本版本与 2026-11-17 核对版本独立，不替换原登记或算例绑定。",
+      "original_epw_sha256": "7f179ee50cc92405ad931686d320e3d0dde7155ca47a73d5df8c67ee0b81616c",
+      "provider_metadata": {
+        "inputs": {
+          "location": {
+            "latitude": 63.95,
+            "longitude": 135.8667,
+            "elevation": 448.0,
+            "irradiance_time_offset": 0.5
+          },
+          "meteo_data": {
+            "radiation_db": "PVGIS-ERA5",
+            "meteo_db": "ERA5",
+            "year_min": 2011,
+            "year_max": 2023,
+            "use_horizon": true,
+            "horizon_db": "DEM-calculated"
+          }
+        },
+        "months_selected": [
+          {
+            "month": 1,
+            "year": 2018
+          },
+          {
+            "month": 2,
+            "year": 2021
+          },
+          {
+            "month": 3,
+            "year": 2020
+          },
+          {
+            "month": 4,
+            "year": 2023
+          },
+          {
+            "month": 5,
+            "year": 2014
+          },
+          {
+            "month": 6,
+            "year": 2016
+          },
+          {
+            "month": 7,
+            "year": 2015
+          },
+          {
+            "month": 8,
+            "year": 2013
+          },
+          {
+            "month": 9,
+            "year": 2012
+          },
+          {
+            "month": 10,
+            "year": 2013
+          },
+          {
+            "month": 11,
+            "year": 2015
+          },
+          {
+            "month": 12,
+            "year": 2023
+          }
+        ]
+      },
+      "quality_notes": [
+        "存在分钟标记 0，保留原有 CSWD/TMY 兼容解释；不据此平移数据（8760 条）",
+        "部分不透明云量不可用；长波补算依赖另行逐条检查（8760 条）"
+      ],
+      "verified_date": "2026-12-04",
+      "previous_alternative_id": "pvgis_Dwd"
+    }
+  ],
+  "unavailable": [
+    {
+      "original_id": "global_ATA_USA_U-Wisc.Baldrick.AWS-High.Polar.Plateau.890130",
+      "reason": "JRC 未提供此坐标的数据（返回 Location over the sea）；未移动坐标替代。"
+    },
+    {
+      "original_id": "global_RUS_SA_Bykov.Cape.218210",
+      "reason": "JRC 文件的长波辐射存在异常，未通过主要逐时检查；未修补数值。"
+    }
+  ],
+  "legacy_weather": [
     {
       "id": "pvgis_Af",
       "original_id": "global_BRA_AM_Sao.Gabriel.da.Cachoeira.AP.821070",
@@ -2329,16 +4693,6 @@
         "部分不透明云量不可用；长波补算依赖另行逐条检查"
       ],
       "verified_date": "2026-11-17"
-    }
-  ],
-  "unavailable": [
-    {
-      "original_id": "global_ATA_USA_U-Wisc.Baldrick.AWS-High.Polar.Plateau.890130",
-      "reason": "JRC 未提供此坐标的数据（返回 Location over the sea）；未移动坐标替代。"
-    },
-    {
-      "original_id": "global_RUS_SA_Bykov.Cape.218210",
-      "reason": "JRC 文件的长波辐射存在异常，未通过主要逐时检查；未修补数值。"
     }
   ]
 }

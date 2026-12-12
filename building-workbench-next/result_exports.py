@@ -90,6 +90,8 @@ def export(data, root=ROOT, map_view=None, *, before_prepare=None):
     assets=map_assets(root) if kind=='climate' or (custom and division=='climate') else None
     notices={'MAP_ATTRIBUTION.md':ROOT/'third_party/THIRD_PARTY_MAPS.md','atlas-LICENSE.txt':ROOT/'third_party/atlas-LICENSE.txt'} if assets else {}
     saved_view=dict(division=division,style=style,metric=metric) if view else {}
+    if data.get('load_scope'):
+        saved_view.update(load_scope=data['load_scope'],period=data['period'],source_dataset_sha256=data['source_dataset_sha256'])
     regional_options=saved_view.copy()
     if custom:
         from runtime_settings import figure_font

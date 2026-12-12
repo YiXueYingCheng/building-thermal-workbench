@@ -83,31 +83,78 @@ def status(root,ident):
     if (p/'report.json').exists():
         out['report']=read_json(p/'report.json');out['report_sha256']=sha(p/'report.json')
     if (p/'acceptance.json').exists():out['acceptance']=read_json(p/'acceptance.json')
+    if job.get('workflow')=='local_calendar_sensitivity':
+        from calendar_warmup_review import location,current_report
+        path=location(root,job['failure'])/'accepted.json'
+        if path.is_file():
+            receipt=read_json(path)
+            if receipt['id']==ident and receipt['report_sha256']==out.get('report_sha256'):
+                out['acceptance']=receipt
+        if (p/'validity.json').is_file() and not current_report(p, root):
+            out.update(state='error',error='原数据或规则已变化，请重新试算。',report=None,acceptance=None)
     if (p/'decision.json').exists():out['user_decision']=read_json(p/'decision.json')['user_decision']
     if job.get('workflow')=='warmup_annual' and 'warmup_windows' not in out.get('report',{}):
         from warmup_scope import historical_windows
         out['warmup_windows']=historical_windows(root,job)
     return out
 
-def latest(root,batch,index):
-    from warmup_review import failed_view
+def latest(root,batch,index,purpose=None):
+    from warmup_review import failed_view,source,assessment_path
+    from daily_weather_calendar import applicable as weather_case
+    import calendar_warmup_review as calendar
+    b,j=source(root,batch,index)
+    require(purpose in (None,calendar.WORKFLOW,'warmup_annual'),'未知复核用途。')
+    if calendar.applicable(b,j):
+        from execution_failure_view import describe
+        if (describe(j,root) or {}).get('kind')=='warmup_convergence':
+            from calendar_adoption import receipt_for
+            paired=assessment_path(root,j).exists()
+            if purpose=='warmup_annual':
+                require(paired or receipt_for(root,j),'尚无已核对的逐日参考或独立年度对照依据。')
+            if purpose==calendar.WORKFLOW or (purpose is None and not paired):
+                return calendar.latest(root,b,j)
+            return dict(failed_view(root,batch,index),calendar_available=True)
+    if purpose==calendar.WORKFLOW and j['status'] in ('review','passed'):
+        from calendar_adoption import receipt_for
+        accepted=receipt_for(root,j)
+        if accepted:return status(root,accepted['id'])
+    weather=weather_case(b,j)
+    if weather and purpose in (None,calendar.WORKFLOW):
+        prior=calendar.latest(root,b,j)
+        if prior['id'] or purpose==calendar.WORKFLOW:return prior
+    if purpose=='warmup_annual' and j['status'] in ('review','passed'):
+        purpose=None
+    require(purpose is None,'本项不属于可试算的原构造逐日预热记录。')
     failed=failed_view(root,batch,index)
     if failed is not None:return failed
     _,j,raw=target(root,batch,index);matches=[]
     for p in (Path(root)/'verification/result-reviews').glob('review_*/job.json'):
         v=read_json(p)
+        if v.get('workflow')==calendar.WORKFLOW:continue
         if v['batch']==batch and v['index']==index and (v['binding']==binding(j) or j['status']=='passed' and (p.parent/'acceptance.json').exists() and read_json(p.parent/'acceptance.json').get('result_sha256')==j['result_sha256']):matches.append(v)
-    if matches:return status(root,max(matches,key=lambda v:v['created'])['id'])
+    if matches:
+        found=status(root,max(matches,key=lambda v:v['created'])['id'])
+        if weather:found['calendar_available']=True
+        return found
     if raw.get('scientific_review'):
         from review_evidence import reviewed
         prior=reviewed(raw,root)
         return dict(id=None,batch=batch,index=index,state='ready',acceptance=dict(status='accepted_with_notes'),
             report=dict(title='此前已登记复核结论',explanation=prior['method'],scope=prior['display_scope'],checks=[],
                 next_step='原警告与依据可在结果的来源与核查中查看，也可导出本批数据包。',limits=[prior['note']]))
+    if weather:return dict(id=None,batch=batch,index=index,state='unexamined',calendar_available=True)
     return None
 
 def export_review(root,ident):
     p=folder(root,ident);job=read_json(p/'job.json');bound=job['binding']
+    if job.get('workflow')=='local_calendar_sensitivity':
+        data=io.BytesIO()
+        with zipfile.ZipFile(data,'w',zipfile.ZIP_DEFLATED) as z:
+            for name in ('report.json','daily-loads.csv'):
+                if (p/name).is_file():z.write(p/name,name)
+            receipt=status(root,ident).get('acceptance')
+            if receipt:z.writestr('采用说明.json',json.dumps(receipt,ensure_ascii=False))
+        return data.getvalue()
     raw_path=output_storage.checked_path(bound['result'],root)
     require(sha(raw_path)==bound['result_sha256'],'原结果变化，暂不导出。')
     raw=read_json(raw_path);verify_artifacts(raw,root)
@@ -269,6 +316,15 @@ def analyse_specialist(root,ident):
         evidence_sha256=sha(p/'outcome.json'),limits=['不是重新运行全年模型或修改引擎。','结论仅适用于这一冻结结果，不会按警告名称自动放行其他结果。','原日志、数值及警告完整保留。']),root)
 
 def analyse(root,ident):
+    task=read_json(folder(root,ident)/'job.json')
+    if task.get('workflow')=='local_calendar_sensitivity':
+        if task['failure']['status']=='review':
+            from daily_weather_calendar import analyse as check_weather
+            return check_weather(root,ident)
+        from calendar_warmup_review import analyse as calendar_check
+        from calendar_meridian import supplement
+        calendar_check(root,ident)
+        return supplement(root,folder(root,ident))
     from user_result_review import analyse as inspect
     return inspect(root,ident)
 
@@ -281,6 +337,12 @@ def _accept(root,ident,expected,decision=None):
     from execution_queue import Queue
     from review_evidence import reviewed
     root=Path(root).resolve();p=folder(root,ident);report=read_json(p/'report.json');job=read_json(p/'job.json')
+    if job.get('workflow')=='local_calendar_sensitivity':
+        if job['failure']['status']=='review':
+            from daily_weather_calendar import accept as accept_calendar
+        else:
+            from calendar_warmup_review import accept as accept_calendar
+        return accept_calendar(root,p,job,expected,decision)
     require(sha(p/'report.json')==expected,'复核报告已变化，请重新读取。')
     require(job['state']=='ready' and report['recommendation'] in ('accept_with_notes','user_decision'),'目前没有可采用的复核结论。')
     if report['recommendation']=='user_decision':
@@ -324,16 +386,34 @@ class Reviews:
         if j['state'] in ('queued','running') and j.get('owner')!=self.owner:
             data.update(state='interrupted',error='服务已重启，复核检查需要重新发起；计算结果保持。')
         return data
-    def latest(self,batch,index):
-        value=latest(self.root,batch,index);return self.get(value['id']) if value and value.get('id') else value
-    def start(self,batch,index,force=False):
-        with self.lock:
-            from warmup_review import handle_start
+    def latest(self,batch,index,purpose=None):
+        value=latest(self.root,batch,index,purpose)
+        if value and value.get('id') and value['state'] in ('running','queued'):
+            value.update(self.get(value['id']))
+        return value
+    def start(self,batch,index,force=False,purpose=None):
+        with self.lock, ACCEPT_LOCK:
+            from warmup_review import handle_start,source,failure_binding
+            import calendar_warmup_review as calendar
+            from daily_weather_calendar import applicable as weather_case
+            b,j=source(self.root,batch,index)
+            if calendar.applicable(b,j) or weather_case(b,j) or purpose is not None:
+                prior=self.latest(batch,index,purpose)
+                if prior and prior.get('workflow')==calendar.WORKFLOW:
+                    if prior.get('acceptance') or prior['id'] and (prior['state'] in ('queued','running') or
+                            prior['state']=='ready' and not force):return prior
+                    require(len(self.active)<3,'已有复核检查排队，请稍后再试。')
+                    ident='review_'+uuid.uuid4().hex;p=folder(self.root,ident)
+                    task=dict(id=ident,batch=batch,index=index,workflow=calendar.WORKFLOW,created=now(),state='queued',
+                              owner=self.owner,binding=binding(j),failure=failure_binding(j),message='正在试算当地日历…')
+                    write_json(p/'job.json',task,self.root)
+                    write_json(calendar.location(self.root,j)/'latest.json',{'id':ident},self.root)
+                    self.active.add(ident);self.pool.submit(self.run,ident);return self.get(ident)
             with ACCEPT_LOCK:
                 candidate=handle_start(self.root,batch,index,refresh=force)
             if candidate is not None:return candidate
             _,j,raw=target(self.root,batch,index);require(j['status']=='review','结果不处于待复核状态。')
-            prior=self.latest(batch,index)
+            prior=self.latest(batch,index,purpose)
             if prior and (prior['state'] in ('queued','running') or not force and prior['state']=='ready'):return prior
             require(len(self.active)<3,'已有复核检查排队，请稍后再试。')
             ident='review_'+uuid.uuid4().hex;p=folder(self.root,ident)

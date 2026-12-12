@@ -10,7 +10,9 @@ import os,stat,sqlite3,json,re,hashlib,threading,uuid,time,shutil
 from foundation import now,read_json,write_json,digest,sha
 import output_storage
 
-CATEGORIES=dict(records='方案、版本与任务登记',inputs='已生成计算输入',preparations='准备与核对证据',results='原始计算结果',exports='汇总与导出',cache='可再生浏览缓存',public='建筑、气象与公共资料',backups='备份',program='程序与其他文件')
+CATEGORIES=dict(records='方案与任务数据库',history='迁入的历史资料',inputs='已生成计算输入',preparations='准备与核对证据',results='原始计算结果',exports='汇总与导出',cache='可再生浏览缓存',public='建筑、气象与公共资料',workspace='工作区设置与其他数据',backups='备份',program='程序与其他文件')
+DATABASES={'data/drafts.sqlite':'方案与版本库','data/execution/queue.sqlite':'计算队列库','data/execution/preparations.sqlite':'计算准备登记库'}
+HISTORY_GROUPS={'history-locations':'历史来源文件与位置索引','integration-sources':'交接清单与迁移证据','research-deliveries':'研究端交付资料','research-inputs':'迁入的研究输入'}
 CACHE_RE=re.compile(r'view-[a-f0-9]{64}\.json')
 _locks=defaultdict(threading.RLock)
 
@@ -66,13 +68,19 @@ def category(rel,public=False,external=False):
  if p[0]=='runs':return 'results','/'.join(p[:2])
  if p[0]=='backups':return 'backups','/'.join(p[:2])
  if p[0]=='data' and len(p)>1:
+  db_key=re.sub(r'-(wal|shm|journal)$','',rel.as_posix())
+  if db_key in DATABASES:return 'records',db_key
+  if db_key=='data/components.sqlite':return 'public',db_key
+  if p[1] in HISTORY_GROUPS:
+   return 'history','/'.join(p[:3] if p[1]=='integration-sources' else p[:2])
+  if p[1]=='spectral-irradiance':return 'inputs','/'.join(p[:2])
   if p[1]=='navigation-cache':return 'cache','data/navigation-cache'
   if p[1]=='model-inputs':return 'inputs','/'.join(p[:3])
   if p[1] in ('input-preparations','research-set-preparations','calendar-inspections','result-reviews','checks'):return 'preparations','/'.join(p[:3])
   if p[1]=='execution' and len(p)>2 and p[2] in ('reviews','artifacts'):return 'preparations','/'.join(p[:4])
   if 'export' in p[1] or p[1] in ('analysis','comparison-results'):return 'exports','/'.join(p[:3])
   if p[1] in ('weather-files','weather-registry','imports','imported-buildings','building-imports','import-checks','examples'):return 'public','/'.join(p[:2])
-  return 'records','data/登记与其他记录'
+  return 'workspace','/'.join(p[:2])
  return 'program','程序与其他文件'
 
 def inventory(root):
@@ -108,19 +116,29 @@ def inventory(root):
        if stat.S_ISDIR(info.st_mode):stack.append(p);continue
        if not stat.S_ISREG(info.st_mode):continue
        rel=p.relative_to(base);kind,key=category(rel,loc['public'],loc['external']);gid=loc['id']+':'+key
-       group=groups.setdefault(gid,dict(id=gid,category=kind,label=key,path=str(base/key) if key not in ('程序与其他文件','data/登记与其他记录') else str(base),location=loc['label'],files=0,bytes=0,unique_bytes=0,shared_files=0,updated_epoch=0,references=[],registered='保留',cleanup_allowed=False))
+       group=groups.setdefault(gid,dict(id=gid,category=kind,label=key,path=str(base if kind=='program' else base/key),location=loc['label'],files=0,bytes=0,unique_bytes=0,shared_files=0,updated_epoch=0,references=[],registered='保留',cleanup_allowed=False))
        group['files']+=1;group['bytes']+=info.st_size;group['updated_epoch']=max(group['updated_epoch'],info.st_mtime)
        loc['files']+=1;loc['bytes']+=info.st_size;files+=1
        identity=(info.st_dev,info.st_ino) if info.st_ino else ('path',os.path.normcase(str(p.absolute())))
        if identity not in seen:seen[identity]=gid;group['unique_bytes']+=info.st_size;loc['unique_bytes']+=info.st_size;unique_bytes+=info.st_size
        else:
         group['shared_files']+=1
-        if seen[identity]!=gid:groups[seen[identity]]['shared_files']+=1
+        # Count the first entry once, when a second name proves it is shared.
+        first=seen[identity]
+        if first is not None:
+         groups[first]['shared_files']+=1
+         seen[identity]=None
       except OSError as exc:loc['status']='partial';loc['issues'].append(dict(path=str(p),error=str(exc)))
    except (OSError,ValueError) as exc:loc['status']='partial';loc['issues'].append(dict(path=str(directory),error=str(exc)))
  for g in groups.values():
   p=Path(g['path']);kind=g['category']
-  if kind=='cache':g.update(label='浏览与列表缓存',cleanup_allowed=True,registered='可再生；不作为计算或结果接受依据')
+  if kind=='records':g['label']=DATABASES[g['label']]
+  elif kind=='history':
+   parts=Path(g['label']).parts
+   g['label']=' · '.join([HISTORY_GROUPS[parts[1]],*parts[2:]])
+   g['registered']='保留，归档前须核对来源引用'
+  elif g['label']=='data/components.sqlite':g['label']='材料与组件库'
+  elif kind=='cache':g.update(label='浏览与列表缓存',cleanup_allowed=True,registered='可再生；不作为计算或结果接受依据')
   elif kind=='results':
    ident='attempt_'+p.name;g['attempt']=ident if re.fullmatch('attempt_[a-f0-9]{32}',ident) else None;g['references']=attempts.get(ident,[]);g['registered']='已有任务登记' if g['references'] else '未匹配任务登记，保留待核对'
    for r in g['references']:r['name']=names.get((r.get('record_id'),r.get('revision')),r.get('name') or r.get('record_id') or '来源记录')

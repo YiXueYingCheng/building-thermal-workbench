@@ -15,11 +15,9 @@ function regionalDailyShortcut(){
 }
 function comparisonWorkspaceView(){
  const page=S.comparePage||'overview';
- if(page==='overview')return `<section class="section"><div class="row"><h1>对照总览</h1><button data-relation-list>管理比较与对比集</button></div><div class="comparison-entry-list">
- <article><h2>两两比较</h2><p>看两个保存版本之间的差异。</p><button data-comparison-page="config">选择两个版本</button></article>
- <article><h2>设计对照</h2><p>从研究问题出发，确定要比较的工况。</p><button data-design-start>先设计对照</button></article>
- <article><h2>对比集</h2><p>把相关方案或已有对照收在一起。</p><div class="actions"><button data-reading-library="">我的对比集</button><button data-theme-build>建立对比集</button></div></article></div>${regionalDailyShortcut()}</section>`+
- comparisonLibraryView()+adjacentStudyLinks()+coverageStudyLinks();
+ if(page==='overview')return `<section class="section compare-home"><header class="compare-heading"><div><h1>对照总览</h1><p>打开已保存的比较，查看负荷差异、地区图和适用的节电与减排情景。</p></div><button data-relation-list>管理比较与对比集</button></header>
+ <div class="compare-tools"><button data-comparison-page="config">选择两个版本</button><button data-design-start>设计对照</button><button data-reading-library="">我的对比集</button><button data-theme-build>建立对比集</button></div>
+ ${regionalDailyShortcut()}${comparisonLibraryView()}</section>`+adjacentStudyLinks()+coverageStudyLinks();
  const back=S.collectionReturn?'<button data-return-collection>← 返回 '+esc(S.collectionReturn.name)+'</button>':'<button data-comparison-page="overview">返回对照总览</button>';
  const tabs=`<section class="section comparison-page-tabs">${back}<div class="actions" aria-label="比较内容"><button data-comparison-page="config" aria-pressed="${page==='config'}">配置差异</button><button data-comparison-page="results" aria-pressed="${page==='results'}">结果与图表</button></div></section>`;
  if(page==='config'){
@@ -37,6 +35,7 @@ function comparisonWorkspaceView(){
  return tabs+summary+(S.comparisonData?results+reading:reading+results);
 }
 async function comparisonHubAction(button){
+ if(button.hasAttribute?.('data-jump-estimate')){revealComparisonEstimate();return true;}
  if(button.hasAttribute?.('data-open-regional-daily')){
   rsGuard();
   const pick=button.parentElement.querySelector('select')?.selectedOptions[0]||button;

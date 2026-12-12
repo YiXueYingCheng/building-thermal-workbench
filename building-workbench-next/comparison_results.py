@@ -40,8 +40,12 @@ def choice_index(root, record_ids=None):
             if plan.get('site_recalculation') or (record_ids is not None and plan['record_id'] not in record_ids):
                 continue
             key = (plan['record_id'],plan['revision'],plan['record_sha256'])
-            batches.setdefault(key,[]).append(dict(id=batch['id'],name=f"{plan['record_name']} · {batch['created']} · {batch['mode']}",
-                                                   modes=sorted({case['mode'] for case in plan['cases']})))
+            option=dict(id=batch['id'],name=f"{plan['record_name']} · {batch['created']} · {batch['mode']}",
+                        modes=sorted({case['mode'] for case in plan['cases']}))
+            if plan.get('independent_rerun'):
+                ref=plan['independent_rerun']
+                option['rerun_source']={k:ref.get(k) for k in ('parent','index','result_sha256')}
+            batches.setdefault(key,[]).append(option)
     return coverage_results.registry(root)['sources'],batches
 
 
@@ -451,6 +455,51 @@ def assemble(rel, a, b, left, right, catalog, mode, *, waivers=None, weather_pat
             [period, b['factors']['scope']['period']], (left, right),
             [catalog['sites'][s['site_id']] for s in sites], area)
     coverage_results.annotate(result,(a,b),(left,right),catalog)
+    # The full-period row can be excluded while its common month is a verified pair.
+    # Maps group the site's estimate using the shared site row.
+    month_sites={s['site_id'] for m in result.get('common_months',{}).get('months',[])
+                 for s in m['sites'] if not s['reason']}
+    for row in sites:
+        sid=row['site_id']
+        has_location=row['latitude'] is not None and row['longitude'] is not None
+        if sid not in month_sites or (has_location and row.get('country')):
+            continue
+        station=paired_station_geography(catalog['sites'][sid],left['cases'][sid],right['cases'][sid],
+                                         catalog,weather_paths or {})
+        if not station:continue
+        location={'country':row.get('country') or station['country']}
+        if not has_location:
+            location.update(latitude=station['latitude'],longitude=station['longitude'])
+        if any(row.get(k)!=v for k,v in location.items()):
+            if 'estimate_settings_sha256' not in result:
+                # Preserve assumptions entered against these exact loads before the map lookup existed.
+                result['estimate_settings_sha256']=digest({k:v for k,v in result.items() if k!='created'})
+            row.update(location)
+    from station_climate import by_epw
+    refs = by_epw(catalog)
+    matched = {}
+    for row in sites:
+        sid = row['site_id']
+        if row['climate'] or (row['status'] != 'paired' and sid not in month_sites):
+            continue
+        checksum = left['cases'][sid].get('weather_sha256')
+        if checksum in refs and checksum == right['cases'][sid].get('weather_sha256'):
+            matched[sid] = refs[checksum]
+    if matched:
+        if 'estimate_settings_sha256' not in result:
+            result['estimate_settings_sha256'] = digest({k:v for k,v in result.items() if k!='created'})
+        for row in sites:
+            ref = matched.get(row['site_id'])
+            if ref:
+                row.update(climate=ref['climate'], map_climate_source=ref)
+        for row in monthly:
+            if row['site_id'] in matched:
+                row['climate'] = matched[row['site_id']]['climate']
+        if metric != 'temperature':
+            metadata = catalog['global_bundle']['classes']
+            result['classes'] = aggregate(sites, metadata)
+            strict = [dict(row,status='excluded') if row['pairing_basis']=='跨步长豁免' else row for row in sites]
+            result['strict_classes'] = aggregate(strict, metadata) if waivers else result['classes']
     result['dataset_sha256']=digest({k:v for k,v in result.items() if k!='created'})
     return result
 

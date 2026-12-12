@@ -1,5 +1,94 @@
 'use strict';
 
+async function copyChartQuestion(snapshot, confirmation){
+ try{
+  await navigator.clipboard.writeText(snapshot);
+ }catch{
+  const dialog=document.createElement('dialog');
+  dialog.className='spectral-question';
+  dialog.setAttribute('aria-label','复制图表提问资料');
+  dialog.innerHTML='<header class="viewer-head"><h2>复制图表提问资料</h2><button type="button">返回图表</button></header><div class="spectral-question-body"><label>请使用系统复制或按 Ctrl+C<textarea readonly rows="12"></textarea></label></div>';
+  const input=dialog.querySelector('textarea');
+  input.value=snapshot;
+  dialog.querySelector('button').onclick=()=>dialog.close();
+  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+  document.body.append(dialog);dialog.showModal();input.focus();input.select();
+  return;
+ }
+ notice(confirmation);
+}
+
+// The monthly comparison and material charts share the same mouse-follow preference.
+function responseFollowEnabled(){
+ try{return localStorage.getItem('cm-follow-mouse')==='on';}catch{return false;}
+}
+function responsePin(key){
+ if(!responseFollowEnabled())return null;
+ try{return JSON.parse(sessionStorage.getItem(key));}catch{return null;}
+}
+function responseTrackingControl(){
+ return '<label class="response-follow"><input type="checkbox" role="switch" aria-label="跟随鼠标"><span>跟随鼠标</span></label>';
+}
+function responseTracking(box,{key,scope,slider,selector,left,width,select}){
+ const toggle=box.querySelector('.response-follow input');
+ const saved=responsePin(key),matches=saved&&JSON.stringify(saved.scope)===JSON.stringify(scope)&&
+   Number.isInteger(saved.index)&&saved.index>=0&&saved.index<=Number(slider.max);
+ let follow=responseFollowEnabled(),pinned=Boolean(matches),last=matches?saved.index:null;
+ function remember(index){
+   try{
+     if(pinned)sessionStorage.setItem(key,JSON.stringify({scope,index}));
+     else sessionStorage.removeItem(key);
+   }catch{}
+   last=pinned?index:null;
+ }
+ function paint(){
+   box.dataset.tracking=pinned?'pinned':follow?'following':'manual';
+   toggle.checked=follow&&!pinned;
+   toggle.nextElementSibling.textContent=pinned?'已固定':'跟随鼠标';
+   for(const svg of box.querySelectorAll(selector)){
+     svg.setAttribute('role',follow?'button':'img');
+     if(follow){svg.setAttribute('tabindex','0');svg.setAttribute('aria-pressed',String(pinned));}
+     else{svg.removeAttribute('tabindex');svg.removeAttribute('aria-pressed');}
+   }
+   box.querySelector('[data-tracking-hint]').textContent=pinned?'再点图表恢复跟随。':follow?'点击图表固定当前时刻。':'';
+ }
+ toggle.onchange=()=>{
+   follow=toggle.checked;pinned=false;
+   try{localStorage.setItem('cm-follow-mouse',follow?'on':'off');}catch{}
+   remember(Number(slider.value));paint();
+ };
+ function bind(parent){
+   for(const svg of parent.querySelectorAll(selector)){
+     const pick=e=>{
+       const matrix=svg.getScreenCTM();if(!matrix)return;
+       const x=new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse()).x;
+       select(Math.max(0,Math.min(Number(slider.max),Math.round((x-left)*Number(slider.max)/width))));
+     };
+     const click=()=>{if(follow){pinned=!pinned;remember(Number(slider.value));paint();}};
+     // A browser can round click coordinates even when its pointer events have subpixel precision.
+     let press;
+     svg.onpointerdown=e=>{if(e.isPrimary && e.button===0)press={clientX:e.clientX,clientY:e.clientY};};
+     svg.onpointercancel=()=>{press=null;};
+     svg.onpointermove=e=>{if(follow&&!pinned&&e.pointerType==='mouse')pick(e);};
+     svg.onclick=e=>{
+       if(e.detail)pick(press && Math.abs(press.clientX-e.clientX)<1 && Math.abs(press.clientY-e.clientY)<1 ? press : e);
+       press=null;click();
+     };
+     svg.onkeydown=e=>{
+       if(e.key==='Enter'||e.key===' '){e.preventDefault();if(!e.repeat)click();}
+       if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+         e.preventDefault();select(Number(slider.value)+(e.key==='ArrowLeft'?-1:1));
+       }
+     };
+   }
+   paint();
+ }
+ bind(box);
+ if(matches)select(saved.index);
+ else if(saved)remember(null);
+ return {bind,changed(index){if(pinned&&last!==index)remember(index);}};
+}
+
 function downloadResultCsv(filename, rows){
  const cell=value=>{
    let raw=value??'';

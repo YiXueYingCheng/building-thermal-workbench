@@ -10,9 +10,13 @@ METRICS = {
 FREQUENCIES = {'Hourly': ('Hourly', 1), 'Timestep': ('Zone Timestep', -1)}
 
 
-def walls(model):
+def exterior_zones(model, kind):
     return {name: row['zone_name'] for name,row in model.get('BuildingSurface:Detailed',{}).items()
-            if row.get('surface_type','').casefold()=='wall' and row.get('outside_boundary_condition','').casefold()=='outdoors'}
+            if row.get('surface_type','').casefold()==kind and row.get('outside_boundary_condition','').casefold()=='outdoors'}
+
+
+def walls(model):
+    return exterior_zones(model, 'wall')
 
 
 def attach(model,record,contract):
@@ -22,20 +26,20 @@ def attach(model,record,contract):
         raise ValueError('测点属于另一栋建筑，请移除旧测点并在当前建筑上重新选择。')
     frequency=config.get('frequency')
     if frequency not in FREQUENCIES or contract=='daily_sensible_reference_v1':
-        raise ValueError('墙面测点需要逐时或逐步输出；逐日参考另用原墙方案。')
+        raise ValueError('表面测点需要逐时或逐步输出；逐日参考另用原墙方案。')
     period=record['factors']['scope']['period']
     if frequency=='Timestep' and (date(2025,*period[2:])-date(2025,*period[:2])).days>=31:
         raise ValueError('逐步测点适用于连续 31 天以内，较长时段请选择逐时。')
-    zones=walls(model)
+    zones={**walls(model), **exterior_zones(model, 'roof')}
     points=[]
     requested=set()
     for point in config['points']:
         wall=point['wall']
         fields=point['fields']
         if wall not in zones or not isinstance(fields,list) or not fields or any(f not in METRICS for f in fields):
-            raise ValueError('测点的墙面或观测量与当前建筑不符，请在计算安排里重新选择。')
+            raise ValueError('测点的外墙、屋面或观测量与当前建筑不符，请在计算安排里重新选择。')
         if any(p['wall']==wall for p in points) or len(set(fields))!=len(fields):
-            raise ValueError('同一墙面或观测量已重复登记。')
+            raise ValueError('同一表面或观测量已重复登记。')
         zone=zones[wall]
         if point.get('zone') and point['zone']!=zone:
             raise ValueError(wall+' 的所属房间已变化，请重新选择测点。')

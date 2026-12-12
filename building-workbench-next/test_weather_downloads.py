@@ -39,6 +39,43 @@ class DownloadsTests(unittest.TestCase):
         self.assertEqual(wd.status(self.root,job['id'])['state'],'completed')
         self.assertFalse((self.root/'data/weather-registry').exists())
 
+    def test_primary_revisions_offer_current_and_resume_historical_batch(self):
+        all_rows = wd.weather_fetch.sources()
+        lookup = {r['id']: r for r in all_rows}
+        self.assertEqual(len(lookup), len(all_rows))
+        visible = {r['id']: r for r in wd.catalog()['rows']}
+        current = [r for r in visible.values() if 'previous_id' in r]
+        self.assertEqual(len(current), 3)
+        for row in current:
+            old = lookup[row['previous_id']]
+            self.assertNotIn(old['id'], visible)
+            self.assertNotEqual(old['epw_sha256'], row['epw_sha256'])
+            self.assertNotEqual(old['epw_filename'], row['epw_filename'])
+            self.assertEqual(old['source_url'], row['source_url'])
+        ids = [row['previous_id'] for row in current]
+        batch = wd._new_batch(ids, str(self.root/'downloads'), lookup, kind='primary')
+        # Older downloads can have an ID only, or can contain the frozen row.
+        del batch['items'][0]['source']
+        batch['state'] = 'interrupted'
+        wd.save(self.root, batch)
+        with patch.object(wd.weather_fetch, 'fetch', side_effect=self.fetch) as fetch, \
+                patch.object(wd.weather_quality, 'inspect', return_value={'status':'clear'}):
+            wd.resume(self.root, batch['id'])
+            self.wait()
+        self.assertEqual([call.args[0] for call in fetch.call_args_list], ids)
+        self.assertEqual(wd.status(self.root,batch['id'])['state'], 'completed')
+
+    def test_jrc_disconnect_is_retryable_and_does_not_create_output(self):
+        from http.client import RemoteDisconnected
+        row = next(r for r in wd.catalog()['rows'] if 'previous_id' in r)
+        output = self.root/'empty'
+        with patch('urllib.request.urlopen', side_effect=RemoteDisconnected()) as connection:
+            with self.assertRaises(wd.weather_fetch.WeatherNetworkError) as failed:
+                wd.weather_fetch.fetch(row['id'], output)
+        self.assertTrue(failed.exception.retryable)
+        self.assertEqual(connection.call_args.args[0].full_url, row['source_url'])
+        self.assertFalse(output.exists())
+
     def test_cancel_keeps_current_result_and_stops_next_file(self):
         entered=threading.Event();release=threading.Event()
         def fetch(i,o):entered.set();release.wait(5);return self.fetch(i,o)

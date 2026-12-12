@@ -106,7 +106,9 @@ def build(model,settings=None):
         on=[r for r in rooms if r['floor']==i];points=[p for r in on for poly in r['polygons'] for p in poly]
         points += [p for w in walls if w['floor']==i for p in w['line']]
         floors.append(dict(id=i,elevation=z,room_count=len(on),bounds=[min(p[0] for p in points),min(p[1] for p in points),max(p[0] for p in points),max(p[1] for p in points)]))
-    return dict(rooms=rooms,walls=walls,openings=openings,floors=floors,warnings=warnings,unplotted_walls=unplotted,
+    from wall_observations import exterior_zones
+    roofs=[dict(id=name,zone=zone,type='Roof') for name,zone in exterior_zones(model,'roof').items()]
+    return dict(rooms=rooms,walls=walls,roofs=roofs,openings=openings,floors=floors,warnings=warnings,unplotted_walls=unplotted,
                 counts=dict(rooms=len(rooms),floors=len(floors),exterior_walls=sum(w['exterior'] for w in walls),exterior_net_area_m2=sum(w['net_area_m2'] for w in walls if w['exterior'])))
 
 

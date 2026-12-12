@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from execution_failure_view import describe
-from warmup_trends import classify, difference, screen
+from warmup_trends import case_view, classify, difference, screen
 from execution_inputs import configure_warmup_record, stage_observer
 from foundation import sha
 
@@ -66,6 +66,26 @@ class WarmupTrendTests(unittest.TestCase):
         self.trace.write_text('this is not a trace\n')
         self.assertFalse(screen(self.folder,[self.check])['rows'])
 
+    def test_live_series_survives_return_to_tolerance_and_completion(self):
+        values = [16., 15.] * 6
+        self.record(values, ended=False)
+        t = screen(self.folder)
+        self.assertEqual(len(t['rows']), 1)
+        self.record(values + [15.1] * 13)
+        t = screen(self.folder)
+        self.assertFalse(t['rows'])
+        self.assertEqual((t['first'], t['last'], t['ended']), (6,25,True))
+        curves = {(s['zone'],s['label']):s['values'] for s in t['series']}
+        self.assertEqual(len(curves), 4)
+        self.assertEqual(curves['ROOM','最低温'], (values + [15.1] * 13)[-20:])
+        self.assertNotIn('series', screen(self.folder,[self.check]))
+        for status in ('running','passed','review'):
+            job = dict(status=status, attempt='attempt_'+'b'*32)
+            with patch('warmup_review.source',return_value=({},job)), patch('output_storage.attempt_folder',return_value=self.folder):
+                view = case_view(self.folder,'batch_'+'a'*32,0)
+                self.assertEqual(view['series'], t['series'])
+                self.assertEqual(view['live'], status=='running')
+
     def test_four_metrics_and_small_load_rule(self):
         self.assertEqual(difference(400,0.0001,True),0)
         self.assertEqual(difference(20,80,True),0)
@@ -123,6 +143,14 @@ class WarmupTrendTests(unittest.TestCase):
             view=describe(job,self.folder)
             self.assertEqual(view['warmup_trend']['rows'][0]['kind'],'period_two')
             self.assertFalse(view['acceptance_changed'])
+            for status in ('running','failed'):
+                with patch('warmup_review.source',return_value=({},dict(job,status=status))):
+                    trend=case_view(self.folder,'batch_'+'a'*32,0)
+                self.assertEqual(trend['job_status'],status)
+                self.assertEqual(len(trend['engineChecks']),1)
+                self.assertEqual(trend['scope_windows']['last'],24)
+                self.assertFalse(trend['scope_windows']['complete'])
+                self.assertNotIn('日平均室温',[r['label'] for r in trend['scope_windows']['rows']])
             with err.open('a') as f:
                 f.write('   ** Fatal ** Additional error\n')
             view=describe(job,self.folder)

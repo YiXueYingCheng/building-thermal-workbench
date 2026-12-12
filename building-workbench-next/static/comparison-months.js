@@ -9,17 +9,16 @@ function monthStartText(p,month){
 }
 function commonMonthSelection(d){
  const choice=commonMonthChoices.get(d.dataset_sha256);
- const month=d.common_months.months.find(m=>m.month===choice?.month);
+ const month=d.common_months.months.find(m=>m.month===choice?.month) ?? (d.common_months.months.length===1?d.common_months.months[0]:null);
  const valid=month?.sites.filter(s=>!s.reason)||[];
  return {month,valid,site:valid.find(s=>s.site_id===choice?.site)||valid[0]};
 }
 function rememberCommonMonth(d,month,site){
- const details=commonMonthChoices.get(d.dataset_sha256)?.details||{};
  commonMonthChoices.delete(d.dataset_sha256);
- commonMonthChoices.set(d.dataset_sha256,{month,site,details});
+ commonMonthChoices.set(d.dataset_sha256,{month,site});
  if(commonMonthChoices.size>4)commonMonthChoices.delete(commonMonthChoices.keys().next().value);
 }
-const monthColors={left:'#78929f',right:'#20735d'};
+const monthColors={left:'#526e91',right:'#11715e'};
 function monthContext(scope,month){
  const a=scope.left_period,b=scope.right_period;
  if(a[0]===b[0]&&a[1]===b[1])return `双方均从${a[0]}月${a[1]}日起算，各自预热。`;
@@ -38,6 +37,31 @@ function monthChange(site,metric){
   value:format(Math.abs(relative?percent:delta)),unit:relative?'%':'kWh',
   note:relative?`相差 ${format(Math.abs(delta))} kWh`:delta!==0?'参考需求为零，按绝对差值显示':'两侧需求相同'};
 }
+function monthQuestionText(d,month,site,row,metric,chart){
+ const field=metric+'_kWh',delta=row.left[field]-row.right[field];
+ const evidence=d.sites.find(s=>s.site_id===site.site_id);
+ const lines=[
+  `${site.city} · ${chart} · 整栋建筑${metricNames[metric]}（显热）`,
+  `选中日期 ${row.date}，参考 ${format(row.left[field])} kWh，研究 ${format(row.right[field])} kWh。`,
+  `当日差值（参考减研究）${delta>0?'+':''}${format(delta)} kWh，正值表示需求降低，负值表示增加。`,
+  `图上范围 ${month.month} 月 1 日至 ${month.days} 日，每天一条；本月合计为参考 ${format(site['left_'+field])} kWh、研究 ${format(site['right_'+field])} kWh。`,
+  monthContext(d.common_months,month.month)
+ ];
+ for(const side of ['left','right']){
+  const record=d.records[side],source=evidence[side+'_evidence'];
+  lines.push('',`${side==='left'?'参考':'研究'} · ${record.name} v${record.revision}（${record.id}）`,
+   `原计算时段 ${monthPeriodText(d.common_months[side+'_period'])}，实际求解步长 ${site[side+'_step_minutes']} 分钟。`,
+   `取值批次 ${source.batch_id} · 算例索引 ${source.index}`);
+  if(source.original_failure)lines.push(`原批次 ${source.original_failure.batch_id}，本地点采用补算结果。`);
+ }
+ return lines.join('\n');
+}
+
+function copyMonthQuestion(d,month,site,row,metric,chart){
+ return copyChartQuestion(monthQuestionText(d,month,site,row,metric,chart),
+  `已复制 ${site.city} ${row.date} 的${metricNames[metric]}读数与来源，可粘贴给 AI。`);
+}
+
 function commonMonthChart(d,m,site){
  // Downloadable vector figure. Keep source periods and units with the figure when it leaves the page.
  const scope=d.common_months,change=monthChange(site,d.metric);
@@ -67,12 +91,6 @@ function commonMonthChart(d,m,site){
  <text x="28" y="${top+335}">研究 · ${monthPeriodText(scope.right_period)} · ${site.right_step_minutes} min</text>
  <text x="28" y="${top+361}" font-size="13">${monthContext(scope,m.month)}</text></g></svg>`;
 }
-function monthProfile(site){
- const rows=monthSeries(site).map(r=>`<div class="cm-series"><span class="cm-series-name">${r.name}</span><div>
- ${['left','right'].map(side=>`<div class="cm-reading"><svg class="cm-track" width="100%" height="7" aria-hidden="true"><rect width="${100*r.width(side)}%" height="7" rx="2" fill="${monthColors[side]}"/></svg><span aria-label="${side==='left'?'参考':'研究'} ${format(r[side])} kWh">${format(r[side])}</span></div>`).join('')}
- </div></div>`).join('');
- return `<div class="cm-chart"><div class="cm-chart-head"><strong>需求量 <small>kWh</small></strong><div class="cm-legend"><span><i class="cm-left"></i>参考</span><span><i class="cm-right"></i>研究</span></div></div>${rows}</div>`;
-}
 function monthTable(m){
  const rows=m.sites.map(s=>{
   const site=`${esc(s.city)}<small>参考 ${s.left_step_minutes??'—'} min · 研究 ${s.right_step_minutes??'—'} min</small>`;
@@ -81,26 +99,39 @@ function monthTable(m){
  }).join('');
  return `<div class="table-scroll"><table class="table"><caption>差值按参考减研究计算，正值表示需求降低。</caption><thead><tr><th>地点 / 实际步长</th><th>需求</th><th>参考 / kWh</th><th>研究 / kWh</th><th>降低 / kWh</th><th>降低 / MJ/m²</th><th>降低率</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
+function monthDisplayMetric(d,site){
+ if(d.metric==='total'){
+  for(const [metric,other] of [['cooling','heating'],['heating','cooling']]){
+   if(site['left_'+other+'_kWh']===0 && site['right_'+other+'_kWh']===0 &&
+      (site['left_'+metric+'_kWh']>0||site['right_'+metric+'_kWh']>0))return metric;
+  }
+ }
+ return d.metric;
+}
 function commonMonthView(d){
  const scope=d.common_months,{month,valid,site}=commonMonthSelection(d);
  const buttons=scope.months.map(m=>`<button data-common-month="${m.month}" aria-label="比较共同的 ${m.month} 月" aria-pressed="${month?.month===m.month}">${m.month} 月</button>`).join('');
- const header=`<header class="cm-heading"><h3>共同月份负荷对比</h3>${buttons?`<div class="cm-months" role="group" aria-label="选择比较月份">${buttons}</div>`:''}</header>`;
+ const header=`<header class="cm-heading"><h3>共同月份负荷对比</h3><div class="cm-months" role="group" aria-label="选择比较月份">${buttons}</div></header>`;
  const periods=`<div class="cm-periods"><span><b>参考</b> ${monthPeriodText(scope.left_period)}${site?` · ${site.left_step_minutes} min`:''}</span><span><b>研究</b> ${monthPeriodText(scope.right_period)}${site?` · ${site.right_step_minutes} min`:''}</span></div>`;
  if(!month)return `<section class="cm-panel">${header}${periods}<p class="cm-note">${buttons?'选择双方完整覆盖的月份，查看负荷差值。':'双方没有共同覆盖的完整自然月。'}</p></section>`;
- const change=site&&monthChange(site,d.metric);
- const picker=valid.length>1?`<select id="common-month-site" aria-label="图表地点">${options(valid.map(s=>[s.site_id,s.city]),site.site_id)}</select>`:esc(site?.city);
- const open=commonMonthChoices.get(d.dataset_sha256)?.details?.[month.month]??month.paired_sites<month.sites.length;
- return `<section class="cm-panel" id="selected-common-month">${header}
- ${site?`<div class="cm-visual"><div class="cm-result">
- <div class="cm-site">${picker}</div><p class="cm-dates">${month.month}月1日—${month.month}月${month.days}日</p>
- <div class="cm-change" data-direction="${change.direction}"><strong>${change.value}<small>${change.unit}</small></strong><span>${change.label}</span></div>
- <p class="cm-amount">${change.note}</p></div>${monthProfile(site)}</div>`:`<p class="cm-note">${month.month}月1日—${month.month}月${month.days}日 · 没有可配对地点</p>`}
- ${site?`<div id="cm-daily">${monthDailyView(monthDailyState(d,month,site))}</div>`:''}
- ${periods}<p class="cm-note">${monthContext(scope,month.month)}</p>
- ${site?materialEstimateView(d,site,month):''}
- ${estimateSitesView(d,month)}
- <div class="cm-foot"><details class="cm-details"${open?' open':''}><summary>地点明细 <small>${month.paired_sites} / ${month.sites.length} 个地点配对</small></summary>${monthTable(month)}</details>
- <div class="cm-downloads"><button data-common-month-export="csv">导出明细 CSV</button>${site?'<button data-common-month-export="svg">下载负荷图 SVG</button>':''}</div></div></section>`;
+ const csv='<button data-common-month-export="csv">导出明细 CSV</button>';
+ if(!site)return `<section class="cm-panel" id="selected-common-month">${header}${periods}<p>${month.month} 月没有可配对地点。</p><div class="cm-details">${monthTable(month)}</div>${csv}</section>`;
+ const metric=monthDisplayMetric(d,site),change=monthChange(site,metric);
+ const picker=valid.length>1?`<select id="common-month-site" aria-label="图表地点">${options(valid.map(s=>[s.site_id,s.city]),site.site_id)}</select>`:esc(site.city);
+ const state=monthDailyState(d,month,site);
+ const amounts=['left','right'].map(side=>`<div><span class="cm-key ${side}">${side==='left'?'参考':'研究'} · v${esc(d.records[side].revision)}</span><b>${format(site[side+'_'+metric+'_kWh'])}<small>kWh</small></b></div>`).join('');
+ const evidence=d.sites.find(row=>row.site_id===site.site_id);
+ const records=['left','right'].map(side=>`<p><b>${side==='left'?'参考':'研究'}</b> · ${esc(d.records[side].name)} v${esc(d.records[side].revision)}<small>${esc(evidence?.[side+'_evidence']?.batch_id||evidence?.[side+'_evidence']?.job_id||d[side].id)}</small></p>`).join('');
+ return `<section class="cm-panel cm-report" id="selected-common-month">${header}
+ <div class="cm-title"><h4><span>${picker}</span> ${month.month} 月负荷对照</h4><span>${month.month} 月 1 日 — ${month.month} 月 ${month.days} 日 · ${month.paired_sites} / ${month.sites.length} 个地点配对</span></div>
+ <div class="cm-overview"><div class="cm-change" data-direction="${change.direction}"><span>${change.label}</span><strong>${change.value}<small>${change.unit}</small></strong><p>${change.note}</p></div><div class="cm-pair">${amounts}</div></div>
+ <div class="cm-tabs" role="group" aria-label="负荷视图"><button data-cm-pane="trend" aria-pressed="${state.pane==='trend'}">逐日走势</button><button data-cm-pane="loads" aria-pressed="${state.pane==='loads'}">负荷对比图</button><button data-cm-pane="table" aria-pressed="${state.pane==='table'}">月度明细${month.paired_sites<month.sites.length?` · ${month.sites.length-month.paired_sites} 个地点未纳入`:''}</button></div>
+ <div id="cm-trend-pane"${state.pane==='trend'?'':' hidden'}><month-load-trend></month-load-trend><div id="cm-daily">${monthDailyView(state)}</div></div>
+ <div id="cm-loads-pane"${state.pane==='loads'?'':' hidden'}>${commonMonthChart(d,month,site)}<div class="actions"><button type="button" data-month-load-map>按分区绘制负荷地图</button></div></div>
+ <div id="cm-table-pane" class="cm-details"${state.pane==='table'?'':' hidden'}>${monthTable(month)}</div>
+ <details class="cm-evidence"${state.evidenceOpen?' open':''}><summary>配对依据与原始记录</summary>${periods}<p class="cm-note">${monthContext(scope,month.month)}</p>${records}</details>
+ ${materialEstimateView(d,site,month)}${estimateSitesView(d,month)}
+ <div class="cm-downloads">${csv}<button data-common-month-export="svg">下载负荷图 SVG</button></div></section>`;
 }
 function commonMonthCsv(d,m){
  const {left_period:left,right_period:right}=d.common_months;
@@ -142,16 +173,20 @@ document.addEventListener('change',e=>{
  render();
 });
 document.addEventListener('toggle',e=>{
- if(!e.target.matches?.('.cm-details')||!e.target.isConnected)return;
- const choice=commonMonthChoices.get(S.comparisonData?.dataset_sha256);
- if(choice)choice.details[choice.month]=e.target.open;
+ if(e.target.matches?.('.cm-evidence') && e.target.isConnected){
+  const current=currentMonthDaily();if(current)current.state.evidenceOpen=e.target.open;
+ }
 },true);
 const monthDailyViews = new Map();
 
 function monthDailyState(d,m,site){
  const key=JSON.stringify([d.dataset_sha256,m.month,site.site_id]);
  if(!monthDailyViews.has(key)){
-  monthDailyViews.set(key,{open:false,metric:commonMonthMetrics.includes(d.metric)?d.metric:'total',day:1});
+  let saved={};
+  try{saved=JSON.parse(sessionStorage.getItem('cm-trend:'+key))||{};}catch{}
+  const trendDay=Number.isInteger(saved.day)&&saved.day>=1&&saved.day<=m.days?saved.day:1;
+  monthDailyViews.set(key,{key,open:false,metric:commonMonthMetrics.includes(d.metric)?d.metric:'total',day:1,
+   trendDay,pinned:saved.pinned===true,pane:m.paired_sites<m.sites.length?'table':'trend'});
   if(monthDailyViews.size>8)monthDailyViews.delete(monthDailyViews.keys().next().value);
  }
  const state=monthDailyViews.get(key);
@@ -193,6 +228,7 @@ async function monthDailySide(evidence,month,site,side){
 }
 
 async function loadMonthDaily(d,m,site,state){
+ if(state.loading)return;
  const evidence=d.sites.find(s=>s.site_id===site.site_id);
  state.loading=true;
  state.errors=[];
@@ -202,10 +238,12 @@ async function loadMonthDaily(d,m,site,state){
   state.errors=values.flatMap((v,i)=>v.status==='rejected'?[(i?'研究侧':'参考侧')+' · '+v.reason.message]:[]);
   state.rows=state.errors.length?null:values[0].value.map((left,i)=>({date:left.date,left,right:values[1].value[i]}));
   if(!state.rows)state.roomSides=null;
-  else if(state.open&&state.roomOpen)void loadMonthRooms(d,m,site,state);
+  else if(state.open&&state.roomOpen&&!state.roomSides)void loadMonthRooms(d,m,site,state);
  }finally{
   state.loading=false;
   refreshMonthDaily(state);
+  const trend=document.querySelector?.('month-load-trend');
+  if(trend?.state===state)trend.update();
  }
 }
 
@@ -282,22 +320,40 @@ function monthRoomTable(state){
 }
 
 function monthDailyPlot(deltas,day){
- const peak=Math.max(...deltas.map(Math.abs));
- const magnitude=peak?10**Math.floor(Math.log10(peak)):1;
- const cap=Math.ceil(peak/magnitude)*magnitude;
- const width=620,mid=70,slot=width/deltas.length;
+ const lower=Math.min(0,...deltas),upper=Math.max(0,...deltas);
+ const extent=upper-lower;
+ const rawStep=extent/3;
+ const magnitude=extent?10**Math.floor(Math.log10(rawStep)):1;
+ const step=magnitude*[1,2,2.5,5,10].find(k=>k*magnitude>=rawStep);
+ const first=Math.floor(lower/step),last=Math.ceil(upper/step);
+ const y=v=>extent?12+128*(last-v/step)/(last-first):52;
+ const axis=[],grid=[];
+ for(let tick=first;tick<=last;tick++){
+  const value=tick*step,pos=y(value);
+  const label=(value>0?'+':'')+value.toLocaleString('zh-CN',{maximumSignificantDigits:4});
+  axis.push(`<text x="100%" y="${pos}" dy=".35em" text-anchor="end">${label}</text>`);
+  grid.push(`<line class="${tick===0?'cm-zero':'cm-grid-line'}" x2="100%" y1="${pos}" y2="${pos}"/>`);
+ }
+ const n=deltas.length,slot=100/n,zero=y(0),base=extent?140:52;
  const marks=deltas.map((delta,i)=>{
-  const height=cap?Math.abs(delta)/cap*mid:0;
-  const x=i*slot,top=delta>0?mid-height:mid;
-  const bar=height?`<rect class="${delta>0?'cm-saving':'cm-increase'}" x="${x+slot*.16}" y="${top}" width="${slot*.68}" height="${height}"/>`:
-   `<line class="cm-flat" x1="${x+slot*.2}" x2="${x+slot*.8}" y1="${mid}" y2="${mid}"/>`;
-  return `<g data-cm-day="${i+1}"><rect x="${x}" width="${slot}" height="140" fill="${i+1===day?'#dce8e3':'transparent'}"/>${bar}</g>`;
+  const d=i+1,pos=y(delta),selected=d===day;
+  const cls=delta>0?'cm-saving':delta<0?'cm-increase':'cm-flat';
+  const tick=d===1||d===n||d%5===0;
+  // Only one date label near the selection, even on narrow screens.
+  const label=selected||tick&&Math.abs(d-day)>=3&&(d!==n-1);
+  const title=`${d} 日 · ${delta===0?'持平':delta>0?'降低':'增加'} ${format(Math.abs(delta))} kWh`;
+  return `<svg x="${i*slot}%" width="${slot}%" height="100%" data-cm-day="${d}" class="cm-day-slot${selected?' is-selected':''}">
+   <title>${title}</title><rect class="cm-day-target" width="100%" height="100%"/>
+   ${delta===0?`<line class="${cls}" x1="30%" x2="70%" y1="${zero}" y2="${zero}"/>`:
+     `<line class="${cls}" x1="50%" x2="50%" y1="${zero}" y2="${pos}"/>`}
+   </svg>${label?`<text class="cm-day-label${selected?' is-selected':''}${!selected&&d!==1&&d!==n&&d%10!==0?' intermediate':''}" x="${(i+.5)*slot}%" y="${base+23}" text-anchor="middle">${d}</text>`:''}`;
  }).join('');
- const tick=cap?cap.toLocaleString('zh-CN',{maximumSignificantDigits:3}):'';
- return `<div class="cm-daily-plot"><div class="cm-daily-axis" aria-hidden="true"><span>${cap?'+'+tick:''}</span><span>0</span><span>${cap?'−'+tick:''}</span></div>
- <svg viewBox="0 0 ${width} 140" preserveAspectRatio="none" role="img" aria-label="每日需求差值，单位千瓦时。可点选柱形或在下方选择日期。">
- <line class="cm-zero" x2="${width}" y1="${mid}" y2="${mid}"/>${marks}</svg>
- <div class="cm-daily-dates" aria-hidden="true"><span>1 日</span><span>${Math.ceil(deltas.length/2)} 日</span><span>${deltas.length} 日</span></div></div>`;
+ const height=base+30;
+ return `<div class="cm-daily-plot${extent?'':' is-flat'}" role="img" aria-label="逐日需求差值，单位 kWh。${extent?'横轴为日期，正值表示降低，负值表示增加。':'本月每天的需求差值均为零。'}">
+ <span class="cm-axis-unit" aria-hidden="true">kWh</span>
+ <svg class="cm-daily-axis" height="${height}" aria-hidden="true">${axis.join('')}</svg>
+ <svg class="cm-daily-marks" height="${height}" aria-hidden="true">${grid.join('')}${marks}</svg>
+ <span class="cm-date-unit" aria-hidden="true">日</span></div>`;
 }
 
 function monthDailyView(state){
@@ -312,14 +368,21 @@ function monthDailyView(state){
   const {metric,day,rows}=state,field=metric+'_kWh',selected=rows[day-1];
   const deltas=rows.map(r=>r.left[field]-r.right[field]);
   const choices=commonMonthMetrics.map(k=>`<button data-cm-daily="metric" data-metric="${k}" aria-pressed="${k===metric}">${metricNames[k]}</button>`).join('');
-  const signed=n=>(n>0?'+':'')+format(n);
-  content=`<div class="cm-daily-head"><div><strong>每日需求差值 <small>kWh</small></strong><p class="cm-note">参考减研究，正值表示需求降低。</p></div>
-  <div class="cm-months" role="group" aria-label="逐日需求指标">${choices}</div></div>
-  ${monthDailyPlot(deltas,day)}
-  <div class="cm-daily-values"><label>日期 <select id="cm-daily-day">${rows.map((r,i)=>`<option value="${i+1}"${day===i+1?' selected':''}>${r.date}</option>`).join('')}</select></label>
-  <span>参考 <b>${format(selected.left[field])}</b></span><span>研究 <b>${format(selected.right[field])}</b></span>
-  <span>差值 <b>${signed(deltas[day-1])} kWh</b></span>
-  <button id="cm-room-toggle" data-cm-daily="rooms" aria-expanded="${!!state.roomOpen}" aria-controls="cm-room-detail">${state.roomOpen?'收起房间明细':'按房间展开'}</button></div>
+  const delta=deltas[day-1],direction=delta>0?'降低':delta<0?'增加':'持平';
+  const dates=rows.map((r,i)=>{
+   const [monthNumber,dayNumber]=r.date.split('-').map(Number);
+   return `<option value="${i+1}"${day===i+1?' selected':''}>${monthNumber} 月 ${dayNumber} 日</option>`;
+  }).join('');
+  content=`<div class="cm-daily-head"><div><h4>每日需求差值</h4><p class="cm-note">参考减研究 · 正值为降低，负值为增加</p></div>
+  <div class="cm-metric-pick" role="group" aria-label="逐日需求指标">${choices}</div></div>
+  <div class="cm-delta-body"><div class="cm-daily-values">
+   <select id="cm-daily-day" aria-label="差值明细日期">${dates}</select>
+   <div class="cm-delta-reading" data-direction="${direction}" aria-live="polite">
+    <span>当日${direction}</span><strong>${format(Math.abs(delta))}</strong><small>kWh</small></div>
+   <dl>${['left','right'].map(side=>`<div><dt><i class="cm-key ${side}" aria-hidden="true"></i>${side==='left'?'参考':'研究'}</dt><dd>${format(selected[side][field])} <small>kWh</small></dd></div>`).join('')}</dl>
+  </div><div class="cm-delta-figure">${monthDailyPlot(deltas,day)}
+   ${deltas.every(v=>v===0)?'<p class="cm-flat-note">本月每天的需求均持平。</p>':''}</div></div>
+  <div class="cm-delta-footer"><button type="button" data-cm-daily="copy">复制给 AI</button><button id="cm-room-toggle" data-cm-daily="rooms" aria-expanded="${!!state.roomOpen}" aria-controls="cm-room-detail">${state.roomOpen?'收起房间明细':'按房间展开'}</button></div>
   <section id="cm-room-detail" aria-label="房间负荷明细"${state.roomOpen?'':' hidden'}>${state.roomOpen?monthRoomTable(state):''}</section>`;
  }
  return `${toggle}<section id="cm-daily-content" aria-label="逐日负荷对比">${content}</section>`;
@@ -352,12 +415,16 @@ document.addEventListener('click',event=>{
  event.stopImmediatePropagation();
  const {d,month,site,state}=currentMonthDaily();
  const action=control.dataset.cmDaily;
+ if(action==='copy'){
+  void copyMonthQuestion(d,month,site,state.rows[state.day-1],state.metric,'每日需求差值');
+  return;
+ }
  if(action==='toggle')state.open=!state.open;
  if(action==='metric')state.metric=control.dataset.metric;
  if(control.dataset.cmDay)state.day=Number(control.dataset.cmDay);
  if(action==='rooms')state.roomOpen=!state.roomOpen;
- if(state.roomOpen&&(action==='rooms'||action==='room-retry'))void loadMonthRooms(d,month,site,state);
- if(state.open&&(action==='toggle'||action==='retry')&&!state.loading)void loadMonthDaily(d,month,site,state);
+ if(state.roomOpen&&!state.roomSides&&(action==='rooms'||action==='room-retry'))void loadMonthRooms(d,month,site,state);
+ if(state.open&&!state.rows&&(action==='toggle'||action==='retry')&&!state.loading)void loadMonthDaily(d,month,site,state);
  refreshMonthDaily(state,action==='metric'?`[data-metric="${state.metric}"]`:action==='toggle'?'#cm-daily-toggle':action==='rooms'?'#cm-room-toggle':null);
 },true);
 document.addEventListener('change',event=>{
@@ -375,3 +442,157 @@ document.addEventListener('scroll',event=>{
   if(current)current.state.roomScroll=event.target.scrollTop;
  }
 },true);
+
+function installMonthTrend(){
+ document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-cm-pane]');
+  if(!button)return;
+  const current=currentMonthDaily();
+  if(!current)return;
+  event.stopImmediatePropagation();
+  const pane=button.dataset.cmPane;
+  current.state.pane=pane;
+  const report=button.closest('.cm-report');
+  for(const tab of report.querySelectorAll('[data-cm-pane]')){
+   const active=tab.dataset.cmPane===pane;
+   tab.setAttribute('aria-pressed',String(active));
+   report.querySelector('#cm-'+tab.dataset.cmPane+'-pane').hidden=!active;
+  }
+  if(pane==='trend')report.querySelector('month-load-trend').update();
+ },true);
+ if(typeof customElements==='undefined')return;
+ customElements.define('month-load-trend',class extends HTMLElement{
+  connectedCallback(){
+   queueMicrotask(()=>{
+    if(!this.isConnected)return;
+    const current=currentMonthDaily();
+    if(!current)return;
+    Object.assign(this,current);
+    this.metric=monthDisplayMetric(this.d,this.site);
+    try{this.follow=localStorage.getItem('cm-follow-mouse')==='on';}catch{this.follow=false;}
+    if(!this.follow)this.state.pinned=false;
+    this.update();
+    this.observer=new ResizeObserver(()=>{
+     if(this.plot?.clientWidth&&this.plot.clientWidth!==this.width)this.draw();
+    });
+    this.observer.observe(this);
+   });
+  }
+  disconnectedCallback(){this.observer?.disconnect();}
+  update(){
+   if(!this.state||this.state.pane!=='trend')return;
+   const s=this.state;
+   if(!s.rows){
+    if(s.errors?.length){
+     this.innerHTML=`<div role="alert">${s.errors.map(msg=>`<p>${esc(msg)}</p>`).join('')}</div><button type="button">重新读取逐日走势</button>`;
+     this.querySelector('button').onclick=e=>{e.stopPropagation();void loadMonthDaily(this.d,this.month,this.site,s);this.update();};
+    }else{
+     this.innerHTML='<p role="status">正在核对双方的逐日负荷…</p>';
+     if(!s.loading)void loadMonthDaily(this.d,this.month,this.site,s);
+    }
+    return;
+   }
+   this.field=this.metric+'_kWh';
+   this.innerHTML=`<div class="cm-trend-head"><h4>每日${metricNames[this.metric]}</h4><div class="cm-trend-controls">
+   <label class="cm-follow"><input type="checkbox" role="switch" aria-label="跟随鼠标" aria-describedby="cm-tracking-hint"><span></span></label>
+   <select aria-label="走势日期">${s.rows.map((r,i)=>`<option value="${i+1}">${this.month.month} 月 ${i+1} 日</option>`).join('')}</select></div></div>
+   <div class="cm-readings"><dl aria-live="polite" aria-atomic="true">${['参考','研究','当日差值'].map((t,i)=>`<div><dt${i<2?' class="cm-key '+(i===0?'left':'right')+'"':''}>${t}</dt><dd><b></b><small>kWh</small></dd></div>`).join('')}</dl></div>
+   <svg class="cm-trend-svg" role="img"></svg>
+   <div class="cm-trend-foot"><span id="cm-tracking-hint" role="status"></span><div class="cm-chart-actions"><button type="button" data-copy-reading>复制给 AI</button><button type="button" data-export-daily>导出逐日 CSV</button></div></div>`;
+   this.plot=this.querySelector('svg');
+   const select=this.querySelector('select');
+   select.onchange=()=>this.selectDay(Number(select.value));
+   const toggle=this.querySelector('input');
+   toggle.onchange=()=>{
+    this.follow=toggle.checked;s.pinned=false;
+    try{localStorage.setItem('cm-follow-mouse',this.follow?'on':'off');}catch{}
+    this.showTracking();this.saveDay();
+   };
+   const togglePin=()=>{if(this.follow){s.pinned=!s.pinned;this.showTracking();this.saveDay();}};
+   this.plot.onclick=e=>{e.stopPropagation();if(e.detail)this.pointerDay(e);togglePin();};
+   this.plot.onpointermove=e=>{if(this.follow&&!s.pinned&&e.pointerType==='mouse')this.pointerDay(e);};
+   this.plot.onkeydown=e=>{
+    if(e.key==='Enter'||e.key===' '){e.preventDefault();if(!e.repeat)togglePin();}
+    if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();this.selectDay(Math.max(1,Math.min(s.rows.length,s.trendDay+(e.key==='ArrowRight'?1:-1))));}
+   };
+   this.querySelector('[data-copy-reading]').onclick=e=>{
+    e.stopPropagation();
+    void copyMonthQuestion(this.d,this.month,this.site,s.rows[s.trendDay-1],this.metric,'逐日走势');
+   };
+   this.querySelector('[data-export-daily]').onclick=e=>{
+    e.stopPropagation();
+    const rows=s.rows.map(r=>[this.site.city,r.date,r.left[this.field],r.right[this.field],r.left[this.field]-r.right[this.field]]);
+    downloadResultCsv(`${this.site.city}-${this.month.month}月-逐日${metricNames[this.metric]}.csv`,[['地点','日期','参考_kWh','研究_kWh','参考减研究_kWh'],...rows]);
+   };
+   this.showTracking();this.draw();
+  }
+  showTracking(){
+   const pinned=this.state.pinned;
+   this.dataset.tracking=pinned?'pinned':this.follow?'following':'manual';
+   this.querySelector('input').checked=this.follow&&!pinned;
+   this.querySelector('.cm-follow span').textContent=pinned?'已固定':'跟随鼠标';
+   this.querySelector('.cm-trend-foot span').textContent=this.follow?(pinned?'已固定当前日期，再点图表恢复跟随。':'点击图表即可固定当前日期。'):'';
+   this.plot.setAttribute('role',this.follow?'button':'img');
+   this.plot.setAttribute('aria-label',`${this.month.month} 月每日${metricNames[this.metric]}${this.follow?'，点击切换日期固定状态':''}`);
+   if(this.follow){this.plot.setAttribute('tabindex','0');this.plot.setAttribute('aria-pressed',String(pinned));}
+   else{this.plot.removeAttribute('aria-pressed');this.plot.removeAttribute('tabindex');}
+  }
+  saveDay(){try{sessionStorage.setItem('cm-trend:'+this.state.key,JSON.stringify({day:this.state.trendDay,pinned:this.state.pinned}));}catch{}}
+  draw(){
+   const rows=this.state.rows,n=rows.length,field=this.field;
+   const values=rows.flatMap(r=>[r.left[field],r.right[field]]);
+   const lo=Math.min(...values),hi=Math.max(...values);
+   const rough=(hi-lo||Math.max(1,hi*.1))/3;
+   const magnitude=10**Math.floor(Math.log10(rough));
+   const step=([1,2,2.5,5,10].find(k=>k*magnitude>=rough)||10)*magnitude;
+   const low=Math.max(0,Math.floor(lo/step)*step),high=Math.max(low+step,Math.ceil(hi/step)*step);
+   const width=this.width=this.plot.clientWidth||680;
+   const axis=v=>v.toLocaleString('zh-CN',{maximumSignificantDigits:4});
+   const pad=Math.max(40,axis(high).length*8+12),end=width-25;
+   this.x=i=>pad+i*(end-pad)/(n-1);
+   this.y=v=>12+(high-v)/(high-low)*132;
+   this.plot.setAttribute('viewBox',`0 0 ${width} 180`);
+   const grid=[];
+   for(let i=0;i<=Math.round((high-low)/step);i++){
+    const t=low+i*step,y=this.y(t);
+    grid.push(`<line x1="${pad}" x2="${end}" y1="${y}" y2="${y}" stroke="#e5ebe7"/><text x="${pad-8}" y="${y+4}" text-anchor="end">${axis(t)}</text>`);
+   }
+   const points=side=>rows.map((r,i)=>`${this.x(i)},${this.y(r[side][field])}`);
+   const a=points('left'),b=points('right');
+   const ticks=width<480?[1,10,20,n]:[1,5,10,15,20,25,n];
+   this.plot.innerHTML=grid.join('')+`<polygon points="${a.concat(b.slice().reverse()).join(' ')}" fill="#eff5f1"/>
+    <path class="cm-guide" stroke="#899e93" stroke-dasharray="2 4"/>
+    <polyline points="${a.join(' ')}" fill="none" stroke="${monthColors.left}" stroke-width="1.8" stroke-dasharray="6 5"/>
+    <polyline points="${b.join(' ')}" fill="none" stroke="${monthColors.right}" stroke-width="2.6"/>
+    ${['left','right'].map(side=>`<circle data-side="${side}" r="4" fill="${monthColors[side]}" stroke="#fff" stroke-width="2"/>`).join('')}
+    ${ticks.map(t=>`<text data-tick="${t}" x="${this.x(t-1)}" y="165" text-anchor="middle">${t} 日</text>`).join('')}
+    <g class="cm-date-tag"><rect x="-21" y="149" width="42" height="23" rx="5" fill="#e6f0e9"/><text y="165" text-anchor="middle"></text></g>`;
+   this.selectDay(this.state.trendDay);
+  }
+  pointerDay(e){
+   const point=this.plot.getScreenCTM();if(!point)return;
+   const {x,y}=new DOMPoint(e.clientX,e.clientY).matrixTransform(point.inverse());
+   const n=this.state.rows.length;
+   if(e.type==='pointermove'&&(x<this.x(0)-1||x>this.x(n-1)+1||y<10||y>145))return;
+   const day=1+Math.max(0,Math.min(n-1,Math.round((x-this.x(0))/(this.x(1)-this.x(0)))));
+   if(day!==this.state.trendDay)this.selectDay(day);
+  }
+  selectDay(day){
+   const s=this.state,r=s.rows[day-1],x=this.x(day-1),field=this.field;
+   s.trendDay=day;this.querySelector('select').value=String(day);
+   this.plot.querySelector('.cm-guide').setAttribute('d',`M${x},12 V148`);
+   for(const dot of this.plot.querySelectorAll('circle')){
+    dot.setAttribute('cx',x);dot.setAttribute('cy',this.y(r[dot.dataset.side][field]));
+   }
+   this.plot.querySelector('.cm-date-tag').setAttribute('transform',`translate(${x} 0)`);
+   this.plot.querySelector('.cm-date-tag text').textContent=day+' 日';
+   for(const tick of this.plot.querySelectorAll('[data-tick]'))tick.setAttribute('visibility',Math.abs(this.x(Number(tick.dataset.tick)-1)-x)<43?'hidden':'visible');
+   const delta=r.left[field]-r.right[field];
+   this.querySelector('.cm-readings dl div:last-child dt').textContent=delta>0?'当日减少':delta<0?'当日增加':'当日持平';
+   [r.left[field],r.right[field],Math.abs(delta)].forEach((value,i)=>{this.querySelectorAll('.cm-readings dd b')[i].textContent=format(value);});
+   this.saveDay();
+  }
+ });
+
+}
+installMonthTrend();

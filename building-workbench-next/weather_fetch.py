@@ -49,7 +49,12 @@ def alternatives():
     return json.loads(file.read_text(encoding='utf-8')) if file.is_file() else {'weather':[],'unavailable':[]}
 
 def sources():
-    return json.loads((ROOT/'sources.json').read_text(encoding='utf-8'))['weather']+alternatives()['weather']
+    catalog = alternatives()
+    primary = json.loads((ROOT/'sources.json').read_text(encoding='utf-8'))
+    # Historical rows remain addressable by their original IDs for saved batches.
+    # Only catalog['weather'] is offered by the fallback preview for new batches.
+    return (primary['weather'] + primary.get('legacy_weather', [])
+            + catalog['weather'] + catalog.get('legacy_weather', []))
 
 def fetch(ident, output):
     entries = sources()
@@ -69,12 +74,17 @@ def fetch(ident, output):
             raise ValueError('目标目录已有同名但内容不同的文件，已保留；请另选目录。')
         return dict(id=ident, path=str(target), sha256=row['epw_sha256'], reused=True)
     try:
-        with urllib.request.urlopen(row['source_url'], timeout=45) as response:
+        request = urllib.request.Request(row['source_url'])
+        timeout = 45
+        if parsed.hostname == 're.jrc.ec.europa.eu':
+            request.add_header('User-Agent', 'BuildingThermalWorkbench/WeatherDownload')
+            timeout = 100  # PVGIS can generate the typical year before sending its first byte.
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             final = urllib.parse.urlsplit(response.url)
             if final.scheme != 'https' or final.hostname not in HOSTS:
                 raise ValueError('来源重定向到了未登记站点。')
             archive = response.read(MAX_ARCHIVE+1)
-    except (urllib.error.URLError,TimeoutError,ssl.SSLError) as error:
+    except (urllib.error.URLError,TimeoutError,ConnectionError,ssl.SSLError) as error:
         raise network_error(error,parsed.hostname) from None
     if len(archive) > MAX_ARCHIVE:
         raise ValueError('下载包超过本示例大小限制。')

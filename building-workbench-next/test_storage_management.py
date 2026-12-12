@@ -32,6 +32,16 @@ class StorageManagementTests(unittest.TestCase):
   with patch.object(sm.output_storage,'entries',return_value=[{'id':'local'},item]),patch.object(sm.output_storage,'inspect',side_effect=PermissionError('拒绝访问')):
    data=sm.inventory(self.root)
   loc=data['locations'][-1];self.assertEqual(loc['status'],'unknown');self.assertIsNone(loc['bytes']);self.assertFalse(data['complete'])
+ def test_history_is_separate_from_databases_and_miscellaneous_data(self):
+  self.file('data/execution/preparations.sqlite',b'db');self.file('data/execution/preparations.sqlite-wal',b'wal')
+  self.file('data/history-locations/files/ab/example.json',b'file');self.file('data/integration-sources/8796/manifest.json',b'list')
+  self.file('data/current.json',b'{}')
+  report=sm.inventory(self.root);totals={c['id']:c['bytes'] for c in report['categories']}
+  self.assertEqual((totals['records'],totals['history'],totals['workspace']),(5,8,2))
+  groups={Path(g['path']).relative_to(self.root).as_posix():g for g in report['groups']}
+  self.assertEqual(groups['data/execution/preparations.sqlite']['files'],2)
+  self.assertIn('8796',groups['data/integration-sources/8796']['label'])
+  self.assertFalse(groups['data/history-locations']['cleanup_allowed'])
  def test_link_boundaries_not_followed(self):
   directory=self.root/'linked';directory.mkdir();self.file('linked/do-not-read.txt');inode=directory.stat().st_ino;original=sm.link
   with patch.object(sm,'link',side_effect=lambda s:original(s) or s.st_ino==inode):

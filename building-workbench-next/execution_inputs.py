@@ -103,7 +103,8 @@ def execution_revision(frozen,root,*,historical=False):
                     'output_storage_update', 'control_panel_update', 'case_monitor_update',
                     'timestep_preflight_update', 'warmup_observation_update', 'warmup_review_update',
                     'warmup_daily_means_update', 'warmup_detail_scope_update',
-                    'integrated_panel_update', 'integrated_warmup_update','shared_dispatch_update','shared_candidate_update'):
+                    'integrated_panel_update', 'integrated_warmup_update','shared_dispatch_update','shared_candidate_update',
+                    'roof_observation_update'):
             item=contract.get(key)
             if item:edges.append((item['from'],item['to'],item['id']))
         if historical and contract.get('schema')==2:

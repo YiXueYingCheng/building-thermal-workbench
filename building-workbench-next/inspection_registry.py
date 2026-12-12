@@ -23,9 +23,8 @@ def read_queue(root,record):
     with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=5)) as db:
         db.row_factory=sqlite3.Row;db.execute('BEGIN')
         candidates=list(db.execute("""SELECT * FROM batches AS b
-            WHERE EXISTS (SELECT 1 FROM jobs WHERE batch=b.id AND status IN ('passed','reused'))
-            AND json_extract(b.plan,'$.output_contract')=? ORDER BY b.created DESC,b.rowid DESC""",(DAILY_CONTRACT,)))
-        accepted_by_batch={b['id']:db.execute("SELECT * FROM jobs WHERE batch=? AND status IN ('passed','reused')",
+            WHERE json_extract(b.plan,'$.output_contract')=? ORDER BY b.created DESC,b.rowid DESC""",(DAILY_CONTRACT,)))
+        accepted_by_batch={b['id']:db.execute("SELECT * FROM jobs WHERE batch=? AND status IN ('passed','reused','failed','review')",
                                                (b['id'],)).fetchall() for b in candidates}
     # Release the queue's read transaction before doing any filesystem work.
     reviews=path.parent/'reviews'
@@ -33,7 +32,9 @@ def read_queue(root,record):
         plan=json.loads(batch['plan'])
         indices={c['index'] for c in plan['cases'] if c['site_id'] in sites and
                  c['mode']=='controlled' and c['period']==[1,1,12,31] and c['step_minutes']==reference['numerics']['step_minutes']}
-        accepted={j['idx']:dict(j) for j in accepted_by_batch[batch['id']] if j['idx'] in indices}
+        from calendar_adoption import calendar_reference
+        matched=[calendar_reference(root,dict(j)) for j in accepted_by_batch[batch['id']] if j['idx'] in indices]
+        accepted={j['idx']:j for j in matched if j['status'] in ('passed','reused') or j.get('calendar_only')}
         if not accepted:continue
         frozen=owned(reviews/batch['review']/'record.json',reviews)
         source=json.loads(frozen.read_text(encoding='utf-8-sig'))
@@ -48,7 +49,7 @@ def signature(snapshot):
     # Creation order is significant when equivalent daily CSVs are available.
     plans=[{k:b[k] for k in ('id','created','review','checksum','plan')} for b in batches]
     accepted=[{k:j[k] for k in ('batch','idx','status','identity','attempt','result','result_sha256')}
-              for _,j in sorted(jobs.items()) if j['status'] in ('passed','reused')]
+              for _,j in sorted(jobs.items()) if j['status'] in ('passed','reused') or j.get('calendar_only')]
     data=json.dumps([plans,accepted],ensure_ascii=False,sort_keys=True,separators=(',',':')).encode('utf8')
     return hashlib.sha256(data).hexdigest()
 

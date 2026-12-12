@@ -65,6 +65,7 @@ function closeInputFlow(returnToOrigin=true){
  if(v.regionButton?.isConnected){v.regionButton.focus({preventScroll:true});return;}
  if(v.question){v.question.designDialog.close();return;}
  if(v.design){resumeCalculationDesign(v.design);return;}
+ if(v.originView==='editor'&&S.dirty)render();
  requestAnimationFrame(()=>{scrollTo({top:v.y,behavior:'instant'});document.querySelector('[data-action="preview"]')?.focus({preventScroll:true});});
 }
 function openInputFlow(autoPreview=true,design=null,question=null,regionButton=null){
@@ -122,7 +123,7 @@ async function prepareInputFlow(m,id){
 }
 async function showInputFlowBudget(m){
  await inputFlowTask(m,'正在读取空间预算与队列…',async()=>{
-  const p=m.prepared,[execution,budget]=await Promise.all([api('/api/execution'),api('/api/calculation-budget',{review_id:p.id,plan_sha256:p.plan_sha256})]);
+  const p=m.prepared,[execution,budget]=await Promise.all([api('/api/execution'),readCalculationBudget(p)]);
   // Closing or switching while reading must not navigate the user later.
   if(inputFlowWindow?.model!==m||!inputFlowCurrent(m)||S.dirty){m.message='预算已读取；再次打开后可前往计算队列。';return;}
   const question=inputFlowWindow.question;
@@ -131,8 +132,7 @@ async function showInputFlowBudget(m){
    if(p.record_id!==m.id||p.revision!==m.revision||budget.id!==p.id||budget.plan_sha256!==p.plan_sha256)throw Error('预算与本格的保存版本不一致，请重新核对。');
    suspendQuestionForBudget(question.source,question.designDialog,p.id,inputFlowDialog());
   }else rememberDesignBudget(inputFlowWindow.design?{...inputFlowWindow.design,reviewId:p.id}:null);
-  closeInputFlow(false);S.execution=execution;if(!S.resourcesDirty)S.resourceDraft=copy(execution.resources);S.executionReview=p;S.calculationBudget=budget;S.budgetError='';S.executionResults=null;resetBatchResults();S.view='execution';render();
-  requestAnimationFrame(()=>document.getElementById('execution-review')?.scrollIntoView({block:'start'}));notice('请核对预算与清单。尚未提交计算。');
+  closeInputFlow(false);S.execution=execution;if(!S.resourcesDirty)S.resourceDraft=copy(execution.resources);showBudgetPage(p,budget);notice('请核对预算与清单。尚未提交计算。');
  });
 }
 function rememberInputFlowPlace(d){
@@ -205,6 +205,7 @@ function renderInputFlow(){
  const page=d.querySelector('.input-flow-body');
  page.querySelectorAll('details[data-stack-plan],details[data-stack-group]').forEach((el,i)=>{el.open=place.expanded?.[i]||false;});
  page.scrollTop=place.scroll||0;
+ focusChartProbe(d,m.wallEditor);
 }
 async function inputFlowButton(b){
  const m=inputFlowWindow?.model;if(!m)return;
@@ -225,6 +226,17 @@ async function inputFlowButton(b){
 const inputFlowBeforeAction=action;
 action=async function(b){
  const op=b.dataset.action;
+ if(op==='save'&&S.dirty){
+   const previous=inputFlowJobs.get(inputFlowIdentity());
+   const probesChanged=['wall_observations','stack_response'].some(key=>JSON.stringify(S.saved.execution?.[key])!==JSON.stringify(S.record.execution?.[key]));
+   const result=await inputFlowBeforeAction(b);
+   // Carry only the output choice across this save. Prepared inputs and budgets belong to their original version.
+   if(probesChanged&&previous?.outputContract&&S.saved.id===previous.id&&S.saved.revision===previous.revision+1){
+     const next=inputFlowState();
+     if(previous.outputContract!=='timeseries_timestep_v1'||stackDates(S.saved.factors.scope.period).length<=31)next.outputContract=previous.outputContract;
+   }
+   return result;
+ }
  if(['preview','refresh-planning','generate','prepare-execution'].includes(op)||b.dataset.inspectInput||b.dataset.prepareInput){
   if(['preview','refresh-planning','generate'].includes(op)&&!S.dirty&&regionalOrigin(S.saved)?.daily)return openDailyReference();
   const m=openInputFlow(op==='preview'||op==='refresh-planning');

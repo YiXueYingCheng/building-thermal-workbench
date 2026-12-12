@@ -122,12 +122,16 @@ function handleMapPreview(button){
 function mapControls(d){
  const view=selectedMapView(d);if(!view)return '';
  const native=view.division==='climate'&&view.style==='standard'&&comparisonClimateView(d);
+ const hasClimate=d.classes.some(c=>c.valid_sites>0);
+ const divisions=Object.entries(mapDivisions).filter(([key])=>key!=='climate'||hasClimate);
  const unit=view.style==='pair'?'降低率（%）和单位面积降低量（kWh/m²）':'单位面积降低量（MJ/m²）';
- return `<div class="actions"><label>地图分区 <select id="comparison-map-division">${options(Object.entries(mapDivisions),view.division)}</select></label>
+ return `<section class="regional-map-tools"><header><h3>地区负荷图</h3><span>${metricNames[view.metric]}降低 · ${unit}</span></header>
+ <div class="compare-map-fields"><label>地图分区 <select id="comparison-map-division">${options(divisions,view.division)}</select></label>
  <label>图片样式 <select id="comparison-map-style">${options([['standard','标准图'],['pair','等积双图']],view.style)}</select></label></div>
- ${native?'':`<p class="muted">${view.division==='china'?'同一省级行政区':view.division==='country'?'同一国家或地区':'同一气候类型'}内的配对地点等权汇总。图中显示${unit}。</p>
+ ${!hasClimate?'<p class="muted">配对站点尚无可核实的气候类型，可按国家或中国省级行政区出图。</p>':''}
+ ${native?'':`<p class="muted">${view.division==='china'?'同一省级行政区':view.division==='country'?'同一国家或地区':'同一气候类型'}内的配对地点等权汇总。</p>
  <div id="regional-map-preview" data-key="${esc(mapPreviewKey(d,view))}"></div>`}
- <div class="actions" id="origin-project" data-key="${esc(mapPreviewKey(d,view))}">${originControls(mapPreviewKey(d,view))}</div>`;
+ <div class="actions" id="origin-project" data-key="${esc(mapPreviewKey(d,view))}">${originControls(mapPreviewKey(d,view))}</div></section>`;
 }
 function comparisonResultsView(){
  const c=S.resultComparison;if(!c)return '';
@@ -137,11 +141,11 @@ function comparisonResultsView(){
  const exportLink=(name,label)=>`<a class="button" download="${esc(name)}" href="/api/comparison-exports/${esc(S.comparisonExport.id)}/${encodeURIComponent(name)}">${label}</a>`;
  if(!S.showFullCoverage&&d?.wall_coverage&&d.paired_sites===1&&d.left.kind==='observed'&&d.right.kind==='observed'){
   const site=d.sites.find(s=>s.status==='paired');
-  return `<section class="section" id="comparison-results"><div class="row"><h2>${esc(savedReadingTitle(c.comparison))}</h2><div class="actions">${canPlotComparisonMap(d)?'<button class="primary" data-action="coverage-charts">查看图表</button>':''}<button data-action="full-coverage-results">结果来源与完整对照</button><button data-action="return-coverage">${S.coverageOrigin==='research-sets'?'返回研究对比集':'返回对照总览'}</button></div></div><p>参考 · ${esc(d.records.left.name)} v${d.records.left.revision}<br>研究 · ${esc(d.records.right.name)} v${d.records.right.revision}</p><p class="muted">已核对独立实算 · ${d.paired_sites} / ${d.selected_sites} 个方案地点有配对结果</p>${sourceComparisonDetail(d,site.site_id)}${estimateSitesView(d)}</section>`;
+  return `<section class="section" id="comparison-results"><div class="row"><h2>${esc(savedReadingTitle(c.comparison))}</h2><div class="actions">${comparisonEstimateShortcut(d)}${canPlotComparisonMap(d)?'<button class="primary" data-action="coverage-charts">查看图表</button>':''}<button data-action="full-coverage-results">结果来源与完整对照</button><button data-action="return-coverage">${S.coverageOrigin==='research-sets'?'返回研究对比集':'返回对照总览'}</button></div></div><p>参考 · ${esc(d.records.left.name)} v${d.records.left.revision}<br>研究 · ${esc(d.records.right.name)} v${d.records.right.revision}</p><p class="muted">已核对独立实算 · ${d.paired_sites} / ${d.selected_sites} 个方案地点有配对结果</p>${sourceComparisonDetail(d,site.site_id)}${estimateSitesView(d)}</section>`;
  }
- return `<section class="section" id="comparison-results"><div class="row"><h2>${esc(savedReadingTitle(c.comparison))} · 结果与图表</h2><button data-action="close-comparison-results">关闭结果</button></div>
- <p class="muted">下面两张卡片分别对应此比较关系固定的基准与研究方案。选择已有计算批次后读取配对结果；查看时不会启动计算。</p>
- <div class="grid2 result-source-cards">${resultSourceCard("left",c)}${resultSourceCard("right",c)}</div><p class="muted">方案 → 保存版本 → 计算批次 → 结果。只有绑定该侧保存版本的批次可选；批次状态来自队列，读取配对结果时核验结果文件。</p>
+ return `<section class="section" id="comparison-results"><div class="row"><h2>${esc(savedReadingTitle(c.comparison))} · 结果与图表</h2><div class="actions">${comparisonEstimateShortcut(d)}<button data-action="close-comparison-results">关闭结果</button></div></div>
+ <p class="muted">选择参考和研究的计算批次，读取已核验的负荷或室温。${c.material_estimate_available&&S.comparisonSources.mode==='controlled'?'有配对显热结果时，可继续估算节电与运行减排。':''}</p>
+ <div class="grid2 result-source-cards">${resultSourceCard("left",c)}${resultSourceCard("right",c)}</div>
  ${!c.left.length||!c.right.length?'<p class="warning">至少一侧没有对应版本的计算结果。修改后的方案不会沿用旧版本结果。</p>':''}
  <div class="actions response-read"><label>运行模式 <select id="comparison-operation">${options([['controlled','温控冷热需求'],['natural','自然室温']],S.comparisonSources.mode)}</select></label><button class="primary" data-action="read-comparison-results" ${reading||!S.comparisonSources.left||!S.comparisonSources.right?'disabled':''}>读取配对结果</button>${d&&!reading?'<button data-action="refresh-comparison-results">重新核验</button>':''}</div>
  ${reading?'<p role="status">正在核验所选批次。可以关闭结果，重开会接续本次读取。</p>':''}
@@ -235,4 +239,4 @@ function drawComparisonMap(){
  canvas.onclick=e=>{const row=hit(e);if(row){selectComparisonClimate(row.climate);render();}};
 }
 
-const comparisonBeforeInputNotes=comparisonResultsView;comparisonResultsView=function(){const html=comparisonBeforeInputNotes(),notes=S.comparisonData?.research_input_notes;if(!html||!notes||(!S.showFullCoverage&&S.comparisonData?.wall_coverage&&S.comparisonData.left.kind==='observed'&&S.comparisonData.right.kind==='observed'))return html;const text=['left','right'].filter(side=>notes[side]).map(side=>'<div class="comparison-input-note"><p class="muted">'+(side==='left'?'参考版本':'研究版本')+'</p>'+researchInputNoteMarkup(notes[side],true)+'</div>').join('');return html.replace('</div>','</div>'+text);};
+const comparisonBeforeInputNotes=comparisonResultsView;comparisonResultsView=function(){const html=comparisonBeforeInputNotes(),notes=S.comparisonData?.research_input_notes;if(!html||!notes||(!S.showFullCoverage&&S.comparisonData?.wall_coverage&&S.comparisonData.left.kind==='observed'&&S.comparisonData.right.kind==='observed'))return html;const text=['left','right'].filter(side=>notes[side]).map(side=>'<div class="comparison-input-note"><p class="muted">'+(side==='left'?'参考版本':'研究版本')+'</p>'+researchInputNoteMarkup(notes[side],true)+'</div>').join('');return html.replace('<div class="grid2 result-source-cards">',text+'<div class="grid2 result-source-cards">');};

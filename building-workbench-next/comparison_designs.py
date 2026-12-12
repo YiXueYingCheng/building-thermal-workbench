@@ -22,7 +22,7 @@ def label(value, limit):
     return value.strip()
 
 
-def save(store, body):
+def save(store, body, *, material_preview=None):
     ident=body.get('id')
     require(isinstance(ident,str) and re.fullmatch(r'design_[0-9a-f]{32}',ident),'对照设计编号无效。')
     title=label(body.get('name'),100)
@@ -42,14 +42,23 @@ def save(store, body):
     require(isinstance(cells,list) and len(cells)==2**len(axes),'工况格数与因素不符。')
     cells=[None if ref is None else valid_pin(store,ref) for ref in cells]
     used=[(p['id'],p['revision']) for p in cells if p]
-    require(len(set(used))==len(used),'同一版本不能同时代表两种预期设置。')
     content=dict(id=ident,name=title,base=base,axes=normalized,cells=cells)
+    if material_preview is None:
+        require(len(set(used))==len(used),'同一版本不能同时代表两种预期设置。')
+    else:
+        content['material_scope'] = dict(other_material=material_preview['other_material'],
+                                        walls=material_preview['wall_sets'],
+                                        other_snapshot=material_preview.get('other_snapshot'),
+                                        sources=[{o['site']:dict(source=o['source'],identity=o['identity']) for o in c['observations']}
+                                                 for c in material_preview['cells']],
+                                        inputs=[item.get('input') for item in material_preview['cells']])
     with store.connect() as db:
         db.execute('BEGIN IMMEDIATE')
         ensure(db)
         row=db.execute('SELECT payload FROM comparison_designs WHERE id=? ORDER BY revision DESC LIMIT 1',(ident,)).fetchone()
         old=loads(row[0]) if row else None
-        if old and all(content[k]==old[k] for k in content):
+        require(not old or ('material_scope' in old)==('material_scope' in content), '请从这份设计原有的预览入口调整。')
+        if old and all(content[k]==old.get(k) for k in content):
             return old
         rev=old['revision'] if old else 0
         require(type(body.get('expected_revision')) is int and body['expected_revision']==rev,'这份设计已在另一窗口更新，请重新打开后核对。')
@@ -211,6 +220,8 @@ def question_designs(reader,body):
     results=[]
     checked_budgets={}
     for design in drafts(store):
+        if design.get('material_scope'):
+            continue
         pins=design['cells']
         edge,targets=question_edge(store,design,left,right,target_recipe,rules)
         if not edge:continue

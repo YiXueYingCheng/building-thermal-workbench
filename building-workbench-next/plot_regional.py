@@ -77,15 +77,24 @@ def aggregate(data, division, metric, regions, provinces=None, estimate=None):
     groups = defaultdict(list)
     points = []
     estimates = {r['site_id']:r for r in estimate['rows']} if estimate else {}
+    countries = {}
+    if division == 'country':
+        countries = {s['site_id']:region_for(s, aliases) for s in data['sites']}
+        unresolved = [s for s in data['sites'] if not countries[s['site_id']]]
+        if unresolved:
+            countries.update(province_groups(unresolved, {k:v.get('polygons', []) for k,v in regions.items()}))
     for s in data['sites']:
         if (s['site_id'] not in estimates if estimate else s['status'] != 'paired'):
             continue
-        group = region_for(s, aliases) if division == 'country' else s.get('climate')
+        group = countries.get(s['site_id']) if division == 'country' else s.get('climate')
         if division=='china':
             group=provinces.get(s['site_id'])
         if division == 'climate' and group not in climate_ids:
             group = None
         row = dict(site_id=s['site_id'],city=s['city'],group=group,latitude=s.get('latitude'),longitude=s.get('longitude'))
+        if division == 'climate':
+            source = s.get('map_climate_source') or {}
+            row.update(climate_source=source.get('site_id',''),climate_basis=source.get('basis',''))
         if estimate:
             row.update(estimates[s['site_id']])
         else:
@@ -218,10 +227,18 @@ def plot(folder, division, style, metric, font, *, preview=False):
     if estimate and summary and not any(g[f] is not None for f in fields for g in summary.values()):
         raise ValueError('有估算值的气象站均未匹配到所选分区。可切换分区，或检查站点位置与气候分类。')
     if not summary:
+        if not sites:
+            reasons=list(dict.fromkeys(s['reason'] for s in data['sites'] if s.get('reason')))
+            if reasons==['计算时段不同']:
+                raise ValueError('双方计算时段不同，没有可用于这张地图的配对地点。请查看共同月份结果，或选择时段相同的批次。')
+            if estimate and any(s.get('status')=='paired' for s in data['sites']):
+                raise ValueError('配对地点缺少可绘制的估算值。请核对情景参数和地点估算明细。')
+            raise ValueError('没有可用于此图的配对地点。请查看地点与排除原因。'+'、'.join(reasons[:3]))
         if division=='china' and all(s['latitude'] is None or s['longitude'] is None for s in sites):
             raise ValueError('已配对地点缺少经核实的气象站经纬度。请检查原算例的 EPW 气象文件及其 LOCATION 表头。')
-        raise ValueError('配对地点的经纬度均未匹配到中国省级边界。' if division=='china' else
-                         '此批配对地点缺少可识别的'+('国家／地区' if division=='country' else '气候类型')+'。')
+        raise ValueError({'china':'本站坐标未落入中国省级底图，可改选国家／地区分区。',
+                          'country':'EPW 国家字段与气象站坐标都无法唯一确定底图分区。请在气象管理核对 LOCATION 表头。',
+                          'climate':'所选站点没有可核实的气候分类。可改选国家／地区分区，或在导入时填写气候类型和依据。'}[division])
     if not preview:
         for name, rows in [('map-groups',list(summary.values())),('map-sites',sites)]:
             if estimate:

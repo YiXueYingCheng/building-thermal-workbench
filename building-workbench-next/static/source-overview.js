@@ -7,24 +7,116 @@ function loadSourceOverview(){
  sourceOverviewFlight=(async()=>{try{S.sourceOverview=await api('/api/source-overview');}catch(error){S.sourceOverviewError=error.message;}finally{S.sourceOverviewLoading=false;sourceOverviewFlight=null;}})();
  return sourceOverviewFlight;
 }
-function sourceOverviewMatches(r){
- const f=S.sourceOverviewFilter,q=f.query.trim().toLocaleLowerCase();
- return (f.archived||!r.archived)&&(f.status==='all'||(f.status==='updates'?r.update_count>0:r.needs_attention))&&(!q||[r.name,r.building,r.id,...r.components.flatMap(x=>[x.current?.name,x.latest?.name]),...r.weather_updates.flatMap(x=>[x.name,...x.updates.map(u=>u.name)])].filter(Boolean).join(' ').toLocaleLowerCase().includes(q));
+const sourceScopes={all:'全部方案',updates:'有登记更新',attention:'需核对来源'};
+const sourceOpenRows=new Set();
+let sourceListScroll=0;
+let sourcePageScroll=0;
+function sourceOverviewMatches(row){
+ const f=S.sourceOverviewFilter;
+ if(!f.archived&&row.archived || f.status==='updates'&&!row.update_count || f.status==='attention'&&!row.needs_attention)return false;
+ const words=f.query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+ const haystack=[row.name,row.building,row.id,planVersionLabel(row),
+  ...row.components.flatMap(c=>[c.label,c.current?.name,c.latest?.name]),
+  ...row.weather_updates.flatMap(w=>[w.name,...w.updates.map(u=>u.name)])].filter(Boolean).join(' ').toLocaleLowerCase();
+ return words.every(word=>haystack.includes(word));
+}
+function sourceScopeControls(){
+ const f=S.sourceOverviewFilter,rows=(S.sourceOverview?.records||[]).filter(r=>f.archived||!r.archived);
+ const counts={all:rows.length,updates:rows.filter(r=>r.update_count>0).length,attention:rows.filter(r=>r.needs_attention).length};
+ return Object.entries(sourceScopes).map(([k,label])=>`<button type="button" data-source-scope="${k}" aria-pressed="${f.status===k}"><span>${label}</span><b>${counts[k]}</b></button>`).join('');
+}
+function sourceVersion(v){return v.name+' v'+v.revision;}
+function sourceComponent(c,r){
+ const update=c.status==='update_available'&&c.latest;
+ return `<div class="source-component"><strong>${esc(c.label)}</strong>
+ <div>${c.current?'<small>当前绑定</small>'+esc(sourceVersion(c.current)):'使用方案内取值 · 未绑定库版本'}
+ ${c.status==='unbound'?'':`<small>${esc(c.note)}</small>`}
+ ${c.local_changes?'<p class="warning">方案内材料有单独修改，采用库更新前请核对。</p>':''}</div>
+ ${update?`<div><small>库中可用</small><span>${esc(sourceVersion(c.latest))}</span><button data-source-overview="preview" data-source-kind="${esc(c.kind)}" data-source-plan="${esc(r.id)}">预览${esc(c.label)}差异</button></div>`:''}</div>`;
+}
+function sourceRow(r){
+ const key=r.id+'@'+r.record_sha256;
+ const changes=r.components.filter(c=>c.status==='update_available'&&c.current&&c.latest)
+  .map(c=>c.label+' · '+sourceVersion(c.current)+' → '+sourceVersion(c.latest));
+ if(r.weather_updates.length)changes.push(r.weather_updates.length+' 个地点有气象更新');
+ const summary=r.issues[0]||changes.join('　·　')||(r.needs_attention?'展开查看绑定情况':'');
+ const status=r.needs_attention?'需核对来源':r.update_count?r.update_count+' 项登记更新':'暂无登记更新';
+ return `<details class="source-plan-row" id="source-plan-${esc(r.id)}" data-source-row="${esc(key)}"${sourceOpenRows.has(key)?' open':''}>
+ <summary><span class="source-row-main"><strong>${esc(r.name)}</strong><small>${esc(planVersionLabel(r))} · ${esc(r.building)} · ${r.site_count} 地点${r.archived?' · 已归档':''}</small>
+ ${summary?`<span class="source-row-change">${esc(summary)}</span>`:''}</span>
+ <span class="source-state${r.needs_attention?' attention':r.update_count?' updated':''}">${esc(status)}</span></summary>
+ <div class="source-row-body"><div class="source-components">${r.components.map(c=>sourceComponent(c,r)).join('')}</div>
+ ${r.weather_updates.map(w=>`<div class="source-site-update"><div><strong>${esc(w.name)}</strong><small>${w.updates.map(u=>esc(u.name)+(u.eligible?'':' · 当前不可选用')).join('、')}</small>
+ ${w.reference_required?'<p class="warning">该地点绑定控制参考或日历，更换气象前需重建参考。</p>':''}</div>
+ <button data-source-overview="weather" data-source-plan="${esc(r.id)}" data-source-site="${esc(w.id)}">查看地点更新</button></div>`).join('')||'<p class="muted">选用地点暂无气象更新登记。</p>'}
+ ${r.issues.map(x=>`<p class="warning">${esc(x)}</p>`).join('')}
+ <div class="actions"><button data-source-overview="open" data-source-plan="${esc(r.id)}">核对来源与更新</button><button data-source-overview="plan" data-source-plan="${esc(r.id)}">查看此保存版</button></div></div></details>`;
 }
 function sourceOverviewRows(){
- const all=S.sourceOverview?.records||[],rows=all.filter(sourceOverviewMatches);
- return `<p class="muted" role="status">显示 ${rows.length} / ${all.length} 个方案最新保存版</p>${rows.map(r=>`<article class="source-overview-card" id="source-plan-${esc(r.id)}"><div class="row"><h3>${esc(r.name)}${r.archived?' · 已归档':''}</h3><span class="tag ${r.needs_attention?'warning':''}">${r.needs_attention?'来源需核对':r.update_count?'有 '+r.update_count+' 项登记更新':'暂无登记更新'}</span></div><p class="muted">${esc(planVersionLabel(r))} · ${esc(r.building)} · ${r.site_count} 地点</p><div class="grid2">${r.components.map(c=>`<div><strong>${esc(c.label)}</strong><p>${c.current?esc(c.current.name)+' · v'+c.current.revision:'使用方案内取值 · 未绑定库版本'}</p>${c.status!=='unbound'?`<p class="muted">${esc(c.note)}</p>`:''}${c.status==='update_available'?`<p class="source-new-version">可核对：${esc(c.latest.name)} · v${c.latest.revision}</p>`:''}${c.local_changes?'<p class="warning">方案材料与绑定库版本存在差异；先处理这些修改，再采用库更新。</p>':''}</div>`).join('')}</div>${r.weather_updates.length?`<details class="source-weather-list"><summary>${r.weather_updates.length} 个地点有气象更新登记</summary>${r.weather_updates.map(w=>`<div class="line"><div><strong>${esc(w.name)}</strong>${w.updates.map(u=>`<p>${esc(u.name)}${u.eligible?'':' · 当前不可选用'}</p>`).join('')}${w.reference_required?'<p class="warning">本方案绑定控制参考或日历，换气象前需重新建立对应参考。</p>':''}</div><button data-source-overview="weather" data-source-plan="${esc(r.id)}" data-source-site="${esc(w.id)}">查看此地点更新</button></div>`).join('')}</details>`:'<p class="muted">气象：当前选用地点暂无更新登记。</p>'}${r.issues.map(x=>`<p class="warning">${esc(x)}</p>`).join('')}<div class="actions"><button class="primary" data-source-overview="open" data-source-plan="${esc(r.id)}">核对来源与更新</button><button data-source-overview="plan" data-source-plan="${esc(r.id)}">查看此保存版</button></div></article>`).join('')||'<p class="empty">没有匹配的方案，可调整筛选。</p>'}`;
+ const rows=(S.sourceOverview?.records||[]).filter(sourceOverviewMatches);
+ return rows.map(sourceRow).join('')||'<p class="empty">没有符合条件的方案。可切换范围或清除筛选。</p>';
 }
 function sourceOverviewView(){
  const d=S.sourceOverview,f=S.sourceOverviewFilter;
- const header='<div class="row"><h1>本工作区方案来源</h1><button data-source-overview="refresh">刷新概览</button></div><p class="muted">集中查看气象、建筑使用配置和材料的登记更新。进入单方案核对差异后，再决定是否采用。</p>'+`<p role="status" class="muted">${esc(S.sourceOverviewError?'读取失败：'+S.sourceOverviewError:S.sourceOverviewLoading?'正在刷新来源摘要，可继续其他操作…':'')}</p>`;
- if(!d)return `<section class="section" id="source-overview">${header}<p class="warning">${esc(S.sourceOverviewError?'概览读取失败：'+S.sourceOverviewError:'正在读取概览…')}</p></section>`;
- return `<section class="section" id="source-overview">${header}<p class="muted">${esc(d.note)} 核对于 ${esc(readableTime(d.checked_at))}。</p>${S.dirty||S.usageDirty?'<p class="warning">当前编辑有未保存修改；概览仍显示保存版本。先保存或撤销，再从此处切换方案。</p>':''}<div class="source-overview-filter"><label class="field">查找方案、建筑或来源<input id="source-overview-query" type="search" value="${esc(f.query)}" placeholder="名称、建筑、配置或气象"></label><label class="field">显示范围<select id="source-overview-status">${options([['all','全部方案'],['updates','有登记更新'],['attention','需核对来源']],f.status)}</select></label><label class="check"><input id="source-overview-archived" type="checkbox"${f.archived?' checked':''}>包含已归档方案</label><button data-source-overview="clear">清除筛选</button></div><div id="source-overview-rows">${sourceOverviewRows()}</div><p class="muted">采用更新只进入当前编辑，保存后形成新版本；其他方案、旧版本、已排队输入和完成结果保持原绑定。日计划更新先在建筑使用配置中选用。</p></section>`;
+ const status=S.sourceOverviewError?'读取失败，可刷新重试。'+S.sourceOverviewError:S.sourceOverviewLoading?'正在核对来源登记…':d?'上次核对 '+readableTime(d.checked_at):'正在读取方案来源…';
+ return `<section class="section source-page" id="source-overview"><header class="source-heading"><div><h1>方案来源与更新</h1>
+ <p class="muted">查看最新保存版的材料、建筑使用配置和气象来源。</p></div><button data-source-overview="refresh" ${S.sourceOverviewLoading?'disabled':''}>刷新概览</button></header>
+ <p class="source-read-status" role="status">${esc(status)}</p>
+ ${S.dirty||S.usageDirty?'<p class="warning">当前编辑有未保存修改。请先保存或撤销，再切换方案核对来源。</p>':''}
+ ${d?`<div class="source-scopes" aria-label="筛选方案来源" role="group">${sourceScopeControls()}</div>
+ <div class="source-filters"><label class="field">查找方案或来源<input id="source-overview-query" type="search" value="${esc(f.query)}" placeholder="方案名、建筑、材料或气象更新"></label>
+ <label class="check"><input id="source-overview-archived" type="checkbox"${f.archived?' checked':''}>包含已归档</label><button data-source-overview="clear">清除筛选</button></div>
+ <p class="source-match-count" role="status">显示 ${d.records.filter(sourceOverviewMatches).length} 个方案</p>
+ <div id="source-overview-rows" tabindex="0" aria-label="方案来源列表">${sourceOverviewRows()}</div>`:''}</section>`;
 }
+function redrawSourceRows(){
+ const list=document.getElementById('source-overview-rows');
+ if(!list)return;
+ document.querySelector('.source-match-count').textContent='显示 '+S.sourceOverview.records.filter(sourceOverviewMatches).length+' 个方案';
+ list.innerHTML=sourceOverviewRows();list.scrollTop=sourceListScroll;
+}
+function updateSourceScopeButtons(){
+ const group=document.querySelector('.source-scopes');
+ if(!group)return;
+ const focused=group.contains(document.activeElement)?document.activeElement.dataset.sourceScope:null;
+ group.innerHTML=sourceScopeControls();
+ if(focused)group.querySelector('[data-source-scope="'+focused+'"]')?.focus({preventScroll:true});
+}
+const beforeSourceRender=render;
+render=function(){
+ if(S.view!=='sources')return beforeSourceRender();
+ const previous=document.getElementById('source-overview'),focused=previous?.contains(document.activeElement)?document.activeElement:null;
+ const query=focused?.id==='source-overview-query';
+ const range=query?[focused.selectionStart,focused.selectionEnd]:null;
+ const row=focused?.closest('[data-source-row]')?.id;
+ const scope=focused?.dataset.sourceScope;
+ const action=focused?.dataset.sourceOverview;
+ const focusId=focused?.id;
+ beforeSourceRender();
+ const list=document.getElementById('source-overview-rows');
+ if(list)list.scrollTop=sourceListScroll;
+ if(!focused)return;
+ const anchor=row?document.getElementById(row):document.getElementById('source-overview');
+ const next=focusId?document.getElementById(focusId):scope?anchor?.querySelector('[data-source-scope="'+scope+'"]'):
+  action?anchor?.querySelector('[data-source-overview="'+action+'"]'):row?anchor?.querySelector('summary'):null;
+ next?.focus({preventScroll:true});
+ if(query&&next)next.setSelectionRange(...range);
+};
+document.addEventListener('scroll',event=>{
+ if(event.target.id==='source-overview-rows'&&event.target.isConnected)sourceListScroll=event.target.scrollTop;
+},true);
+document.addEventListener('toggle',event=>{
+ const el=event.target,key=el.dataset?.sourceRow;
+ if(!key||!el.isConnected)return;
+ if(el.open)sourceOpenRows.add(key);else sourceOpenRows.delete(key);
+},true);
 const sourcesViewBeforeOverview=sourcesView;
-sourcesView=function(){return sourceOverviewView()+`<details class="section source-legacy-panel" id="source-legacy-records"${S.sourceLegacyOpen?' open':''}><summary>原平台迁移记录与已有输入包</summary><div class="source-legacy-body">${migrationInputsMarkup()}</div></details>`;};
+sourcesView=function(){return sourceOverviewView()+`<details class="section source-legacy-panel" id="source-legacy-records"${S.sourceLegacyOpen?' open':''}><summary>原平台迁移记录与已有输入包</summary><div class="source-legacy-body">${S.sourceLegacyOpen?migrationInputsMarkup():''}</div></details>`;};
 let migrationInputsFlight=null;
-function migrationInputsMarkup(){return S.bundlesLoaded?sourcesViewBeforeOverview().replace('<h1>来源与迁移核对</h1>','<h2>原平台迁移核对</h2>'):`<p role="status">${esc(S.bundlesError||'展开后读取迁移记录与输入包，可继续其他操作。')}</p>${S.bundlesError?'<button data-source-overview="retry-inputs">重试读取输入包</button>':''}`;}
+function migrationInputsMarkup(){
+ if(S.bundlesLoaded)return '<button data-source-overview="retry-inputs">刷新输入包列表</button>'+sourcesViewBeforeOverview().replace('<h1>来源与迁移核对</h1>','<h2>原平台迁移核对</h2>');
+ return `<p role="status">${esc(S.bundlesError||'正在读取迁移记录与输入包…')}</p>${S.bundlesError?'<button data-source-overview="retry-inputs">重试读取输入包</button>':''}`;
+}
 function loadMigrationInputs(){
  if(migrationInputsFlight)return migrationInputsFlight;
  S.bundlesError='';
@@ -32,35 +124,75 @@ function loadMigrationInputs(){
 }
 const renderWeatherBeforeOverview=renderWeatherImport;
 renderWeatherImport=function(){renderWeatherBeforeOverview();if(!S.weatherImport?.fromOverview)return;
- const head=weatherDialog().querySelector('.room-tool-head');if(!head)return;
- const back=document.createElement('button');back.dataset.sourceOverview='back';back.textContent='返回来源概览';head.insertBefore(back,head.querySelector('[data-weather-action="close"]'));
+ const back=weatherDialog().querySelector('[data-weather-action="close"]');
+ if(back){back.dataset.sourceOverview='back';back.textContent='返回来源概览';}
 };
+function backToSourceOverview(){
+ closeWeatherImport();void openListLocally('sources');
+ window.scrollTo({top:sourcePageScroll,behavior:'instant'});
+}
+document.addEventListener('click',event=>{
+ if(S.weatherImport?.fromOverview&&event.target.closest?.('[data-source-overview="back"]')){
+  event.stopImmediatePropagation();backToSourceOverview();
+ }
+},true);
+document.addEventListener('cancel',event=>{
+ if(S.weatherImport?.fromOverview&&event.target.id==='weather-import-dialog'){
+  event.preventDefault();event.stopImmediatePropagation();backToSourceOverview();
+ }
+},true);
 async function sourceOverviewAction(button){
  const action=button.dataset.sourceOverview;if(!action)return false;
  if(action==='refresh'){await loadSourceOverview();return true;}
- if(action==='clear'){S.sourceOverviewFilter={query:'',status:'all',archived:false};return true;}
+ if(action==='clear'){S.sourceOverviewFilter={query:'',status:'all',archived:false};sourceListScroll=0;return true;}
  if(action==='retry-inputs'){await loadMigrationInputs();return true;}
- if(action==='back'){closeWeatherImport();S.view='sources';await loadSourceOverview();return true;}
  const r=S.sourceOverview?.records.find(r=>r.id===button.dataset.sourcePlan);if(!r)throw Error('方案概览已变化，请刷新后重试。');
  if(S.dirty||S.usageDirty)throw Error('当前方案或建筑配置还有未保存修改，请先保存或撤销，再切换来源核对对象。');
- const starting=[S.id,S.saved?.revision,S.view],stillHere=()=>S.view===starting[2]&&S.id===starting[0]&&S.saved?.revision===starting[1]&&!S.dirty&&!S.usageDirty;
+ const starting=[S.id,S.saved?.revision,S.view],epoch=listViewEpoch;
+ const stillHere=()=>listViewEpoch===epoch&&S.view===starting[2]&&S.id===starting[0]&&S.saved?.revision===starting[1]&&!S.dirty&&!S.usageDirty;
  await bootstrap();if(!stillHere())return true;const current=S.boot.records.find(x=>x.id===r.id);
  if(!current||current.revision!==r.revision){await loadSourceOverview();render();throw Error('该方案已有新的保存版本，概览已刷新，请重新选择。');}
- if(!await loadRecord(r.id,r.revision,stillHere))return true;S.view='editor';S.resultIndexOrigin=null;render();
+ if(!await loadRecord(r.id,r.revision,stillHere))return true;
+ sourcePageScroll=window.scrollY;S.view='editor';S.resultIndexOrigin=null;render();
  if(action==='plan')return true;
  openWeatherImport('sources');const m=S.weatherImport;m.fromOverview=true;
  if(action==='weather'){
   if(!S.record.factors.scope.site_ids.includes(button.dataset.sourceSite)){closeWeatherImport();throw Error('所选地点已不在该方案中，请刷新概览。');}
   m.old=button.dataset.sourceSite;m.next='';
  }
- await refreshComponentUpdates(m);renderWeatherImport();return true;
+ await refreshComponentUpdates(m);
+ if(S.weatherImport!==m)return true;
+ if(action==='preview'&&!m.componentError){
+  const kind=button.dataset.sourceKind,shown=r.components.find(c=>c.kind===kind)?.latest;
+  const latest=m.components?.components.find(c=>c.kind===kind&&c.status==='update_available')?.latest;
+  if(!shown||!latest||shown.id!==latest.id||shown.sha256!==latest.sha256||shown.revision!==latest.revision){
+   m.componentError='库版本已变化，请返回来源概览刷新后再预览。';
+  }else{
+   const preview=weatherDialog().querySelector('[data-component-update="preview"][data-component-kind="'+kind+'"]');
+   if(preview)await configurationAction(preview);
+  }
+ }
+ if(S.weatherImport===m){
+  renderWeatherImport();
+  if(action==='preview')weatherDialog().querySelector('.component-update-preview,.component-source-updates .warning')?.scrollIntoView({block:'nearest'});
+ }
+ return true;
 }
 document.addEventListener('input',event=>{
- if(event.target.id!=='source-overview-query')return;S.sourceOverviewFilter.query=event.target.value;document.getElementById('source-overview-rows').innerHTML=sourceOverviewRows();
+ if(event.target.id!=='source-overview-query')return;
+ S.sourceOverviewFilter.query=event.target.value;sourceListScroll=0;redrawSourceRows();
 });
 document.addEventListener('change',event=>{
- if(event.target.id==='source-overview-status')S.sourceOverviewFilter.status=event.target.value;
- else if(event.target.id==='source-overview-archived')S.sourceOverviewFilter.archived=event.target.checked;else return;
- document.getElementById('source-overview-rows').innerHTML=sourceOverviewRows();
+ if(event.target.id!=='source-overview-archived')return;
+ S.sourceOverviewFilter.archived=event.target.checked;sourceListScroll=0;
+ updateSourceScopeButtons();redrawSourceRows();
 });
-document.addEventListener('toggle',event=>{if(event.target.id==='source-legacy-records'){S.sourceLegacyOpen=event.target.open;if(event.target.open)void loadMigrationInputs();}},true);
+document.addEventListener('toggle',event=>{
+ const el=event.target;
+ if(el.id!=='source-legacy-records'||!el.isConnected)return;
+ S.sourceLegacyOpen=el.open;
+ if(el.open){
+  el.querySelector('.source-legacy-body').innerHTML=migrationInputsMarkup();
+  if(!S.bundlesLoaded&&!S.bundlesError)void loadMigrationInputs();
+ }
+},true);

@@ -1,6 +1,9 @@
 /* Building choice creates an ordinary scheme through the existing version flow. */
-const beforeBuildingSidebar=sidebar;
-sidebar=function(){const sources=S.boot.records.filter(r=>r.id==='global_w00'||(r.adapter==='ordinary_building_v1'&&r.status==='imported'));const choice=`<section class="well"><label class="field">从建筑开始<select id="building-template">${sources.map(r=>`<option value="${r.id}"${S.record?.factors.building.name===r.building?' selected':''}>${esc(r.building)}</option>`).join('')}</select></label><button data-building-template>查看建筑原配置</button><p class="muted">查看后“另存为研究方案”，再编辑本次研究。</p></section>`;return beforeBuildingSidebar().replace('<aside class="sidebar">','<aside class="sidebar">'+choice);};
+function buildingSourcePicker(){
+ const sources=S.boot.records.filter(isBuildingSource);
+ const options=sources.map(r=>`<option value="${esc(r.id)}"${S.record?.factors.building.name===r.building?' selected':''}>${esc(r.building)}</option>`).join('');
+ return `<section class="well"><label class="field">从建筑开始<select id="building-template">${options}</select></label><button data-building-template${sources.length?'':' disabled'}>查看建筑原配置</button><p class="muted">查看后“另存为研究方案”，再编辑本次研究。</p></section>`;
+}
 const beforeOrdinaryMaterials=materialsPanel;
 materialsPanel=function(){if(S.record.provenance.adapter!=='ordinary_building_v1')return beforeOrdinaryMaterials();return '<h2>保留普通建筑构造</h2><p>基础墙体、楼板、门窗在“建筑”中查看与编辑。本方案尚未添加研究材料。</p><p class="muted">此建筑的动态材料、作用墙分组与参考日历仍需单独适配。</p>';};
 const envelopeLabels={thickness:'厚度 / m',conductivity:'导热系数 / W/(m·K)',density:'密度 / kg/m³',specific_heat:'比热 / J/(kg·K)',thermal_absorptance:'热发射率',solar_absorptance:'太阳吸收率',visible_absorptance:'可见光吸收率',u_factor:'U / W/(m²·K)',solar_heat_gain_coefficient:'SHGC',visible_transmittance:'可见光透射率'};

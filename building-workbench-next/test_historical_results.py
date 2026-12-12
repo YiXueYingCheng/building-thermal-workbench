@@ -32,6 +32,11 @@ class HistoricalResultsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'发生变化'):
                 e.frozen_condfd_scope(path,'0'*64)
 
+    def test_public_07317_upgrade_matches_the_audited_execution_transition(self):
+        contract = json.loads((e.ROOT.parent / 'EXECUTOR_COMPATIBILITY.json').read_bytes())
+        self.assertEqual(contract['historical_baselines']['0.73.17'],
+                         contract['roof_observation_update']['from'])
+
     def test_release_read_baselines_are_exact_and_read_only(self):
         contract = json.loads((e.ROOT.parent / 'EXECUTOR_COMPATIBILITY.json').read_bytes())
         actual = {Path(name).name: checksum for name, checksum in e.code_hashes().items()}

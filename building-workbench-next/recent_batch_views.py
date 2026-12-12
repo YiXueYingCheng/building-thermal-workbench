@@ -165,7 +165,11 @@ class RecentBatches(RecentViews):
     watch_failure_logs = True
 
     def registry(self, ident):
-        return registry(self.root, [ident])
+        from calendar_adoption import label
+        key, jobs = registry(self.root, [ident])
+        # Calendar decisions can change without a write to the calculation queue.
+        decisions = [(j['batch'], j['idx'], decision) for j in jobs if (decision := label(self.root, j))]
+        return digest([key, decisions]), jobs
 
     def build(self, ident, catalog):
         return batch_results.build(ident, catalog, self.root)

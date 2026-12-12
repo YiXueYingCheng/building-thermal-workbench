@@ -3,6 +3,7 @@ function componentUpdateRequest(){return {id:S.id,revision:S.record.revision,cha
 function componentTarget(row){return {id:row.id,revision:row.revision,sha256:row.sha256};}
 function componentUpdateContext(){return JSON.stringify({record:weatherContext(),usageDirty:S.usageDirty,usageDraft:S.usageDirty?S.usageDraft:null});}
 function materialUpdateLabel(path,p){
+ if(path.length===1&&path[0]==='source_note')return '来源说明';
  const labels={name:'名称',id:'状态编号',kind:'材料类型',model:'传热模型',thermal_input:'热学输入方式',resistance_m2K_W:'热阻 / m²·K/W',thickness_mm:'厚度 / mm',conductivity_W_mK:'导热系数 / W/(m·K)',areal_capacity_J_m2K:'面热容 / J/(m²·K)',optics_depend_on_state:'光学是否随状态变化',solar_absorptance:'太阳吸收率',emissivity:'热发射率',reflectance:'反射率',input_basis:'光学输入方式'};
  return path.map((key,i)=>path[0]==='states'&&i===1?(p.after.content.states[key]?.name||p.before.content.states[key]?.name||key):labels[key]||({states:'热学状态',optics:'光学',A_R:'A 组 · R 态',A_C:'A 组 · C 态',B_R:'B 组 · R 态',B_C:'B 组 · C 态'})[key]||key).join(' / ');
 }
@@ -21,6 +22,7 @@ async function openComponentVersionUpdate(row){
  finally{if(S.weatherImport===m){m.componentPending=false;renderWeatherImport();}}
 }
 const beforeComponentUpdateAction=configurationAction;
+const sourceMaterialPreviews=new DialogReads(8);
 configurationAction=async function(button){
  const action=button.dataset.componentUpdate;
  if(!action){const result=await beforeComponentUpdateAction(button);if(button.dataset.weatherAction==='sources'&&S.weatherImport?.mode==='sources')await refreshComponentUpdates(S.weatherImport);return result;}
@@ -34,7 +36,11 @@ configurationAction=async function(button){
  if(!selected)return true;
  m.componentPending=true;if(action==='preview')m.componentPreview=null;renderWeatherImport();
  try{
-  const p=await api('/api/source-updates/component-preview',{...componentUpdateRequest(),kind:selected.kind,target:componentTarget(selected)});
+  const request={...componentUpdateRequest(),kind:selected.kind,target:componentTarget(selected)};
+  const fetchPreview=()=>api('/api/source-updates/component-preview',request);
+  // The saved material diff is pinned to both snapshots. Adoption always checks the current inputs.
+  const p=action==='preview'&&m.fromOverview&&selected.kind==='material'&&m.components?.record_sha256?
+   await sourceMaterialPreviews.read(JSON.stringify([m.components.record_sha256,request]),fetchPreview):await fetchPreview();
   if(S.weatherImport!==m||context!==componentUpdateContext())return true;
   if(action==='preview'){m.componentPreview=p;m.componentContext=context;}
   else{

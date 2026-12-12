@@ -31,9 +31,17 @@ def inspect(root,job):
     def verify_at(path):return verify(path,case,execution['returncode'],raw['elapsed_seconds'])
     if case.get('output_contract')=='daily_sensible_reference_v1':
         with tempfile.TemporaryDirectory(prefix='review-check-') as tmp:
-            work=Path(tmp);(work/'run').mkdir();shutil.copy2(run/'model.epJSON',work/'model.epJSON')
+            work=Path(tmp)
+            (work/'run').mkdir()
+            shutil.copy2(run/'model.epJSON',work/'model.epJSON')
+            if case.get('warmup_observer'):
+                from execution_inputs import observer_checksum
+                observer=work/'wb_warmup.py'
+                shutil.copy2(run/observer.name,observer)
+                check('预热记录程序与本次冻结清单一致',sha(observer)==observer_checksum(plan['code_hashes']))
             for name in ('eplusout.sql','eplusout.err','eplusout.end'):shutil.copy2(run/'run'/name,work/'run'/name)
             fresh=verify_at(work)
+            check('重新导出的逐日冷热量与原文件一致',sha(work/'daily-loads.csv')==sha(run/'daily-loads.csv'))
     else:fresh=verify_at(run)
     check('引擎正常结束、无严重错误且数据库完整',True)
     check('覆盖所选日期与步长，单位和汇总一致',True,

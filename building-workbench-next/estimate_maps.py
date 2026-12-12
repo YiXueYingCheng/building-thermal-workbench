@@ -13,6 +13,56 @@ def has_material_contrast(envelopes):
     return any(material.get('applications') for material, _, _ in envelopes) and envelopes[0] != envelopes[1]
 
 
+def map_inputs(raw, data, store, catalog):
+    if not isinstance(raw, dict) or 'load_scope' not in raw:
+        return data, map_view(raw, data, store)
+    from comparison_results import aggregate, PERIOD_MISMATCH
+    scope = raw['load_scope']
+    view = {k: raw.get(k) for k in ('division', 'style', 'metric')}
+    if (not isinstance(scope, dict) or scope.get('basis') not in ('strict', 'inclusive')
+            or view['metric'] not in ('heating', 'cooling', 'total') or data['mode'] != 'controlled'):
+        raise ValueError('请选择温控负荷指标和配对口径。')
+    month, site = scope.get('month'), scope.get('site')
+    if type(month) is not int or not 0 <= month <= 12 or (site is not None and not isinstance(site, str)):
+        raise ValueError('负荷图月份或地点无效。')
+    common = data.get('common_months') or {}
+    rows = {s['site_id']: s for s in data['sites']}
+    if month:
+        selected = next((m for m in common.get('months', []) if m['month'] == month), None)
+        if data['blocked'] != [PERIOD_MISMATCH] or not selected:
+            raise ValueError('请选择已核验的完整共同月份。')
+        period = [month, 1, month, selected['days']]
+        sites = [dict(rows[r['site_id']], **r, status='excluded' if r['reason'] else 'paired',
+                      pairing_basis='未配对' if r['reason'] else '共同月份同步长配对',
+                      step_waiver=None, waiver_confirmed_at='') for r in selected['sites']]
+    else:
+        if data['blocked']:
+            raise ValueError('全时段未配对，请选择已核验的共同月份。')
+        period, sites = data['period'], data['sites']
+    sites = [s for s in sites if site is None or s['site_id'] == site]
+    if scope['basis'] == 'strict':
+        sites = [dict(s, status='excluded', reason='仅纳入严格配对') if s['pairing_basis']=='跨步长豁免' else s for s in sites]
+    paired = {s['site_id'] for s in sites if s['status'] == 'paired'}
+    if not paired:
+        raise ValueError('所选地点、时段和口径没有已核验的负荷配对。')
+    fields = ('schema','created','comparison','mode','left','right','records','step_minutes','step_label','conditioned_area_m2',
+              'normalized','difference','energy_basis','research_input_notes')
+    result = {k: data[k] for k in fields if k in data}
+    if month:
+        monthly = [dict(r, month=month) for r in selected['sites'] if r['site_id'] in paired]
+    else:
+        monthly = [r for r in data['monthly'] if r['site_id'] in paired]
+    result.update(period=period, annual=period==[1,1,12,31], metric=view['metric'], blocked=[], sites=sites,
+                  selected_sites=len(sites), paired_sites=len(paired), monthly=monthly, rooms=[],
+                  classes=aggregate(sites, catalog['global_bundle']['classes']), note=data['note'],
+                  source_dataset_sha256=data['dataset_sha256'], load_scope=dict(month=month, site=site, basis=scope['basis']))
+    if month:
+        result['source_periods'] = {k: common[k] for k in ('left_period','right_period')}
+        result['note'] = '仅统计双方完整覆盖且步长相同的共同月份。' + result['note']
+    result['dataset_sha256'] = digest({k:v for k,v in result.items() if k != 'created'})
+    return result, view
+
+
 def map_view(raw, data, store):
     if not isinstance(raw, dict):
         return raw

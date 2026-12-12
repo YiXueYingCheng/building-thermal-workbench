@@ -49,7 +49,75 @@ function mcDetails(){const v=mc();if(v.draft)return mcEditor();
  return `<div class="row"><h2>${esc(r.name)} · v${r.revision}</h2><span class="tag">等效热阻材料</span></div><p class="muted">保存于 ${esc(r.created.replace('T',' '))}。应用构件、层位和控制规则由方案决定。</p>${mcForScheme()?mcScopeFields(r):''}<div class="actions"><button data-mc="edit">编辑并保存新版本</button><button data-mc="clone">复制为新材料</button>${mcForScheme()?`<button class="primary" data-mc="preview"${readonly()?' disabled':''}>预览选入当前方案</button>`:''}</div>${mcTable(r.content)}<details><summary>来源与模型说明</summary><p>${esc(r.content.source_note||'未填写来源说明')}</p>${r.example_origin?`<p>示例来源 · ${esc(r.example_origin.name)} v${esc(r.example_origin.revision)} · ${esc(r.example_origin.license)}</p><p>原文件 SHA-256 · ${esc(r.example_origin.sha256)}</p>`:''}<p>忽略材料层自身蓄热；表中记录两种状态，工况指定固定状态或切换规则。</p></details>${mcVersionDiff(r)}`;
 }
 function mcVersionDiff(r){const prev=mc().data.versions.filter(x=>x.id===r.id&&x.revision<r.revision).sort((a,b)=>b.revision-a.revision)[0];if(!prev)return '';const rows=mcFields(r.content),old=new Map(mcFields(prev.content).map(([label,value,key])=>[key||label,value]));return `<details><summary>与上一版本 v${prev.revision} 对照</summary><div class="viewer-table"><table class="table"><thead><tr><th>参数</th><th>v${prev.revision}</th><th>v${r.revision}</th></tr></thead><tbody>${rows.map(([k,x,id])=>`<tr${old.get(id||k)!==x?' class="mc-changed"':''}><td>${esc(k)}</td><td>${mcValue(old.get(id||k))}</td><td>${mcValue(x)}</td></tr>`).join('')}</tbody></table></div><p>名称：${esc(prev.name)} → ${esc(r.name)}</p><p>来源说明${prev.content.source_note===r.content.source_note?'保持':'已修改'}。</p></details>`;}
-function materialCatalogView(){const v=mc();return `<section class="section mc-page"><div class="row"><div><h1>公用材料库</h1><p class="muted">${mcForScheme()?'正在为「'+esc(S.record.name)+'」v'+esc(S.saved.revision)+' 选用材料。'+(readonly()?'此方案只读，另存后可选用。':'在预览中确认后才会写入方案草稿。'):'这里保存材料物性和来源。要铺设材料或设置控制，请从方案的「材料与应用」进入。'}</p></div><div class="actions"><button data-mc="refresh"${v.pending||v.draft?' disabled':''}>刷新库</button><button data-mc="back">返回${v.back?.material?'材料配置':'原工作区'}</button></div></div><div class="actions"><button data-mc-tab="research" aria-pressed="${v.tab==='research'}">研究材料与版本</button><button data-mc-tab="sources" aria-pressed="${v.tab==='sources'}">普通构造材料 · 来源只读</button>${v.tab==='research'?'<button data-mc="new">登记材料</button><button data-mc="new-stack">组合多层材料</button><button data-material-transfer="import">导入材料 JSON</button>':''}</div>${v.error?`<p class="warning" role="alert">${esc(v.error)}</p>`:''}${v.message?`<p class="mc-message" role="status">${esc(v.message)}</p>`:''}${v.pending?'<p role="status">正在处理…</p>':''}${v.sources?.issues?.length&&v.tab==='sources'?'<div class="warning">'+v.sources.issues.map(esc).join('<br>')+'</div>':''}<div class="mc-layout"><aside class="mc-list-panel"><label class="field">查找材料<input id="mc-search" value="${esc(v.query)}" placeholder="名称或来源"></label><label class="field">筛选<select id="mc-filter">${v.tab==='research'?options([['all','全部保存版本'],['latest','每种材料最新版本']],v.filter):options([['all','全部类别'],...Array.from(new Set((v.sources?.rows||[]).map(r=>r.kind))).map(k=>[k,mcKind(k)])],v.filter)}</select></label><div id="mc-list">${mcList()}</div></aside><article id="mc-detail" class="mc-detail">${mcDetails()}</article></div></section>`;}
+const mcTabHistory = new Map();
+const mcListOffsets = new Map();
+const mcOpenSections = new Map();
+let mcLibraryRead=null;
+let mcSourceRead=null;
+let mcOpenRequest=0;
+
+function mcDetailBody(){
+ const v=mc(), row=mcRow(), html=mcDetails();
+ if(!row||v.tab!=='research'||v.draft)return html;
+ const content=document.createElement('template');
+ content.innerHTML=html;
+ const heading=content.content.querySelector('h2');
+ if(!heading)return html;
+ const header=document.createElement('header');
+ header.className='mc-material-heading';
+ const versions=mcRows().filter(r=>r.id===row.id).sort((a,b)=>b.revision-a.revision);
+ const caption=document.createElement('span');
+ caption.className='mc-version-label';
+ caption.textContent=row.builtin?'内置参考 · 只读':('已保存 · '+(row.revision===versions[0].revision?'最新版本':'历史版本'));
+ header.append(caption,heading);
+ if(versions.length>1){
+  const label=document.createElement('label');
+  label.textContent='查看版本 ';
+  const select=document.createElement('select');
+  select.id='mc-version';
+  for(const version of versions){
+   const key=version.id+':'+version.revision;
+   select.add(new Option('v'+version.revision+(version===versions[0]?' · 最新':''),key,key===v.selected,key===v.selected));
+  }
+  label.append(select);header.append(label);
+ }
+ content.content.prepend(header);
+ return content.innerHTML;
+}
+function mcRestoreBrowse(){
+ const list=app.querySelector('#mc-list');
+ if(list){list.dataset.tab=mc().tab;list.scrollTop=mcListOffsets.get(mc().tab)||0;}
+ const detail=app.querySelector('#mc-detail');
+ if(!detail||mc().draft)return;
+ const key=JSON.stringify([mc().tab,mc().selected]);
+ detail.dataset.browseKey=key;
+ const expanded=mcOpenSections.get(key);
+ if(expanded)for(const section of detail.querySelectorAll('details')){
+  const name=section.querySelector('summary')?.textContent;
+  if(expanded.has(name))section.open=expanded.get(name);
+ }
+}
+function mcRememberBrowse(){
+ const list=app.querySelector('#mc-list'),detail=app.querySelector('#mc-detail');
+ if(list?.dataset.tab)mcListOffsets.set(list.dataset.tab,list.scrollTop);
+ if(!detail?.dataset.browseKey)return;
+ const sections=new Map();
+ for(const section of detail.querySelectorAll('details')){
+  const title=section.querySelector('summary')?.textContent;
+  if(title)sections.set(title,section.open);
+ }
+ mcOpenSections.set(detail.dataset.browseKey,sections);
+}
+function materialCatalogView(){
+ const v=mc(),research=v.tab==='research';
+ const filters=research?[['all','全部保存版本'],['latest','每种材料最新版本']]:[['all','全部类别'],...Array.from(new Set((v.sources?.rows||[]).map(r=>r.kind))).map(k=>[k,mcKind(k)])];
+ return `<section class="section mc-page mc-browser">
+ <header class="mc-browser-heading"><div><h1>公用材料库</h1><p class="muted">${mcForScheme()?'为「'+esc(S.record.name)+'」v'+esc(S.saved.revision)+' 选用材料。'+(readonly()?'此方案只读，另存后可选用。':'请先预览，再确认选入方案草稿。'):'浏览材料版本、热学与光学参数。选用材料请从方案的「材料与应用」进入。'}</p></div><div class="actions"><button data-mc="refresh"${v.pending||v.draft?' disabled':''}>刷新库</button><button data-mc="back">返回${v.back?.material?'材料配置':'原工作区'}</button></div></header>
+ <div class="mc-browser-bar"><div class="mc-tabs"><button data-mc-tab="research" aria-pressed="${research}">研究材料与版本</button><button data-mc-tab="sources" aria-pressed="${!research}">普通构造材料 · 来源只读</button></div>${research?'<div class="actions"><button data-mc="new">登记材料</button><button data-mc="new-stack">组合多层材料</button><button data-material-transfer="import">导入材料 JSON</button></div>':''}</div>
+ ${v.error?`<p class="warning" role="alert">${esc(v.error)}</p>`:''}${v.message?`<p class="mc-message" role="status">${esc(v.message)}</p>`:''}${v.pending?'<p role="status">正在处理…</p>':''}
+ ${v.sources?.issues?.length&&!research?'<div class="warning">'+v.sources.issues.map(esc).join('<br>')+'</div>':''}
+ <div class="mc-layout"><aside class="mc-list-panel"><label class="field">查找材料<input id="mc-search" value="${esc(v.query)}" placeholder="名称或来源"></label><label class="field">筛选<select id="mc-filter">${options(filters,v.filter)}</select></label><div id="mc-list">${mcList()}</div></aside><article id="mc-detail" class="mc-detail">${mcDetailBody()}</article></div></section>`;
+}
 async function openMaterialCatalog(fromMaterial=false,row=null){
  const v=mc();
  if(row)mcCheckDraft();
@@ -60,10 +128,14 @@ async function openMaterialCatalog(fromMaterial=false,row=null){
  if(S.view!=='material-library')v.back={view:S.view,scroll:scrollY,material:fromMaterial};
  if(fromMaterial)closeMaterialViewer(false);
  S.view='material-library';
- if(!row&&v.data){render();return;}
+ if(!row&&v.data&&!mcLibraryRead){render();return;}
+ const request=++mcOpenRequest;
  v.pending=true;render();
  try{
-  v.data=await api('/api/material-library');
+  mcLibraryRead??=api('/api/material-library').finally(()=>{mcLibraryRead=null;});
+  const data=await mcLibraryRead;
+  if(request!==mcOpenRequest)return;
+  v.data=data;
   if(row){
    const saved=v.data.versions.find(r=>r.id===row.id&&r.revision===row.revision&&r.sha256===row.sha256);
    if(!saved)throw Error('所选材料版本已变化，请重新选择。');
@@ -71,7 +143,9 @@ async function openMaterialCatalog(fromMaterial=false,row=null){
   }else if(!v.selected&&mcRows().length){
    const first=mcRows()[0];v.selected=first.id+':'+first.revision;
   }
- }catch(error){v.error=error.message;}finally{v.pending=false;render();}
+ }catch(error){if(request===mcOpenRequest)v.error=error.message;}finally{
+  if(request===mcOpenRequest){v.pending=false;if(S.view==='material-library')render();}
+ }
 }
 function mcCheckDraft(){if(mc().draft)throw Error('材料仍在编辑，请先保存版本或撤销本次材料编辑。');}
 function mcReadField(t){const d=mc().draft;if(!d)return;const path=t.dataset.mcField,keys=path.split('.');let obj=d;for(const k of keys.slice(0,-1))obj=obj[k]??=(/^[0-9]+$/.test(k)?[]:{});const value=t.type==='number'?(t.value===''?null:Number(t.value)):path==='optics_depend_on_state'?t.value==='true':t.value;obj[keys.at(-1)]=value;
@@ -84,15 +158,43 @@ function mcShowAdoption(){const p=mc().preview,d=mcAdoptionDialog(),before=S.rec
 function mcRenderSelection(){
  // Keep the list nodes, scroll position and search while browsing.
  app.querySelectorAll('[data-mc-select],[data-mc-source]').forEach(b=>b.setAttribute('aria-pressed',String((b.dataset.mcSelect||b.dataset.mcSource)===mc().selected)));
- app.querySelector('#mc-detail').innerHTML=mcDetails();
+ app.querySelector('#mc-detail').innerHTML=mcDetailBody();
+ mcRestoreBrowse();
  app.querySelectorAll('.mc-message,.mc-page [role="alert"]').forEach(el=>el.remove());
  syncPageSections();
 }
-async function mcAction(b){const v=mc();if(v.pending)return;v.error='';v.message='';let selectionOnly=false;try{
- if(b.dataset.mcSelect||b.dataset.mcSource){mcCheckDraft();v.selected=b.dataset.mcSelect||b.dataset.mcSource;selectionOnly=true;return;}
- if(b.dataset.mcTab){mcCheckDraft();v.tab=b.dataset.mcTab;v.query='';v.filter='all';v.selected=null;if(v.tab==='sources'&&!v.sources){v.pending=true;render();v.sources=await api('/api/material-library/source-materials');}return;}
+function mcRevealSelection(){
+ const list=app.querySelector('#mc-list');
+ const selected=list?.querySelector('[aria-pressed=true]');
+ if(!selected)return;
+ const item=selected.getBoundingClientRect(),box=list.getBoundingClientRect();
+ if(item.top<box.top)list.scrollTop+=item.top-box.top;
+ else if(item.bottom>box.bottom)list.scrollTop+=item.bottom-box.bottom;
+}
+async function mcAction(b){const v=mc();
+ if(b.dataset.mc==='back'&&(!v.pending||mcLibraryRead||mcSourceRead)){
+  const back=v.back||{view:'editor',scroll:0};
+  S.view=back.view;render();scrollTo({top:back.scroll,behavior:'instant'});
+  if(back.material)openMaterialViewer();
+  return;
+ }
+ if(v.pending)return;v.error='';v.message='';let selectionOnly=false;try{
+ if(b.dataset.mcSelect||b.dataset.mcSource){mcRememberBrowse();mcCheckDraft();v.selected=b.dataset.mcSelect||b.dataset.mcSource;selectionOnly=true;return;}
+ if(b.dataset.mcTab){
+  mcRememberBrowse();mcCheckDraft();
+  if(v.tab!==b.dataset.mcTab){
+   mcTabHistory.set(v.tab,{query:v.query,filter:v.filter,selected:v.selected});
+   v.tab=b.dataset.mcTab;
+   Object.assign(v,mcTabHistory.get(v.tab)||{query:'',filter:'all',selected:null});
+  }
+  if(v.tab==='sources'&&!v.sources){
+   v.pending=true;render();
+   mcSourceRead=api('/api/material-library/source-materials').finally(()=>{mcSourceRead=null;});
+   v.sources=await mcSourceRead;
+  }
+  return;
+ }
  const op=b.dataset.mc;
- if(op==='back'){const back=v.back||{view:'editor',scroll:0};S.view=back.view;render();scrollTo({top:back.scroll,behavior:'instant'});if(back.material)openMaterialViewer();return;}
  if(op==='discard'){v.draft=null;v.parent=null;v.exampleOrigin=null;v.dirty=false;return;}
  if(['new','clone','edit'].includes(op)){mcCheckDraft();const r=mcRow();if(op==='edit'&&r?.builtin)throw Error('请先复制内置材料再保存自己的版本。');v.draft=copy(op==='new'?v.data.template:r.content);v.exampleOrigin=op==='clone'?mcExampleOrigin(r):null;v.parent=op==='edit'?{id:r.id,revision:r.revision}:null;if(op!=='edit'&&v.draft.name)v.draft.name+=' · 新材料';v.dirty=false;return;}
  if(op==='refresh'){mcCheckDraft();v.pending=true;render();v.data=await api('/api/material-library');if(v.tab==='sources')v.sources=await api('/api/material-library/source-materials');return;}
@@ -109,11 +211,23 @@ async function mcAction(b){const v=mc();if(v.pending)return;v.error='';v.message
  v.pending=true;render();const data=await api('/api/material-library/adoption-preview',payload);if(context!==v.schemeContext||stamp!==mcPreviewStamp())throw Error('方案已变化，请重新预览。');v.preview={data,stamp};mcShowAdoption();return;}
  }catch(e){v.error=e.message;}finally{v.pending=false;if(S.view==='material-library'){if(selectionOnly)mcRenderSelection();else render();}}}
 const mcRenderNav=renderNav;renderNav=function(){mcRenderNav();const b=document.createElement('button');b.dataset.view='material-library';b.textContent='材料库';b.setAttribute('aria-pressed',String(S.view==='material-library'));nav.append(b);};
-const mcRender=render;render=function(){if(S.view==='material-library'){renderNav();app.innerHTML=materialCatalogView();syncPageSections();}else mcRender();};
-const mcPreviousAction=action;action=async function(b){if(b.dataset.view==='material-library'){await openMaterialCatalog();return;}if(b.dataset.mc||b.dataset.mcTab||b.dataset.mcSelect||b.dataset.mcSource){await mcAction(b);return;}return mcPreviousAction(b);};
+const mcRender=render;render=function(){mcRememberBrowse();if(S.view==='material-library'){renderNav();app.innerHTML=materialCatalogView();mcRestoreBrowse();syncPageSections();}else mcRender();};
+const mcPreviousAction=action;action=async function(b){
+ // Browsing can finish after navigation. Saving or adopting still uses the normal action lock.
+ if(b.dataset.view==='material-library'){void openMaterialCatalog().catch(error=>notice(error.message,'error'));return;}
+ if(b.dataset.mcTab){void mcAction(b).catch(error=>notice(error.message,'error'));return;}
+ if(b.dataset.mc||b.dataset.mcSelect||b.dataset.mcSource){await mcAction(b);return;}
+ return mcPreviousAction(b);
+};
 const mcPreviousLibraryView=materialViewerLibraryView;materialViewerLibraryView=function(){return '<button data-configuration="material-catalog">打开公用材料库</button>'+mcPreviousLibraryView();};
 const mcPreviousViewerAction=materialViewerAction;materialViewerAction=async function(b,v){if(b.dataset.configuration==='material-catalog'){await openMaterialCatalog(true);return;}return mcPreviousViewerAction(b,v);};
 const mcPreviousConfiguration=configurationAction;configurationAction=async function(b){if(b.dataset.configuration==='material-catalog'){await openMaterialCatalog(true);return true;}return mcPreviousConfiguration(b);};
 document.addEventListener('input',e=>{if(e.target.dataset.mcField){mcReadField(e.target);return;}if(e.target.id==='mc-search'){mc().query=e.target.value;document.getElementById('mc-list').innerHTML=mcList();}});
+document.addEventListener('change',async e=>{
+ if(e.target.id!=='mc-version')return;
+ await mcAction({dataset:{mcSelect:e.target.value}});
+ mcRevealSelection();
+ app.querySelector('#mc-version')?.focus({preventScroll:true});
+});
 document.addEventListener('change',e=>{if(e.target.id==='mc-filter'){mc().filter=e.target.value;document.getElementById('mc-list').innerHTML=mcList();}if(e.target.dataset.mcField&&e.target.tagName==='SELECT'){mcReadField(e.target);render();}});
 window.addEventListener('beforeunload',e=>{if(mc().draft&&mc().dirty){e.preventDefault();e.returnValue='';}});

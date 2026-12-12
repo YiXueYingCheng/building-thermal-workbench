@@ -114,6 +114,12 @@ def known_input_space(root, plan, cases):
 def build(root, ident, checksum):
     root = Path(root).resolve()
     plan = load_review(root, ident, checksum)
+    return estimate(root, plan, checksum)
+
+
+def estimate(root, plan, checksum):
+    """Estimate a previously verified plan using current machine and sample data."""
+    ident = plan['id']
     record = read_json(root/'data/execution/reviews'/ident/'record.json')
     state = queue_snapshot(root)
     disk_rows, disk_issues = disk_evidence(root, state)

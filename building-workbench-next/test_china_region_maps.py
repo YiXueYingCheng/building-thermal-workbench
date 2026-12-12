@@ -1,15 +1,49 @@
 """Regional membership and aggregation are independent of station display names."""
 import unittest
 import hashlib
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from accdb_conversion import building_weather_site
 from comparison_results import paired_station_geography
-from plot_regional import aggregate, province_groups
+from plot_regional import aggregate, plot, province_groups
 from weather_quality import station_geography
+from station_climate import by_epw
 
 
 class ProvinceMaps(unittest.TestCase):
+    def test_country_uses_coordinates_only_when_unique_and_country_is_unknown(self):
+        shell = [[0,0],[4,0],[4,4],[0,4],[0,0]]
+        overlap = [[2,2],[5,2],[5,5],[2,5],[2,2]]
+        regions = {'A':dict(names=['AAA'],polygons=[[shell]]),
+                   'B':dict(names=['BBB'],polygons=[[overlap]])}
+        sites = [dict(site_id=str(i), city='同名', country=country, longitude=x, latitude=y,
+                      status='paired', total_saved_kWh=2, total_saved_percent=3)
+                 for i,(country,x,y) in enumerate([('',1,1),('unknown',3,3),('',6,6),
+                                                   ('AAA',None,None),('',None,None)])]
+        _,rows = aggregate(dict(classes=[],sites=sites,conditioned_area_m2=1),'country','total',regions)
+        self.assertEqual([r['group'] for r in rows], ['A',None,None,'A',None])
+
+    def test_imported_climate_requires_documented_unambiguous_file_identity(self):
+        station = dict(name='Changsha',weather={'sha256':'original'},climate='Cfa',climate_basis='station survey')
+        catalog = dict(sites={'known':station,'copy':dict(name='长沙',weather=station['weather']),
+                              'different':dict(station,weather={'sha256':'different'},climate_basis='')},
+                       global_bundle={'classes':[{'climate':'Cfa'},{'climate':'Cwa'}]})
+        self.assertEqual(by_epw(catalog),{'original':dict(climate='Cfa',basis='station survey',
+                                                          site_id='known',name='Changsha')})
+        catalog['sites']['conflict'] = dict(station, climate='Cwa')
+        self.assertEqual(by_epw(catalog),{})
+
+    def test_map_reports_excluded_periods_before_missing_coordinates(self):
+        with TemporaryDirectory() as folder:
+            root=Path(folder)
+            data=dict(classes=[],sites=[dict(site_id='test',city='Honiara',status='excluded',
+                                             reason='计算时段不同',latitude=None,longitude=None)])
+            (root/'dataset.json').write_text(json.dumps(data),encoding='utf-8')
+            (root/'map-regions.json').write_text('{}',encoding='utf-8')
+            with self.assertRaisesRegex(ValueError,'时段不同.*共同月份'):
+                plot(root,'china','standard','total','',preview=True)
+
     def test_station_coordinates_follow_verified_weather_not_the_building_or_display_name(self):
         with TemporaryDirectory() as folder:
             path=Path(folder)/'station.epw'

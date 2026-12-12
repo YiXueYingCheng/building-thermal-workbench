@@ -35,7 +35,7 @@ async function outputAction(b){
    await outputRead();OS.path='';OS.label='';
    OS.message='目录核对通过，已抽查 '+r.sampled+' 份结果记录。'+(r.is_default?'这是当前默认保存位置。':'点击此位置的“用于后续计算”即可启用。');
   }
-  else if(op==='select'){await api('/api/output-storage/select',{id:b.dataset.storageId});await outputRead();if(S.executionReview){await refreshCalculationBudget();const budget=document.getElementById('calculation-budget');if(budget)budget.outerHTML=calculationBudgetView();}OS.message='后续批次将使用所选位置。已提交批次及已有结果保持原位。';}
+  else if(op==='select'){await api('/api/output-storage/select',{id:b.dataset.storageId});await outputRead();budgetReads.clear();if(S.executionReview){await refreshCalculationBudget();const budget=document.getElementById('calculation-budget');if(budget)budget.outerHTML=calculationBudgetView();}OS.message='后续批次将使用所选位置。已提交批次及已有结果保持原位。';}
   else if(op==='check'){await api('/api/output-storage/check',{id:b.dataset.storageId});await outputRead();OS.message='连接与写入检查通过；临时检查文件已移除。';}
   else{await outputRead();OS.message='保存位置已读取。';}
  }catch(e){OS.error=e.message;OS.message='本次操作未完成，请核对提示后重试。';}

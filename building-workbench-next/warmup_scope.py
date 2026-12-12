@@ -100,7 +100,11 @@ def inspect(root, batch, failed_job, info):
             '实际运行、冻结版本或地点不一致。')
     run = read_json(folder/'execution.json')
     require(run['pid'] == launch['pid'], '启动和结束记录不属于同一次执行。')
-    raw = inspect_annual_warmup(folder, case, run['returncode'], run['elapsed_seconds'])
+    if case.get('output_contract')=='daily_sensible_reference_v1':
+        from daily_annual_review import inspect as inspect_daily
+        raw=inspect_daily(root,failed_job,folder,case,run)
+    else:
+        raw = inspect_annual_warmup(folder, case, run['returncode'], run['elapsed_seconds'])
     raw.update(identity=case['identity'], attempt=failed_job['attempt'], peak_gib=run.get('peak_gib'),
                execution_revision=launch.get('execution_revision'))
     require(all(math.isfinite(value) and value >= 0 for value in raw['loads'].values()) and

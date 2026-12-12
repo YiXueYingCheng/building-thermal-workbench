@@ -32,7 +32,7 @@ def installed_layers(record, wall):
 
 def wall_zones(record, catalog, root, walls):
     g = geometry(record, catalog, root)
-    rows = [w for w in g.get('walls', []) if w['exterior']]
+    rows = [w for w in g.get('walls', []) if w['exterior']] + g.get('roofs', [])
     if not g.get('supported') or set(walls).intersection(g.get('unplotted_walls', [])):
         from model_adapter import compile_case, VerifiedReader
         from surface_materials import baseline, target_rows
@@ -40,16 +40,16 @@ def wall_zones(record, catalog, root, walls):
         reader = VerifiedReader(catalog)
         model, _ = compile_case(base, base['factors']['scope']['site_ids'][0], catalog, reader)
         reader.unchanged()
-        rows = [w for w in target_rows(model) if w['type'] == 'Wall']
+        rows = target_rows(model)
     wanted = set(walls)
     zones = {}
     for row in rows:
         wall = row['id']
         if wall in wanted:
-            require(wall not in zones and row.get('zone'), wall+' 的房间不明确，请核对这面外墙。')
+            require(wall not in zones and row.get('zone'), wall+' 的房间不明确，请核对所选表面。')
             zones[wall] = row['zone']
     missing = wanted.difference(zones)
-    require(not missing, '未能核实外墙及所属房间：'+'、'.join(sorted(missing)))
+    require(not missing, '未能核实所选外墙或屋面及所属热区：'+'、'.join(sorted(missing)))
     return zones
 
 

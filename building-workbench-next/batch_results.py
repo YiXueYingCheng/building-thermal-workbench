@@ -75,8 +75,11 @@ def _build(ident, catalog, root=ROOT):
         candidates=links(db,ident)
         jobs={j['idx']:dict(j) for j in db.execute('SELECT * FROM jobs WHERE batch=?',(ident,))}
     from execution_failure_view import describe
+    from calendar_adoption import label
     for r in rows:
         job=jobs[r['index']]
+        adoption=label(root,job)
+        if adoption:r['calendar_adoption']=adoption
         r['error']=job['error'] if r['status']=='failed' else None
         r['recalculations']=[s for s in candidates if s['idx']==r['index']]
         if job['status']=='failed' and not plan.get('site_recalculation'):

@@ -45,8 +45,8 @@ def submitted(root,bundle_id):
         rows=[dict(r) for r in db.execute('SELECT id,review,plan,checksum,mode,created FROM batches ORDER BY created DESC,rowid DESC')]
     return [dict(b,plan=loads(b['plan'])) for b in rows if loads(b['plan']).get('bundle_id')==bundle_id]
 
-def checked(root,review,checksum,bundle_id,bundle_sha,record,queue_plan=None):
-    p=load_review(root,review,checksum)
+def checked(root,review,checksum,bundle_id,bundle_sha,record,queue_plan=None,*,historical=False):
+    p=load_review(root,review,checksum,historical=historical)
     if (p['bundle_id'],p['bundle_sha256'],p['record_id'],p['revision'],p['record_sha256'])!=(bundle_id,bundle_sha,record['id'],record['revision'],digest(record)):
         raise ValueError('已准备清单与输入包或保存版本不一致，请保留并核查。')
     if p['id']!=review or (queue_plan is not None and p!=queue_plan):raise ValueError('已提交批次与冻结清单不一致。')

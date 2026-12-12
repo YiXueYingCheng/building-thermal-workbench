@@ -2,10 +2,11 @@
 const comparisonReadings = new WeakMap();
 const readingMetrics = {total:'供暖、制冷和合计需求', heating:'供暖需求', cooling:'制冷需求', temperature:'室温表现'};
 
-function demandChange(before, after) {
+function demandChange(before, after, digits = 2) {
  const value = after - before;
  if (value === 0) return '持平';
- const amount = Math.abs(value) < 0.01 ? '不足 0.01' : format(Math.abs(value), 2);
+ const minimum = 10 ** -digits;
+ const amount = Math.abs(value) < minimum ? '不足 '+format(minimum,digits) : format(Math.abs(value),digits);
  return (value > 0 ? '增加 ' : '减少 ') + amount;
 }
 

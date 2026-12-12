@@ -36,8 +36,10 @@ def _old_step_error(root, attempt, minutes, interval):
         return None
 
 
-def describe(job,root):
-    if job.get('status')!='failed' or not re.fullmatch(r'attempt_[a-f0-9]{32}',str(job.get('attempt',''))):return None
+def describe(job,root,*,during_run=False):
+    status=job.get('status')
+    if status!='failed' and not (during_run and status=='running'):return None
+    if not re.fullmatch(r'attempt_[a-f0-9]{32}',str(job.get('attempt',''))):return None
     try:
         path=output_storage.attempt_folder(root,job['attempt'])/'run/eplusout.err'
         if not path.is_file():return None
@@ -53,6 +55,7 @@ def describe(job,root):
     warmup=[re.fullmatch(r'CheckWarmupConvergence: Loads Initialization, Zone="([^"]+)" did not converge after (\d+) warmup days\.',s) for s in severe]
     known=not truncated and bool(severe) and not fatal and all(warmup)
     zones=[dict(zone=m[1],warmup_days=int(m[2])) for m in warmup if m]
+    if during_run and not zones:return None
     end_text=''
     try:
         with path.with_suffix('.end').open('rb') as end_file:

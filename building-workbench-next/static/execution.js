@@ -2,7 +2,6 @@
 S.execution=null;S.executionReview=null;S.executionResults=null;S.resourceDraft=null;S.resourcesDirty=false;
 const resourcePresets={light:{max_parallel:1,reserve_gib:3,disk_reserve_gib:5,priority:'below_normal'},balanced:{max_parallel:4,reserve_gib:2,disk_reserve_gib:5,priority:'below_normal'},high:{max_parallel:8,reserve_gib:2,disk_reserve_gib:5,priority:'normal'}};
 const resourceFields={'resource-parallel':'max_parallel','resource-memory':'reserve_gib','resource-disk':'disk_reserve_gib','resource-cpu-percent':'cpu_limit_percent'};
-const sampleLabel=x=>String(x||'').replaceAll('UNIFIED','统一反馈').replaceAll('GROUPED','按朝向分组').replaceAll('controlled','温控').replaceAll('natural','自然室温').replaceAll('cooling','制冷').replaceAll('heating','供暖');
 const jobLabels={pending:'排队',running:'计算中',passed:'核验通过',reused:'已复用',review:'待复核',failed:'失败',interrupted:'中断',cancelled:'已取消'};
 let executionFlight=null;
 async function loadExecution(){if(executionFlight)return executionFlight;executionFlight=(async()=>{const [execution,storage]=await Promise.all([api('/api/execution'),api('/api/output-storage')]);S.execution=execution;S.outputStorage=storage;if(!S.resourcesDirty)S.resourceDraft=copy(execution.resources);})();try{await executionFlight;}finally{executionFlight=null;}}
@@ -97,15 +96,21 @@ function queueNeedsAttention(batch){
  const c=batch.counts;
  return c.pending||c.running||c.review||batch.jobs.some(job=>{
   const links=job.recalculations||[];
-  return queueJobRetryable(job)||(links.length>0&&!links.some(r=>r.adopted));
+  return (queueJobRetryable(job)&&!job.step_followup)||(links.length>0&&!links.some(r=>r.adopted));
  });
 }
 function queueFailureLabel(batch,retryCount){
  if(retryCount)return '计算结束 · 有待重试项';
+ if(batch.jobs.some(j=>j.step_followup))return '历史失败 · 已有后续版本结果';
  const originals=batch.jobs.filter(j=>j.recalculations?.length);
  return originals.every(j=>j.recalculations.some(r=>r.adopted))?'原记录保留 · 补算已并入':'原记录保留 · 已转入补算';
 }
 function queueJobStatus(job){
+ if(job.calendar_adoption){
+  const annual=job.recalculations?.some(link=>link.adopted)?'全年负荷已并入补算':
+   job.status==='passed'?'全年负荷已采用':'全年负荷待复核';
+  return '<span class="tag status-reviewed">'+esc(job.calendar_adoption.label)+'</span><small>'+annual+'</small>';
+ }
  if(job.status==='failed'&&job.error?.startsWith('输入需核查：')&&!job.recalculations?.length)return '输入需核查';
  const links=job.recalculations;
  if(!links?.length)return jobLabels[job.status];
@@ -118,7 +123,11 @@ function queueJobStatus(job){
  return '原始'+jobLabels[job.status]+(adopted?[adopted]:links).map(r=>
   '<small>'+esc(r.step)+' min · '+progress(r)+'</small>').join('');
 }
+function queueFollowupButton(link,classes=''){
+ return `<button class="${classes}" data-queue-followup="${esc(link.batch)}" data-followup-index="${esc(link.index)}">查看 v${esc(link.revision)} 结果</button>`;
+}
 function queueJobActions(batch,job){
+ if(job.step_followup)return `<small>后续版本已按 ${esc(job.step_followup.step_minutes)} min 核验通过</small>${queueFollowupButton(job.step_followup)}`;
  const action=(key,label)=>` <button data-job-action="${key}" data-job-batch="${esc(batch.id)}" data-job-index="${job.idx}">${label}</button>`;
  if(job.status==='cancelled')return action('requeue_cancelled','重新计算此算例');
  if(job.manual_start==='exclusive')
@@ -129,24 +138,70 @@ function queueJobActions(batch,job){
 }
 function executionBatches(){
  if(!S.execution?.batches.length)return '<p class="muted">尚未提交计算。先在方案中生成输入，再准备计算清单。</p>';
- return S.execution.batches.map(b=>{
- const c=b.counts,retryCount=b.jobs.filter(queueJobRetryable).length;
+ return S.execution.batches.map(b=>queueBatchCard(b)).join('');
+}
+function queueRoleLabel(batch){
+ return ({original:'原批次',independent:'独立重跑'})[batch.rerun_role]||'';
+}
+function queueResultLabel(batch){
+ const role=queueRoleLabel(batch);
+ if(!role)return batchResultLinkText(batch);
+ if(hasVerifiedBatchResult(batch))return '查看'+role+'结果';
+ return role+' · '+batchResultLinkText(batch);
+}
+function queueBatchCard(b,grouped=false,showResult=true){
+ const c=b.counts,retryable=b.jobs.filter(queueJobRetryable);
+ const retryCount=retryable.some(job=>!job.step_followup)?retryable.length:0;
+ const includesFollowup=retryCount&&retryable.some(job=>job.step_followup);
  const unfinished=c.pending+c.running;
  const stale=c.running&&!S.execution.worker?.online;
- return `<article class="control" id="batch-${esc(b.id)}"><div class="row"><div><h3>${esc(b.record_name)} · ${esc(outputResolutionLabel(b.output_contract))}</h3><p class="muted">版本 ${esc(b.revision)} · ${b.case_count} 个算例 · ${esc(readableTime(b.created))}</p></div><span class="tag">${stale?'运行状态待核对':!unfinished?(c.review?'计算结束 · 警告待复核':c.failed||c.interrupted?queueFailureLabel(b,retryCount):c.cancelled?'批次结束 · 含取消':'已完成'):b.mode==='pause'?(c.running?'等待当前完成后暂停':'已暂停'):b.mode==='cancel'?'已取消排队项':c.running?'计算中':S.execution?.dispatch_enabled===false?'排队中 · 预览模式':'排队中'}</span></div><details ${queueDetailAttributes(b.id,'storage')}><summary>结果保存位置</summary><p class="muted">结果位置：${esc(b.storage?.label||'工作区结果目录')}<small class="output-path">${esc(b.storage?.path||'')}</small></p></details><p>${esc(batchCountSummary(c))}</p><p class="worker-batch-note">${b.mode==='pause'&&unfinished?'此批次已暂停。启动后台不会自动继续；请选择继续排队项或重试中断项。':''}</p><div class="actions">${c.pending||c.running?`<button data-batch="${b.id}" data-control="${b.mode==='pause'?'resume':'pause'}">${b.mode==='pause'?'继续此批次的排队项':'完成当前后暂停'}</button><button data-batch="${b.id}" data-control="cancel_pending">取消排队项</button>`:''}${retryCount?`<button data-batch="${b.id}" data-control="retry">重试 ${retryCount} 个失败或中断算例并继续此批次</button>`:''}<button data-batch-results="${esc(b.id)}" title="查看负荷、警告和复核结论">查看计算结果</button><button data-ra-batch="${esc(b.id)}" title="检查文件是否齐全，以及可继续进行哪些分析">检查结果文件</button></div><details ${queueDetailAttributes(b.id,'cases')}><summary>查看 ${b.case_count} 个算例</summary><table class="table"><thead><tr><th>地点</th><th>模式 / 时段</th><th>状态</th></tr></thead><tbody>${b.jobs.map(j=>`<tr><td>${esc(j.city)}</td><td>${esc(modes[j.mode])}<small>${j.period.slice(0,2).join('-')} 至 ${j.period.slice(2).join('-')} · ${j.step_minutes} min</small></td><td>${stale&&j.status==='running'?'调度失联，运行状态待核对':queueJobStatus(j)}${queueJobActions(b,j)}${j.status==='running'?` <button data-warmup-batch="${esc(b.id)}" data-warmup-index="${j.idx}">查看预热趋势</button>`:''}${j.error?'<small class="warning">'+esc(j.error)+'</small>':''}</td></tr>`).join('')}</tbody></table></details></article>`;}).join('');
+ const role=queueRoleLabel(b),prefix=role?esc(role)+' · ':'';
+ return `<article class="control" id="batch-${esc(b.id)}"><div class="row"><div>${grouped?`<h4>${prefix}${esc(resultSitePreview([...new Set(b.jobs.map(job=>job.city))]))} · ${esc(outputResolutionLabel(b.output_contract))}</h4>`:`<h3>${prefix}${esc(b.record_name)} · ${esc(outputResolutionLabel(b.output_contract))}</h3>`}<p class="muted">版本 ${esc(b.revision)} · ${b.case_count} 个算例 · ${esc(readableTime(b.created))}</p></div><span class="tag">${stale?'运行状态待核对':!unfinished?(c.review?'计算结束 · 警告待复核':c.failed||c.interrupted?queueFailureLabel(b,retryCount):c.cancelled?'批次结束 · 含取消':'已完成'):b.mode==='pause'?(c.running?'等待当前完成后暂停':'已暂停'):b.mode==='cancel'?'已取消排队项':c.running?'计算中':S.execution?.dispatch_enabled===false?'排队中 · 预览模式':'排队中'}</span></div><details ${queueDetailAttributes(b.id,'storage')}><summary>结果保存位置</summary><p class="muted">结果位置：${esc(b.storage?.label||'工作区结果目录')}<small class="output-path">${esc(b.storage?.path||'')}</small></p></details><p>${esc(batchCountSummary(c))}</p><p class="worker-batch-note">${b.mode==='pause'&&unfinished?'此批次已暂停。启动后台不会自动继续；请选择继续排队项或重试中断项。':''}</p><div class="actions">${c.pending||c.running?`<button data-batch="${b.id}" data-control="${b.mode==='pause'?'resume':'pause'}">${b.mode==='pause'?'继续此批次的排队项':'完成当前后暂停'}</button><button data-batch="${b.id}" data-control="cancel_pending">取消排队项</button>`:''}${retryCount?`<button data-batch="${b.id}" data-control="retry">重试 ${retryCount} 个失败或中断算例并继续此批次${includesFollowup?'（含已有后续结果的原版本）':''}</button>`:''}${showResult?`<button data-batch-results="${esc(b.id)}" title="查看负荷、警告和复核结论">${esc(queueResultLabel(b))}</button>`:''}<button data-ra-batch="${esc(b.id)}" title="检查文件是否齐全，以及可继续进行哪些分析">检查结果文件</button></div><details ${queueDetailAttributes(b.id,'cases')}><summary>查看 ${b.case_count} 个算例</summary><table class="table"><thead><tr><th>地点</th><th>模式 / 时段</th><th>状态</th></tr></thead><tbody>${b.jobs.map(j=>`<tr><td>${esc(j.city)}</td><td>${esc(modes[j.mode])}<small>${j.period.slice(0,2).join('-')} 至 ${j.period.slice(2).join('-')} · ${j.step_minutes} min</small></td><td>${stale&&j.status==='running'?'调度失联，运行状态待核对':queueJobStatus(j)}${queueJobActions(b,j)}${j.attempt&&['running','passed','review','failed'].includes(j.status)?` <button data-warmup-batch="${esc(b.id)}" data-warmup-index="${j.idx}" data-warmup-attempt="${esc(j.attempt)}" data-warmup-failed="${j.status==='failed'}" data-warmup-city="${esc(j.city)}">查看预热趋势</button>`:''}${j.error?'<small class="warning">'+esc(j.calendar_adoption?'原预热核验未通过':j.error)+'</small>':''}</td></tr>`).join('')}</tbody></table></details></article>`;
+}
+function submissionReceiptView(receipt){
+ if(!receipt)return '';
+ return `<section class="section budget-page" id="submission-receipt" tabindex="-1">
+ <header class="budget-page-head"><div><h2>${esc(receipt.title)}</h2><p>${esc(receipt.name)} · v${esc(receipt.revision)}</p></div>
+ <a href="?${esc(receipt.query)}">${receipt.reused?'查看原批次':'查看新批次'}</a></header>
+ ${receipt.dispatch?`<p class="${receipt.warning?'warning':'muted'}">${esc(receipt.dispatch)}</p>`:''}
+ <small class="muted">批次编号 ${esc(receipt.id)}</small></section>`;
+}
+function recordSubmissionReceipt(plan,result){
+ const reused=result.reused_submission,startup=result.startup;
+ const disabled=startup?.error_code==='execution_disabled'||(!startup&&S.execution?.dispatch_enabled===false);
+ const warning=!disabled&&startup?.ready===false;
+ const dispatch=disabled?'核对时计算派发已关闭。启用派发后，队列才会启动待算项。':
+  warning?'计算后台启动失败，请在计算队列查看启动诊断。':
+  startup?.ready?'提交时计算后台已就绪。':'';
+ const title=reused?'这份预算已登记':'已新建计算批次';
+ const query=new URLSearchParams({panel:'budget',review:plan.id,record:plan.record_id,revision:plan.revision,sha:plan.plan_sha256}).toString();
+ S.submissionReceipt={title,dispatch,warning,reused,query,id:result.id,name:plan.record_name,revision:plan.revision};
+ budgetReads.clear();S.changedSubmitBudget=null;
+ invalidateWorkflowAfterSubmission(plan.record_id,plan.revision,result.id);S.executionReview=null;
+ notice(title+'。'+dispatch,warning?'warning':'status');
 }
 function executionReview(){
- const p=S.executionReview;if(!p)return '';
- return `<section class="section" id="execution-review"><div class="row"><h2>${p.existing_batch?'已提交的计算清单':'提交前的计算清单'}</h2>${designQueueBack()}</div><p><strong>${esc(p.record_name)}${p.output_contract==='daily_sensible_reference_v1'?' · 逐日参考':''}</strong> · 版本 ${esc(p.revision)} · ${p.case_count} 个算例</p>${p.preparation_reused?`<p class="well">${p.existing_batch?'此清单已经提交，已找到原批次。原批次的暂停或完成状态保持不变。':'已核对并恢复原清单，无需重复准备。'}</p>`:''}<p class="muted">输入与方案版本已冻结。提交后按工作区统一预算运行；只复用输入、程序及结果文件全部核对通过的已完成算例。</p>${caseListView('review')}${outputResolutionSummary(p)}<p>${p.output_contract==='daily_sensible_reference_v1'?'保存逐日显热冷热需求 CSV、月度与全年汇总、运行日志和核验依据。待复核结果不会自动列为可用参考。':'按上方保存频率输出明细，并保留月度与整个时段汇总、运行日志和核验依据。自然室温单独汇总。短时段结果不会标成全年结果。'}</p><div class="actions">${p.existing_batch?`<button class="primary" data-prepared-batch="${esc(p.existing_batch.id)}">查看原批次</button><button data-action="prepare-independent">另备独立清单（不计算）</button>`:`<button data-action="submit-execution" class="primary">提交这 ${p.case_count} 个算例并开始计算</button>`}<button data-action="discard-execution-review">收起清单</button></div></section>`;
+ const p=S.executionReview;if(!p)return S.foldedBudget?foldedBudgetView(S.foldedBudget):submissionReceiptView(S.submissionReceipt);
+ const heading=p.existing_batch?'已提交的计算清单':'计算预算与提交确认';
+ const steps=[...new Set(p.cases.map(c=>c.step_minutes))];
+ const periods=[...new Set(p.cases.map(c=>resultPeriodTitle(c.period)))];
+ const scope=[`v${p.revision}`,`${p.case_count} 个算例`,periods.length===1?periods[0]:`${periods.length} 个时段`,steps.join(' / ')+' min',outputResolutionLabel(p.output_contract)];
+ return `<section class="section budget-page" id="execution-review">
+ <header class="budget-reading-bar"><h2>${heading}</h2><div class="actions">${designQueueBack()}<button type="button" data-action="discard-execution-review">收起清单</button></div></header>
+ <div class="budget-page-head"><div><h3>${esc(p.record_name)}</h3><p>${esc(scope.join(' · '))}</p></div></div>
+ ${calculationBudgetView(p)}
+ <details class="budget-fold" ${queueDetailAttributes(p.id,'inputs')}><summary>冻结的算例与输出设置</summary>
+ ${caseListView('review')}${outputResolutionSummary(p)}
+ <p class="muted">${p.output_contract==='daily_sensible_reference_v1'?'保存逐日显热冷热需求 CSV、月度与全年汇总、运行日志和核验依据。待复核结果须先完成复核。':'保存所选频率的明细、月度与整个时段汇总、运行日志和核验依据。自然室温单独汇总。'}</p></details></section>`;
 }
 function executionResults(){
  const d=S.executionResults;if(!d)return '';
- if(!d.validation&&d.dataset_sha256)return batchResultsView();
- return `<section class="section" id="execution-results"><div class="row"><h2>${esc(d.record_name)} · 本批结果</h2><div class="actions"><button data-action="close-execution-results">关闭结果</button><a target="_blank" rel="noopener" href="${d.validation?'/api/execution/validation':'/api/execution/'+d.id+'/results'}">完整汇总与核验 JSON ↗</a></div></div><p class="muted">绑定版本 ${esc(d.revision)}。负荷为所选时段的显热冷热需求，单位 kWh；自然室温不填负荷。待复核结果单独标记。</p>${d.results.length?`<p class="muted scroll-hint">窄屏可左右滑动查看完整结果。</p><div class="table-wrap" tabindex="0" aria-label="计算结果，可横向滚动"><table class="table result-grid"><thead><tr><th>地点 / 模式</th><th>天数 / 核验</th><th>供暖</th><th>制冷</th><th>合计</th><th>室温极值 / °C</th></tr></thead><tbody>${d.results.map(r=>`<tr><td>${esc(r.city)}<small>${modes[r.mode]}</small>${r.validation_label?'<small>'+esc(sampleLabel(r.validation_label))+'</small>':''}</td><td>${r.days} 天<small>${r.period.slice(0,2).join('-')} 至 ${r.period.slice(2).join('-')} · ${r.step_minutes} min</small><small>${jobLabels[r.status]}</small></td>${['heating','cooling','total'].map(k=>`<td class="num">${r.loads?format(r.loads[k+'_kWh'],3):'—'}</td>`).join('')}<td>${format(r.temperature_extrema.min_C,2)} ～ ${format(r.temperature_extrema.max_C,2)}</td></tr>`).join('')}</tbody></table></div>${d.results.filter(r=>r.pending_warnings.length).map(r=>`<p class="warning">${esc(r.city)}：${esc(r.pending_warnings.join('；'))}</p>`).join('')}<details><summary>房间温度与分月明细</summary><pre>${esc(JSON.stringify(d.results.map(r=>({city:r.city,mode:r.mode,monthly:r.monthly,temperatures:r.temperatures})),null,2))}</pre></details>`:'<p class="muted">本批尚无已完成结果。失败与中断信息保留在算例列表中。</p>'}</section>`;
+ if(d.dataset_sha256)return batchResultsView();
+ return `<section class="section" id="execution-results"><div class="row"><h2>${esc(d.record_name)} · 本批结果</h2><div class="actions"><button data-action="close-execution-results">关闭结果</button><a target="_blank" rel="noopener" href="${'/api/execution/'+d.id+'/results'}">完整汇总与核验 JSON ↗</a></div></div><p class="muted">绑定版本 ${esc(d.revision)}。负荷为所选时段的显热冷热需求，单位 kWh；自然室温不填负荷。待复核结果单独标记。</p>${d.results.length?`<p class="muted scroll-hint">窄屏可左右滑动查看完整结果。</p><div class="table-wrap" tabindex="0" aria-label="计算结果，可横向滚动"><table class="table result-grid"><thead><tr><th>地点 / 模式</th><th>天数 / 核验</th><th>供暖</th><th>制冷</th><th>合计</th><th>室温极值 / °C</th></tr></thead><tbody>${d.results.map(r=>`<tr><td>${esc(r.city)}<small>${modes[r.mode]}</small></td><td>${r.days} 天<small>${r.period.slice(0,2).join('-')} 至 ${r.period.slice(2).join('-')} · ${r.step_minutes} min</small><small>${jobLabels[r.status]}</small></td>${['heating','cooling','total'].map(k=>`<td class="num">${r.loads?format(r.loads[k+'_kWh'],3):'—'}</td>`).join('')}<td>${format(r.temperature_extrema.min_C,2)} ～ ${format(r.temperature_extrema.max_C,2)}</td></tr>`).join('')}</tbody></table></div>${d.results.filter(r=>r.pending_warnings.length).map(r=>`<p class="warning">${esc(r.city)}：${esc(r.pending_warnings.join('；'))}</p>`).join('')}<details><summary>房间温度与分月明细</summary><pre>${esc(JSON.stringify(d.results.map(r=>({city:r.city,mode:r.mode,monthly:r.monthly,temperatures:r.temperatures})),null,2))}</pre></details>`:'<p class="muted">本批尚无已完成结果。失败与中断信息保留在算例列表中。</p>'}</section>`;
 }
 function executionView(){
  const e=S.execution;if(!e)return '<p>正在读取队列…</p>';const p=S.resourceDraft||e.resources;
- return `<section class="section"><div class="row"><h1>计算队列与设备投入</h1><div class="actions">${S.executionReview?'':designQueueBack()}<button data-action="refresh-execution">刷新</button></div></div><div id="execution-status">${executionStatus()}</div><div class="grid2"><label class="field">设备投入<select id="resource-profile">${options([['light','轻量 · 最多 1 路，保留 3 GiB'],['balanced','平衡 · 最多 4 路，保留 2 GiB'],['high','集中计算 · 最多 8 路，保留 2 GiB'],['custom','自定义']],p.profile)}</select></label><label class="field">并行上限<input id="resource-parallel" type="number" min="1" max="8" step="1" value="${p.max_parallel}"></label><label class="field">保留内存 / GiB<input id="resource-memory" type="number" min="1" max="64" value="${p.reserve_gib}" step="0.5"></label><label class="field">保留磁盘 / GiB<input id="resource-disk" type="number" min="2" max="1000" value="${p.disk_reserve_gib}" step="1"></label></div>${resourceCpuSettings(p)}<p id="resource-edit-status" class="muted">${esc(resourceEditStatus())}</p><div class="row"><p class="muted">手动修改数值会自动切换到自定义，点击“应用设备投入”后生效。设置对本工作区所有批次共同生效。提高上限后，有资源余量才新增进程；降低上限会等当前算例完成。${S.execution.shared_dispatch?.enabled?'同组计算共用上限，未登记的引擎仍会阻止新增派发。':'其他平台的计算运行时，本工作区暂停派发。'}</p><button data-action="save-resources" class="primary">应用设备投入</button></div>${sharedLimitSettings(S.execution)}${outputStorageSummary()}</section>${executionReview()}${executionResults()}<section class="section"><div class="row"><h2>批次与进度</h2><button data-action="validation-results">查看本阶段验收样本</button></div><div id="execution-batches">${executionBatches()}</div></section>`;
+ return `<section class="section queue-monitor"><div class="row"><h1>计算队列与设备投入</h1><div class="actions">${S.executionReview?'':designQueueBack()}<button data-action="refresh-execution">刷新</button></div></div><div id="execution-status">${executionStatus()}</div><details class="queue-settings" ${queueDetailAttributes('workspace','resources')}><summary>设备投入与结果保存位置</summary><div class="grid2"><label class="field">设备投入<select id="resource-profile">${options([['light','轻量 · 最多 1 路，保留 3 GiB'],['balanced','平衡 · 最多 4 路，保留 2 GiB'],['high','集中计算 · 最多 8 路，保留 2 GiB'],['custom','自定义']],p.profile)}</select></label><label class="field">并行上限<input id="resource-parallel" type="number" min="1" max="8" step="1" value="${p.max_parallel}"></label><label class="field">保留内存 / GiB<input id="resource-memory" type="number" min="1" max="64" value="${p.reserve_gib}" step="0.5"></label><label class="field">保留磁盘 / GiB<input id="resource-disk" type="number" min="2" max="1000" value="${p.disk_reserve_gib}" step="1"></label></div>${resourceCpuSettings(p)}<p id="resource-edit-status" class="muted">${esc(resourceEditStatus())}</p><div class="row"><p class="muted">手动修改数值会自动切换到自定义，点击“应用设备投入”后生效。设置对本工作区所有批次共同生效。提高上限后，有资源余量才新增进程；降低上限会等当前算例完成。${S.execution.shared_dispatch?.enabled?'同组计算共用上限，未登记的引擎仍会阻止新增派发。':'其他平台的计算运行时，本工作区暂停派发。'}</p><button data-action="save-resources" class="primary">应用设备投入</button></div>${sharedLimitSettings(S.execution)}${outputStorageSummary()}</details></section>${executionReview()}${executionResults()}<section class="section queue-list-section"><div class="row"><h2>批次与进度</h2></div><div id="execution-batches">${executionBatches()}</div></section>`;
 }
 function confirmExclusiveStart(batch,job){
  const dialog=document.createElement('dialog');
@@ -186,9 +241,42 @@ async function executionAction(button){
  if(button.dataset.batchResults){await loadBatchResults(button.dataset.batchResults,true);return true;}
  switch(button.dataset.action){
  case 'prepare-execution':if(!S.generated||S.dirty)throw new Error('请先保存方案并生成对应版本的模型输入。');await openPreparedInput(S.generated.id);return true;
- case 'submit-execution':{const p=S.executionReview;if(!p)throw new Error('请先准备计算清单。');if(p.existing_batch)throw new Error('此清单已经提交，请查看原批次。');const budget=S.calculationBudget;if(!budget||budget.id!==p.id||budget.plan_sha256!==p.plan_sha256||!budget.storage?.destination)throw Error('请先核对预算与结果保存位置。');const result=await api('/api/execution/submit',{review_id:p.id,plan_sha256:p.plan_sha256,destination:budget.storage.destination});invalidateWorkflowAfterSubmission(p.record_id,p.revision,result.id);S.executionReview=null;await loadExecution();notice(result.startup&&!result.startup.ready?'算例已登记，但后台未启动成功。请到计算队列查看启动诊断；不要重复提交。':result.reused_submission?'此清单已提交过，原批次及其队列状态保持不变。':'已提交后台队列；可以关闭页面，之后回来查看进度。',result.startup&&!result.startup.ready?'warning':'status');return true;}
+ case 'submit-execution':{
+  const p=S.executionReview,budget=S.calculationBudget;
+  if(!p||p.existing_batch||!budget?.storage?.destination||budget.id!==p.id||budget.plan_sha256!==p.plan_sha256)
+   throw Error('请先核对待提交清单与结果保存位置。');
+  button.textContent='正在复核提交依据…';button.disabled=true;
+  try{
+   await refreshCalculationBudget();
+   if(S.executionReview!==p)return true;
+   const latest=S.calculationBudget;
+   if(!latest)return true;
+   let result;
+   if(Object.keys(latest.existing_counts||{}).length){
+    await loadExecution();
+    const batch=S.execution.batches.find(b=>b.review===p.id);
+    if(!batch)throw Error('清单已有提交记录，请刷新队列。');
+    result={id:batch.id,reused_submission:true};
+   }else if(budgetDecisionKey(latest)!==budgetDecisionKey(budget)){
+    S.changedSubmitBudget=latest;return true;
+   }else{
+    result=await api('/api/execution/submit',{review_id:p.id,plan_sha256:p.plan_sha256,destination:latest.storage.destination});
+   }
+   recordSubmissionReceipt(p,result);
+   // A queue refresh can fail after registration has already succeeded.
+   try{await loadExecution();}catch(error){notice('批次已登记，队列暂未刷新。可用回执中的批次入口重新查看。','warning');}
+   requestAnimationFrame(()=>document.getElementById('submission-receipt')?.focus());
+  }finally{if(button.isConnected){button.disabled=false;button.textContent='确认提交到队列';}}
+  return true;
+ }
  case 'prepare-independent':{const p=S.executionReview;if(!p?.existing_batch)throw new Error('请先打开原批次的计算清单。');await openPreparedInput(p.bundle_id,p.existing_batch.id,{id:p.record_id,revision:p.revision},p.output_contract);return true;}
- case 'discard-execution-review':{const p=S.executionReview;S.executionReview=null;notice(p?.output_contract==='daily_sensible_reference_v1'?'已收起，清单和批次状态保持。可从“工况 → 准备逐日参考”重新打开。':'已收起，清单仍保留；可从本版本的计算安排重新打开。');return true;}
+ case 'discard-execution-review':foldPendingBudget();return true;
+ case 'reopen-budget':{
+  const p=S.foldedBudget;if(!p)return true;
+  const params=new URLSearchParams({panel:'budget',record:p.record_id,revision:p.revision,review:p.id,sha:p.plan_sha256});
+  if(S.budgetDailyRecordSha)params.set('daily',S.budgetDailyRecordSha);
+  await openPanelDestination(params);return true;
+ }
  case 'save-shared-limit': {
   const input=document.getElementById('shared-limit');
   const expected=Number(input.dataset.expected), requested=input.valueAsNumber;
@@ -211,8 +299,7 @@ async function executionAction(button){
  case 'save-resources':await api('/api/execution/resources',S.resourceDraft);S.resourcesDirty=false;await loadExecution();notice(resourceEditStatus()+'运行中的算例继续完成。');return true;
  case 'close-execution-results':S.executionResults=null;resetBatchResults();return true;
  case 'wake-execution':{const r=await api('/api/execution/wake',{});await loadExecution();notice(r.ready?'后台已确认运行。已暂停批次请点击“继续此批次”，中断项请重试。':r.error||'后台启动未完成，请查看诊断。',r.ready?'status':'error');return true;}
- case 'validation-results':resetBatchResults();S.executionResults=await api('/api/execution/validation');return true;
- case 'refresh-execution':await loadExecution();if(S.executionResults){if(S.executionResults.validation)S.executionResults=await api('/api/execution/validation');else await loadBatchResults(S.executionResults.id);}return true;
+ case 'refresh-execution':await loadExecution();if(S.executionResults)await loadBatchResults(S.executionResults.id);return true;
  }
  return false;
 }

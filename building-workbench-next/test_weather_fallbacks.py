@@ -33,6 +33,29 @@ class FallbackTests(unittest.TestCase):
         self.assertEqual(len(wd.weather_fetch.alternatives()['unavailable']),2)
         self.assertTrue(any(r['timezone']!=r['original_timezone'] for r in self.alts))
 
+    def test_revised_sources_keep_legacy_ids_and_offer_only_current(self):
+        manifest=wd.weather_fetch.alternatives()
+        legacy=manifest['legacy_weather']
+        current={r['original_id']:r for r in manifest['weather']}
+        self.assertTrue(legacy)
+        self.assertEqual(len(legacy),len({r['id'] for r in legacy}))
+        lookup={r['id']:r for r in wd.weather_fetch.sources()}
+        for old in legacy:
+            self.assertEqual(lookup[old['id']],old)
+            new=current.get(old['original_id'])
+            if new is None:
+                self.assertTrue(any(r['original_id']==old['original_id'] for r in manifest['unavailable']))
+                continue
+            self.assertNotEqual(new['id'],old['id'])
+            self.assertNotEqual(new['epw_filename'],old['epw_filename'])
+            self.assertNotEqual(new['epw_sha256'],old['epw_sha256'])
+            self.assertEqual(new['previous_alternative_id'],old['id'])
+            self.assertEqual(new['original_epw_sha256'],old['original_epw_sha256'])
+        parent=self.failed_parent()
+        preview=wd.fallback_preview(self.root,parent['id'])
+        self.assertEqual([r['alternative']['id'] for r in preview['rows']],
+                         [current[i]['id'] for i in self.ids])
+
     def test_preview_is_readonly_and_excludes_success(self):
         parent=self.failed_parent();parent['items'][0]['state']='ready';wd.save(self.root,parent)
         before={p:p.read_bytes() for p in self.root.rglob('*') if p.is_file()}

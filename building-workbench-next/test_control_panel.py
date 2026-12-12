@@ -14,6 +14,52 @@ from server import make_server
 
 
 class ControlPanelTests(unittest.TestCase):
+    def test_request_origin_and_acknowledgement_follow_the_exact_occurrence(self):
+        from control_panel import panel_rows
+        from foundation import digest
+        w=self.create()
+        panel=self.srv.panel
+        route='/api/comparison-map-preview'
+        fields=dict(id='comparison_abc')
+        key=digest([route,fields])
+        origin=dict(fields,subject='一月对照')
+        panel.notice(key,'预览失败',route,http_status=500,origin=origin)
+        rows=panel_rows(w.snapshot())
+        row=rows['requests'][0]
+        self.assertEqual(row.target,dict(panel='compare',comparison=fields['id']))
+        self.assertIn('一月对照',row.detail)
+        self.assertEqual(rows['alerts'][0].target,row.target)
+        ack='notice-read/'+'/'.join(row.acknowledgement)
+        with self.assertRaises(HTTPError) as denied:
+            urlopen(Request(w.url+'/api/control-panel/'+ack,data=b'{}'))
+        self.assertEqual(denied.exception.code,403)
+        self.assertTrue(w.command(ack,panel.instance)['seen'])
+        self.assertTrue(read_json(panel.notice_path)[key]['seen'])
+        after=panel_rows(w.snapshot())
+        self.assertFalse(after['alerts'])
+        self.assertIsNone(after['requests'][0].acknowledgement)
+        panel.notice(key,'再次失败',route,http_status=500,origin=origin)
+        with self.assertRaisesRegex(ValueError,'已更新'):w.command(ack,panel.instance)
+        self.assertEqual(len(panel_rows(w.snapshot())['alerts']),1)
+
+    def test_response_write_disconnect_does_not_record_a_service_failure(self):
+        from unittest.mock import Mock
+        w=self.create()
+        panel=self.srv.panel
+        handler=object.__new__(self.srv.RequestHandlerClass)
+        handler.path='/api/capabilities'
+        handler.panel_issue_key='a'*64
+        handler.panel_trace='b'*32
+        handler.panel_origin=dict(id='a',revision=1)
+        handler.send_headers=Mock()
+        handler.wfile=Mock()
+        handler.wfile.write.side_effect=ConnectionAbortedError()
+        handler.send(200,{'supported':True})
+        self.assertTrue(handler.close_connection)
+        self.assertFalse(panel.notices)
+        handler.send(500,dict(error='真实错误',error_code='server_error'))
+        self.assertEqual(panel.notices['a'*64]['message'],'真实错误')
+
     def test_paused_queue_and_prepared_budgets_have_distinct_actions(self):
         from control_panel import compute_status,panel_rows
         state=dict(worker={'online':True},pending=11,paused_pending=11,

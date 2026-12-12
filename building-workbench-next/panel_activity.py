@@ -237,7 +237,7 @@ class HostActivity:
         return data
 
 
-def activity_caption(data, state):
+def activity_caption(data, state, *, include_memory=True):
     rows = data.get('processes')
     available, reserve = data.get('available'), data.get('reserve')
     if rows is None:
@@ -245,13 +245,14 @@ def activity_caption(data, state):
     else:
         counts = ' · '.join(f'{label} {sum(r["owner"] == owner for r in rows)}' for owner,label in
                             [('local','本端'),('other','其他工作台'),('unknown','来源未确认')])
-    memory = '可用内存未知' if available is None else f'可用内存 {available:.2f} GiB'
+    memory = '可用物理内存未知' if available is None else f'可用物理内存 {available:.2f} GiB'
     warning = ''
     if available is not None and reserve is not None and available < reserve:
-        warning = f'低于本端预留 {reserve:g} GiB'
-    elif (state.get('phase') == 'online' and state.get('worker',{}).get('online')
+        warning = f'{memory}，低于本端预留 {reserve:g} GiB。此时不能派发新的计算任务。'
+        memory = ''
+    if (state.get('phase') == 'online' and state.get('worker',{}).get('online')
           and (state.get('pending') or 0) > (state.get('paused_pending') or 0)):
         reason = (state.get('dispatch_wait') or {}).get('reason','')
         if 'EnergyPlus' in reason or '内存' in reason:
-            warning = '本端正等待派发'
-    return ' · '.join(filter(None,('整机 EnergyPlus',counts,memory,warning))), bool(warning)
+            warning = ' '.join(filter(None,(warning,'本端有任务等待派发，原因见队列状态。')))
+    return ' · '.join(filter(None,('整机 EnergyPlus',counts,memory if include_memory else ''))), warning

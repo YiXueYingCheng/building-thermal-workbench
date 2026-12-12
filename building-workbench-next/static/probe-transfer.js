@@ -54,7 +54,7 @@ function openProbeTransfer(m){
    return '<label><input type="checkbox" data-transfer-wall="'+i+'" checked><span><strong>'+esc(wall)+'</strong> '+esc(labels.join('、'))+'</span></label>';
  }).join('');
  const body='<div class="probe-transfer-body"><label class="field">目标方案<select data-transfer-target><option value="">请选择</option>'+groups+'</select></label>'+
-   '<fieldset class="transfer-wall-list"><legend>要一起保存的墙面测点</legend>'+wallOptions+'</fieldset>'+
+   '<fieldset class="transfer-wall-list"><legend>要一起保存的表面测点</legend>'+wallOptions+'</fieldset>'+
    '<div data-transfer-status role="status"></div></div>';
  d.innerHTML='<header class="viewer-head"><div><h2 id="probe-transfer-name">将测点用于对照方案</h2><p>'+esc(m.name)+'</p></div><button data-transfer-close>关闭</button></header>'+body;
  document.body.append(d);d.showModal();
@@ -64,9 +64,9 @@ function openProbeTransfer(m){
  async function preview(){
    const seq=++state.seq,choice=choices[Number(target.value)];
    const selected=boxes.filter(b=>b.checked).map(b=>walls[Number(b.dataset.transferWall)]);
-   if(!selected.length){status.textContent='请勾选要复用测点的墙面。';return;}
-   if(target.value===''){status.textContent=choices.length?'选择后核对墙号、房间和材料层。':'当前工作区没有同建筑的其他方案。';return;}
-   status.textContent='正在核对两侧的墙、房间和材料版本…';
+   if(!selected.length){status.textContent='请勾选要复用测点的表面。';return;}
+   if(target.value===''){status.textContent=choices.length?'选择后核对表面编号、房间和材料层。':'当前工作区没有同建筑的其他方案。';return;}
+   status.textContent='正在核对两侧的表面、房间和材料版本…';
    const payload={...request,walls:selected,target:{id:choice.id,revision:choice.revision}};
    try{
      const p=await api('/api/probe-transfer',{...payload,action:'preview'});
@@ -78,7 +78,7 @@ function openProbeTransfer(m){
        notes.push('两侧求解步长分别为 '+stepSource+' 和 '+p.step+' 分钟。');
      status.innerHTML=p.walls.map(row=>probeTransferWallPreview(row,p.step)).join('')+
        (notes.length?'<p class="probe-hint">'+esc(notes.join(' '))+'</p>':'')+
-       (p.changed?'<p>'+usable+' 面墙的可用测点将一起保存。已保存的比较仍指向原版本。</p><button data-transfer-apply class="primary">'+(p.clone?'另存为一份独立对照方案':'保存为一个目标新版本')+'</button>':
+       (p.changed?'<p>'+usable+' 个表面的可用测点将一起保存。已保存的比较仍指向原版本。</p><button data-transfer-apply class="primary">'+(p.clone?'另存为一份独立对照方案':'保存为一个目标新版本')+'</button>':
        '<p>'+(!usable?'本次没有可带入的测点。':'目标版本已有全部可复用测点。')+'</p>')+
        '<button data-transfer-refresh>重新核对</button>';
      status.querySelector('[data-transfer-refresh]').onclick=preview;

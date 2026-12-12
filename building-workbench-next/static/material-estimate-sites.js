@@ -1,7 +1,7 @@
 'use strict';
 
 function estimateSitesState(d,month){
- const scope=estimateScope(d.dataset_sha256);
+ const scope=estimateScope(estimateSettingsKey(d));
  scope.overviews??={};
  return scope.overviews[month?.month??0]??={open:false,scroll:0};
 }
@@ -51,15 +51,15 @@ function estimateOverviewContext(box){
 function fillEstimateOverview(box,d,month){
  const body=box.querySelector('[data-estimate-body]');
  const cell=v=>Number.isFinite(v)?format(v,2):'—';
- const scope=estimateScope(d.dataset_sha256);
+ const scope=estimateScope(estimateSettingsKey(d));
  if(!body.firstElementChild){
   const period=month?[month.month,1,month.month,month.days]:d.period;
   body.innerHTML=`<p>${esc(monthPeriodText(period))} · 按地点等权计算均值，节电和减排各自只计入有估算值的地点。负值表示用电或排放增加。</p>
   <fieldset class="estimate-carbon"><legend>多地点共用的电热泵效率</legend><div class="estimate-fields">${estimateEquipmentFields(scope.shared,'data-estimate-shared')}</div></fieldset>
-  <div class="table-scroll"><table class="table"><thead><tr><th>配对口径</th><th class="num">配对地点</th><th class="num">平均节电 / kWh</th><th>节电样本</th><th class="num">平均运行减排 / kg CO₂</th><th>减排样本</th></tr></thead><tbody data-estimate-means></tbody></table></div>
+  <div class="table-scroll"><table class="table"><caption>各地点平均估算</caption><thead><tr><th>配对口径</th><th class="num">配对地点</th><th class="num">平均节电 / kWh</th><th>节电样本</th><th class="num">平均运行减排 / kg CO₂</th><th>减排样本</th></tr></thead><tbody data-estimate-means></tbody></table></div>
+  <div class="actions estimate-actions"><button class="primary" type="button" data-estimate-map-launch>绘制估算地图</button><button type="button" data-estimate-sites-export>导出全部地点估算 CSV</button></div>
   <p class="muted">选择地点可填写该地电力因子或单独设置设备效率。</p>
-  <div class="table-scroll estimate-site-scroll" tabindex="0" aria-label="各地点估算明细"><table class="table"><thead><tr><th>地点</th><th>配对口径</th><th>参考 / 研究步长（min）</th><th class="num">节电 / kWh</th><th class="num">运行减排 / kg CO₂</th><th>说明</th></tr></thead><tbody data-estimate-sites></tbody></table></div>
-  <div class="actions"><button type="button" data-estimate-map-launch>绘制估算地图</button><button type="button" data-estimate-sites-export>导出全部地点估算 CSV</button></div>`;
+  <div class="table-scroll estimate-site-scroll" tabindex="0" aria-label="各地点估算明细"><table class="table"><thead><tr><th>地点</th><th>配对口径</th><th>参考 / 研究步长（min）</th><th class="num">节电 / kWh</th><th class="num">运行减排 / kg CO₂</th><th>说明</th></tr></thead><tbody data-estimate-sites></tbody></table></div>`;
  }
  for(const field of body.querySelectorAll('[data-estimate-shared]')){
   const value=scope.shared[field.dataset.estimateShared]??'';
@@ -110,7 +110,7 @@ document.addEventListener('toggle',event=>{
   fillEstimateOverview(box,d,month);
   box.querySelector('.estimate-site-scroll').scrollTop=state.scroll;
  }
- saveEstimateScope(d.dataset_sha256);
+ saveEstimateScope(estimateSettingsKey(d));
 },true);
 document.addEventListener('scroll',event=>{
  if(!event.target.matches?.('.estimate-site-scroll'))return;
@@ -129,9 +129,9 @@ document.addEventListener('input',event=>{
  if(!input.matches('[data-estimate-shared]'))return;
  const ctx=estimateOverviewContext(input.closest('[data-estimate-overview]'));
  if(!ctx)return;
- const scope=estimateScope(ctx.d.dataset_sha256);
+ const scope=estimateScope(estimateSettingsKey(ctx.d));
  scope.shared[input.dataset.estimateShared]=input.value;
- saveEstimateScope(ctx.d.dataset_sha256);
+ saveEstimateScope(estimateSettingsKey(ctx.d));
  for(const box of document.querySelectorAll('.material-estimate')){
   const detail=estimateContext(box);
   if(!detail||detail.local.useLocal)continue;

@@ -19,7 +19,8 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 def fetch(ident, output):
-    entries = json.loads((ROOT/'sources.json').read_text(encoding='utf-8'))['weather']
+    catalog = json.loads((ROOT/'sources.json').read_text(encoding='utf-8'))
+    entries = catalog['weather'] + catalog.get('legacy_weather', [])
     row = next((r for r in entries if r['id'] == ident), None)
     if row is None:
         raise ValueError('气象编号未登记，请用 --list 查看。')
@@ -35,7 +36,12 @@ def fetch(ident, output):
         if sha(target.read_bytes()) != row['epw_sha256']:
             raise ValueError('目标目录已有同名但内容不同的文件，已保留；请另选目录。')
         return dict(id=ident, path=str(target), sha256=row['epw_sha256'], reused=True)
-    with urllib.request.urlopen(row['source_url'], timeout=45) as response:
+    request = urllib.request.Request(row['source_url'])
+    timeout = 45
+    if parsed.hostname == 're.jrc.ec.europa.eu':
+        request.add_header('User-Agent', 'BuildingThermalWorkbench/WeatherDownload')
+        timeout = 100
+    with urllib.request.urlopen(request, timeout=timeout) as response:
         final = urllib.parse.urlsplit(response.url)
         if final.scheme != 'https' or final.hostname not in HOSTS:
             raise ValueError('来源重定向到了未登记站点。')

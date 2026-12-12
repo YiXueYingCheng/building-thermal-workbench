@@ -40,14 +40,20 @@ async function openStackResponse(batch,index){
    const items=v.inventory.stack_selections||[];
    if(!items.length){box.textContent='这个结果没有已保存的分层测点。';return;}
    v.slot=0;v.date=stackDates(v.inventory.period)[0][0];v.pos=0;
+   v.pinKey='stack-pin:'+JSON.stringify([batch,index,v.inventory.view_token]);
+   const scope=responsePin(v.pinKey)?.scope;
+   if(scope){
+     const slot=items.findIndex(s=>s.wall===scope.wall&&s.layer===scope.layer);
+     if(slot>=0&&stackDates(v.inventory.period).some(([day])=>day===scope.date)){v.slot=slot;v.date=scope.date;}
+   }
    box.innerHTML='<div class="actions"><label>墙与层 <select data-stack-point>'+options(items.map((s,i)=>[i,s.wall+' · 第 '+s.layer+' 层 · '+s.name+' v'+s.revision]))+
-     '</select></label><button data-stack-result-wall>从平面图选墙</button><label>日期 <select data-stack-date>'+options(stackDates(v.inventory.period),v.date)+'</select></label></div><div data-stack-plot aria-live="polite"></div>';
+     '</select></label><button data-stack-result-wall>从平面图选墙</button><label>日期 <select data-stack-date>'+options(stackDates(v.inventory.period),v.date)+'</select></label></div><div data-stack-plot></div>';
    await loadStackDay(v);
  }catch(error){if(v===stackView)box.innerHTML='<p role="alert">'+esc(error.message)+'</p><button data-stack-reopen>重试</button>';}
 }
 async function loadStackDay(v){
  const seq=++v.seq,box=responseDialog().querySelector('[data-stack-plot]'),s=v.inventory.stack_selections[v.slot];
- v.data=null;box.textContent='正在读取所选日期…';
+ v.data=null;v.tracking=null;box.textContent='正在读取所选日期…';
  const req={batch:v.batch,index:v.index,wall:s.wall,layer:s.layer,date:v.date};
  try{
    const data=await stackDays.read(JSON.stringify([v.inventory.view_token,req]),()=>api('/api/material-response',req));
@@ -83,10 +89,12 @@ function plotStackDay(v,box){
  graphic+=label(850,252,'24:00');
  box.innerHTML='<p>'+esc(v.data.city)+' · '+esc(s.wall)+' · '+esc(s.name)+' · 每 '+v.data.step_minutes+' 分钟'+
    (s.feedback?' · 热阻反馈作用于第 '+s.control_layer+' 层 '+esc(s.control_name):'')+'</p>'+
-   '<div data-switch-host></div><p class="stack-legend"><span>靠室外侧层界面</span><span>靠室内侧层界面</span></p>'+
+   '<div data-switch-host></div><div class="spectral-time-head"><label for="stack-time-slider">查看时刻 <output data-stack-time></output></label>'+responseTrackingControl()+'</div>'+
+   '<input id="stack-time-slider" aria-label="查看时刻" type="range" data-stack-slider min="0" max="'+(length-1)+'" step="1"><small data-tracking-hint></small>'+
+   '<p class="stack-legend"><span>靠室外侧层界面 <b data-stack-outer></b></span><span>靠室内侧层界面 <b data-stack-inner></b></span></p>'+
    '<svg data-stack-chart viewBox="0 0 910 260" role="img" aria-label="光学组、热阻状态和两侧温度的同步时间曲线">'+graphic+
    '<line data-stack-cursor y1="3" y2="236" stroke="#37474c" stroke-dasharray="3 3"/></svg>'+
-   '<label>查看时刻 <input type="range" data-stack-slider min="0" max="'+(length-1)+'" step="1"></label><p data-stack-readout></p>'+responseExportBar(v.data.step_minutes,v.exportStep);
+   '<p data-stack-readout></p>'+responseExportBar(v.data.step_minutes,v.exportStep);
  const data=v.data;
  const ref={batch:v.batch,index:v.index,sha256:data.summary_sha256};
  mountWallSwitches(v,box.querySelector('[data-switch-host]'),s.feedback||s.switched?[{ref,token:data.view_token,label:data.city}]:[],s.wall,s.layer,
@@ -102,11 +110,8 @@ function plotStackDay(v,box){
    void verifiedResponseDownload(e.currentTarget,async()=>(await api('/api/result-timeline/inventory?'+new URLSearchParams({batch:v.batch,index:v.index,known:data.view_token}))).unchanged && v.data===data,
      ()=>exportStackDay(data,step,btn.dataset.responseFile));
  });
- const svg=box.querySelector('svg');
- svg.onpointermove=e=>{
-   const pt=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());
-   stackCursor(v,Math.round((pt.x-110)/780*(length-1)));
- };
+ v.tracking=responseTracking(box,{key:v.pinKey,scope:{wall:s.wall,layer:s.layer,date:v.date},
+   slider:box.querySelector('[data-stack-slider]'),selector:'[data-stack-chart]',left:110,width:780,select:i=>stackCursor(v,i)});
  stackCursor(v,v.pos);
 }
 function exportStackDay(data,step,format){
@@ -132,13 +137,16 @@ function stackCursor(v,i){
  if(!v?.data)return;
  const p=v.data.points,s=v.data.selection;
  v.pos=Math.min(p.length-1,Math.max(0,i));
+ v.tracking?.changed(v.pos);
  const a=p[v.pos],x=110+780*v.pos/Math.max(1,p.length-1),d=responseDialog();
  const line=d.querySelector('[data-stack-cursor]');
  if(!line)return;
  line.setAttribute('x1',x);line.setAttribute('x2',x);
  d.querySelector('[data-stack-slider]').value=v.pos;
- d.querySelector('[data-stack-readout]').textContent=stackTime(a[0])+' · '+(a[3]?'光学 '+a[3]:'原外表面')+
-   ' · '+(s.feedback?'反馈 ':'固定 ')+a[4]+' · 靠室外侧 '+a[1].toFixed(3)+' °C · 靠室内侧 '+a[2].toFixed(3)+' °C';
+ d.querySelector('[data-stack-time]').textContent=stackTime(a[0]);
+ d.querySelector('[data-stack-outer]').textContent=a[1].toFixed(3)+' °C';
+ d.querySelector('[data-stack-inner]').textContent=a[2].toFixed(3)+' °C';
+ d.querySelector('[data-stack-readout]').textContent=(a[3]?'光学 '+a[3]:'原外表面')+' · '+(s.feedback?'反馈 ':'固定 ')+a[4];
  v.switchNav?.();
 }
 

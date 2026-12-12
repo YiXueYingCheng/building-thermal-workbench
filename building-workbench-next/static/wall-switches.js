@@ -81,15 +81,14 @@ function openSwitchSupplement(context,detail){
          next.onclick=async()=>{
            next.disabled=true;
            try{
-             const p=result.review,[execution,budget]=await Promise.all([api('/api/execution'),api('/api/calculation-budget',{review_id:p.id,plan_sha256:p.plan_sha256})]);
+             const p=result.review,[execution,budget]=await Promise.all([api('/api/execution'),readCalculationBudget(p)]);
              if(!dialog.open||supplementWindow!==state||seq!==state.seq)return;
              if(S.dirty)throw Error('请先保存正在编辑的方案，再进入计算队列。');
              state.recheck=true;
              const open=[...document.querySelectorAll('dialog[open]')];
              for(const el of open.reverse())el.close();
              S.execution=execution;if(!S.resourcesDirty)S.resourceDraft=copy(execution.resources);
-             S.executionReview=p;S.calculationBudget=budget;S.budgetError='';S.executionResults=null;resetBatchResults();S.view='execution';render();
-             requestAnimationFrame(()=>document.getElementById('execution-review')?.scrollIntoView({block:'start'}));
+             showBudgetPage(p,budget);
            }catch(e){if(seq===state.seq)notice(e.message);}finally{next.disabled=false;}
          };
        }else button.disabled=false;

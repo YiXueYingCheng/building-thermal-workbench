@@ -8,15 +8,21 @@ import threading
 import time
 import uuid
 
-from foundation import now, owned, read_json, write_json
+from foundation import digest, now, owned, read_json, write_json
 
 PREFIX = '/api/control-panel/'
 OBSERVE = {'/api/health', PREFIX + 'status'}
 
 
+def notice_occurrence(row):
+    return row.get('trace') or digest([row.get('id'),row.get('updated'),row.get('message')])
+
+
 def operation_name(route):
-    for pattern, label in (('export', '导出文件'), ('input', '模型输入'), ('review', '复核'),
-                           ('budget', '计算预算'), ('preview', '核对预览'), ('import', '导入'),
+    if route=='/api/capabilities':return '方案设置检查'
+    if route=='/api/comparison-map-preview':return '对照地图预览'
+    for pattern, label in (('export', '导出文件'), ('input', '模型输入'), ('preview', '核对预览'),
+                           ('budget', '计算预算'), ('review', '复核'), ('import', '导入'),
                            ('comparison', '读取对照'), ('execution', '计算队列'),
                            ('storage', '存储管理'), ('deletion', '方案清理')):
         if pattern in route:
@@ -93,13 +99,43 @@ class PanelService:
             with self.lock:
                 self.requests.pop(ident, None)
 
-    def notice(self, key, message, route, *, source='网页', name=None, http_status=None, error_code=None):
+    def recover_origins(self, store):
+        # Early notices retained only a scope hash. Attach a source only on an exact match.
+        missing={k:v for k,v in self.notices.items() if not v.get('origin') and
+                 v.get('route') in ('/api/capabilities','/api/comparison-map-preview')}
+        def match(route, fields, name):
+            key=digest([route,fields])
+            if key in missing:
+                missing[key]['origin']=dict(fields,subject=name)
+        if any(v['route']=='/api/comparison-map-preview' for v in missing.values()):
+            for c in store.comparisons():match('/api/comparison-map-preview',{'id':c['id']},c['name'])
+        if any(v['route']=='/api/capabilities' for v in missing.values()):
+            for r in store.catalog['records'].values():
+                match('/api/capabilities',dict(id=r['id'],revision=r['revision']),r['name'])
+            with store.connect() as db:
+                for ident,revision,name in db.execute("SELECT id,revision,json_extract(payload,'$.name') FROM versions"):
+                    match('/api/capabilities',dict(id=ident,revision=revision),name)
+
+    def acknowledge(self,key,occurrence):
+        with self.lock:
+            row=self.notices.get(key)
+            if not row or row.get('source')!='网页' or occurrence!=notice_occurrence(row):
+                raise ValueError('这次请求记录已更新或恢复，请刷新后查看。')
+            updated={**self.notices,key:{**row,'seen':True}}
+            try:write_json(self.notice_path,updated,self.root)
+            except OSError as exc:raise ValueError('已阅标记未能保存，请检查工作区是否可写。') from exc
+            self.notices=updated
+            return {'seen':True}
+
+    def notice(self, key, message, route, *, source='网页', name=None, http_status=None, error_code=None,
+               origin=None, trace=None):
         with self.lock:
             if message:
                 self.notices[key] = dict(source=source, id=key, name=name or operation_name(route),
                                          message=str(message)[:1200], updated=now())
                 if source=='网页' and http_status is not None:
-                    self.notices[key].update(route=route,http_status=http_status,error_code=error_code)
+                    self.notices[key].update(route=route,http_status=http_status,error_code=error_code,
+                                             origin=origin or {},trace=trace or uuid.uuid4().hex)
             elif self.notices.pop(key, None) is None:
                 return
             self.notices = dict(list(self.notices.items())[-30:])
