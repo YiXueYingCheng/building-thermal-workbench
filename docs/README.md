@@ -1,6 +1,6 @@
 # 工作台使用文档
 
-[从自己的建筑到第一张结果图](USER_GUIDE.md) · [Agent 的查询、对照与预算入口](AGENT_GUIDE.md)
+[看图复现长沙两日对照](SCREENSHOTS.md) · [从自己的建筑到第一张结果图](USER_GUIDE.md) · [Agent 的查询、对照与预算入口](AGENT_GUIDE.md)
 
 ## 安装或升级
 
