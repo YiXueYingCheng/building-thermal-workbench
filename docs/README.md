@@ -5,7 +5,7 @@
 ## 安装或升级
 
 - **第一次运行**　[安装与依赖配置](INSTALL.md) · [首次试用，从示例到两日算例](FIRST_TRIAL.md) · [核对下载文件](VERIFY_DOWNLOAD.md)
-- **已有方案和计算结果**　[升级到 v0.73.18、备份和恢复](UPGRADE_TO_0_73_18.md)
+- **已有方案和计算结果**　[升级到 v0.73.19、备份和恢复](UPGRADE_TO_0_73_19.md)
 - **启动或调度遇到问题**　[普通 Windows 启动、后台诊断与批次恢复](START_AND_RECOVER.md) · [运行依赖](DEPENDENCIES.md)
 
 ## 建模与计算
@@ -16,6 +16,12 @@
 | 配置房间作息、导入气象、选择计算范围 | [房间配置和气象操作](REMOTE_FEEDBACK_LOCALFIX.md) · [作息、方案和计算流程](WORKFLOW_MANAGEMENT.md) · [气象文件来源](../examples/weather/来源说明.md) |
 | 登记材料，给外墙铺设材料或启用热阻与光学切换 | [材料参数、铺设范围和控制设置](MATERIAL_INPUTS.md) · [参考材料与构造](REFERENCE_LIBRARY_AND_MATERIALS.md) · [工作区起始库](STARTER_LIBRARY.md) |
 | 队列暂停，或需要更换结果盘 | [恢复批次调度](START_AND_RECOVER.md) · [结果位置与存储管理](STORAGE_MANAGEMENT.md) |
+
+## 选记录范围，查原始读数
+
+- **算前决定要存什么**　[四种记录方式](USER_GUIDE.md#我有建筑文件想试算) · [全量记录的时段、资源与核验](VARIABLE_MONTH.md) · [无损压缩和读取](VARIABLE_STORAGE.md)
+- **算后查数**　[按对象或指标查数据](RESULT_EXPLORER.md) · [比较屋面与相邻热区的峰值](RESEARCH_QUESTIONS.md)
+- **让本机 Agent 只读核对**　[用中文询问已有结果](ASK_RESULTS.md) · [从问题到峰值区间](ONEFLOW.md)
 
 ## 查看、比较与导出结果
 

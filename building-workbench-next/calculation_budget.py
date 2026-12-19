@@ -40,6 +40,10 @@ def sample_key(plan, record, case):
         numerics=record['numerics'], mode=case['mode'], period=case['period'],
         step_minutes=case['step_minutes'], engine=plan['engine_files'],
         code=plan['code_hashes'], output=plan['output_contract'])
+    if case.get('variable_profile'):
+        sample['variables'] = case['variable_profile']['calibration']
+    if case.get('probe_requirements'):
+        sample['research_outputs'] = case['model_sha256']
     if plan.get('observation_followup'):
         sample['probes']={k:plan['observation_followup'][k] for k in ('wall','zone','fields')}
     return digest(sample)
@@ -207,6 +211,14 @@ def estimate(root, plan, checksum):
         excluded_disk_observations=len(disk_issues))
     destination=output_storage.batch_destination(root,existing[0]['id']) if existing else output_storage.capture(root=root)
     capacity=output_storage.capacity(destination,known['execution_model_copy_bytes'] or 0,0,policy['disk_reserve_gib'],root)
+    profile=plan['cases'][0].get('variable_profile') if plan['cases'] else None
+    if profile:
+        from variable_outputs import preflight
+        from variable_samples import reference
+        gate=preflight(root,profile,destination=destination,policy=policy,machine=machine)
+        known['variables']=dict(estimate=profile['estimate'],cost=reference(profile),preflight=gate)
+        if needed:
+            capacity=gate['capacity']
     known['destination']=destination;known['capacity']=capacity
     known['available_after_reserve_bytes']=max(0,capacity['target_free_bytes']-capacity['reserve_bytes'])
     counts = {}

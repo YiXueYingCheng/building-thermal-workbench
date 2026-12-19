@@ -43,6 +43,73 @@ class TimelineTests(unittest.TestCase):
         self.summary.write_text(json.dumps(self.raw),encoding='utf8')
         with self.q.db() as db:db.execute('UPDATE jobs SET result=?,result_sha256=?',(str(self.summary),sha(self.summary)))
 
+    def compact(self, **params):
+        args = dict(index='0',variable='1',start='01-01',end='01-01',sha=sha(self.summary))
+        return rt.reading(self.root,self.batch,**(args|params))
+
+    def test_compact_daily_does_not_imply_finer_coverage(self):
+        a=self.compact()
+        self.assertEqual((a['unit'],a['statistic'],a['samples'],a['value']),('J','Sum',1,3600000))
+        self.assertNotIn('rows',a)
+        self.assertNotIn(str(self.root),str(a))
+        self.assertIn('variables=1',a['position'])
+        for edit in [dict(time='00:00'),dict(sha='0'*64),dict(variable='999'),dict(time='23:60'),
+                     dict(end='01-02'),dict(time='24:00'),dict(index='-1'),dict(variable='1,2')]:
+            with self.subTest(params=edit), self.assertRaises(ValueError):self.compact(**edit)
+
+    def test_compact_reads_interval_beginning_on_boundary_and_requires_complete_day(self):
+        with closing(sqlite3.connect(self.sql)) as db,db:
+            db.execute("INSERT INTO ReportDataDictionary VALUES(4,0,'Avg','S_1','Surface Inside Face Temperature','Zone Timestep','C')")
+            for i in range(288):
+                stop=(i+1)*5
+                db.execute('INSERT INTO Time VALUES(?,2007,1,1,?,?,0,5,-1,1,1,0)',(200+i,stop//60,stop%60))
+                db.execute('INSERT INTO ReportData VALUES(?,4,?)',(200+i,i))
+        self.save()
+        one=self.compact(variable='4',time='19:05')
+        self.assertEqual((one['interval'],one['value'],one['first_time_index']),('01-01 19:05–19:10',229,429))
+        self.assertIn('point=229',one['position'])
+        self.assertEqual(self.compact(variable='4',time='19:09')['value'],229)
+        self.assertEqual(self.compact(variable='4',time='23:59')['interval'],'01-01 23:55–24:00')
+        day=self.compact(variable='4')
+        self.assertEqual((day['value'],day['samples']),(143.5,288))
+        self.assertIn('bin=day',day['position'])
+        with closing(sqlite3.connect(self.sql)) as db,db:
+            db.execute('DELETE FROM ReportData WHERE TimeIndex=209')
+        self.save()
+        with self.assertRaises(ValueError):self.compact(variable='4')
+
+    def test_joint_query_preserves_dictionary_order_and_points(self):
+        out=rt.linked_series(self.root,self.batch,0,[2,1],'01-01','01-03')
+        self.assertEqual([r['variable']['ReportDataDictionaryIndex'] for r in out['series']],[2,1])
+        for item in out['series']:
+            one=rt.series(self.root,self.batch,0,item['variable']['ReportDataDictionaryIndex'],'01-01','01-03')
+            self.assertEqual(one['rows'],item['rows'])
+            self.assertEqual(one['summary_sha256'],out['summary_sha256'])
+            self.assertNotIn('series',one)
+        self.assertEqual([r['Value'] for r in out['series'][0]['rows']],[7.2e6,14.4e6,21.6e6])
+
+    def test_joint_query_rejects_unknown_duplicate_mixed_and_missing(self):
+        for ids in ([],[99],[1,1],[1,2,3,4,5],[1,3],[True]):
+            with self.subTest(ids=ids),self.assertRaises(ValueError):
+                rt.linked_series(self.root,self.batch,0,ids,'01-01','01-03')
+        with closing(sqlite3.connect(self.sql)) as db,db:
+            db.execute('DELETE FROM ReportData WHERE TimeIndex=2 AND ReportDataDictionaryIndex=2')
+        self.save()
+        with self.assertRaisesRegex(ValueError,'缺失'):
+            rt.linked_series(self.root,self.batch,0,[1,2],'01-01','01-03')
+
+    def test_saved_objects_do_not_guess_geometry_from_names(self):
+        with closing(sqlite3.connect(self.sql)) as db,db:
+            self.assertEqual(rt.saved_objects(db)['surfaces'],[])
+            db.executescript("""CREATE TABLE Surfaces(SurfaceName,ClassName,ZoneIndex,ExtBoundCond);
+                INSERT INTO Surfaces VALUES('S_1','Roof',9,0),('S_2','Wall',10,1);
+                CREATE TABLE Zones(ZoneIndex,ZoneName); INSERT INTO Zones VALUES(9,'R_A');""")
+        self.save()
+        out=rt.inventory(self.root,self.batch,0)['objects']
+        self.assertEqual(out['zones'],['R_A'])
+        self.assertEqual(out['surfaces'],[dict(name='S_1',kind='Roof',zone='R_A',outdoors=True),
+                                           dict(name='S_2',kind='Wall',zone=None,outdoors=False)])
+
     def test_agent_guide_reads_layer_without_submitting(self):
         import runpy
         import shutil

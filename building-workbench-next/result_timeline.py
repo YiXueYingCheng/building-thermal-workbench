@@ -7,7 +7,8 @@ from pathlib import Path
 from itertools import groupby
 import datetime as dt
 import calendar
-import hashlib, json, math, sqlite3, time
+import hashlib, json, math, re, sqlite3, time
+from urllib.parse import urlencode
 from foundation import digest, now
 from schedule_sharing import display_dictionary
 from execution_results import HEAT, COOL
@@ -16,12 +17,46 @@ from review_evidence import reviewed
 from review_annotations import summary as review_summary
 
 MAX_DAYS = 31
-MAX_DICTIONARY = 10000
+MAX_DICTIONARY = 20000
 FREQUENCIES = {-1:'区域步', 0:'HVAC 系统步', 1:'逐小时', 2:'逐日', 3:'月度', 4:'整个计算时段'}
 
 
 def require(ok, message):
     if not ok: raise ValueError(message)
+
+
+def model_binding(root, raw):
+    """Only trust the model that was registered with this result."""
+    paths = [k for k in raw['artifacts'] if Path(k).name.lower() == 'model.epjson']
+    if len(paths) == 1:
+        try:
+            path = path_checked(root, paths[0])
+            return path, stamp(path), raw['artifacts'][paths[0]]
+        except (OSError, ValueError):
+            pass
+    return None, None, None
+
+
+def label_dictionary(root, raw, rows):
+    from result_vocabulary import describe
+    path, before, checksum = model_binding(root, raw)
+    model = {}
+    if path and before[0] <= 64 * 1024**2:
+        try:
+            data = path.read_bytes()
+            if hashlib.sha256(data).hexdigest() == checksum and stamp(path) == before:
+                model = json.loads(data)
+        except (OSError, ValueError):
+            pass
+    if not isinstance(model, dict):
+        model = {}
+    request = [dict(id=r['ReportDataDictionaryIndex'], object=r['KeyValue'], name=r['Name'],
+                    stat=r['Type'], unit=r['Units']) for r in rows]
+    labels = describe(model, request)
+    require(len(labels) == len(rows), '中文指标与原清单条数不一致。')
+    for row, label in zip(rows, labels):
+        row['display'] = label
+    return checksum if model else None
 
 
 def registered_source(root, batch, index, deadline):
@@ -46,7 +81,7 @@ def registered_source(root, batch, index, deadline):
         sql_stamp=stamp(p)
     except OSError as exc:
         raise ValueError('原始 SQL 明细不可用（缺失、已清理或未通过核对）。汇总不能还原明细。') from exc
-    token=digest([str(p),sql_stamp,p.stat().st_ctime_ns,str(sw[0]),sw[1],job,review_info])
+    token=digest([str(p),sql_stamp,p.stat().st_ctime_ns,str(sw[0]),sw[1],job,review_info,model_binding(root,raw)[1]])
     return job,raw,review_info,sw,p,artifacts[paths[0]],sql_stamp,token
 
 
@@ -90,8 +125,23 @@ def source(root, batch, index, budget=30, registered=None):
 
 def dictionary(db):
     rows=[dict(r) for r in db.execute('SELECT * FROM ReportDataDictionary ORDER BY ReportDataDictionaryIndex LIMIT ?', (MAX_DICTIONARY+1,))]
-    require(len(rows)<=MAX_DICTIONARY, '输出项超过首批查看范围。')
+    require(len(rows)<=MAX_DICTIONARY, '输出清单超过 20,000 项，请使用原始 SQL 分批核查。')
     return rows
+
+
+def saved_objects(db):
+    """Names and adjacency come from the registered SQL, never from a naming convention."""
+    columns = {name: {c[1] for c in db.execute('PRAGMA table_info('+name+')')}
+               for name in ('Zones', 'Surfaces')}
+    zones, surfaces = {}, []
+    if {'ZoneIndex', 'ZoneName'} <= columns['Zones']:
+        zones = {r[0]: r[1] for r in db.execute('SELECT ZoneIndex,ZoneName FROM Zones LIMIT 10001')}
+    if {'SurfaceName', 'ClassName', 'ZoneIndex', 'ExtBoundCond'} <= columns['Surfaces']:
+        for name, kind, zone, boundary in db.execute(
+                'SELECT SurfaceName,ClassName,ZoneIndex,ExtBoundCond FROM Surfaces ORDER BY SurfaceName LIMIT 10001'):
+            surfaces.append(dict(name=name, kind=kind, zone=zones.get(zone), outdoors=boundary == 0))
+    return dict(zones=list(zones.values())[:10000], surfaces=surfaces[:10000],
+                partial=len(surfaces) > 10000 or len(zones) > 10000)
 
 
 def systems(rows):
@@ -206,6 +256,7 @@ def inventory(root,batch,index,known=None):
             return dict(view_token=known,unchanged=True)
     with source(root,batch,index) as (db,raw,env,out):
         rows=display_dictionary(dictionary(db),raw)
+        out["model_sha256"] = label_dictionary(root, raw, rows)
         times=[dict(t) for t in db.execute('''SELECT IntervalType,MIN(Interval) AS min_minutes,MAX(Interval) AS max_minutes,
             COUNT(*) AS records,MIN(SimulationDays) AS first_day,MAX(SimulationDays) AS last_day
             FROM Time WHERE EnvironmentPeriodIndex=? AND (WarmupFlag=0 OR WarmupFlag IS NULL)
@@ -219,10 +270,13 @@ def inventory(root,batch,index,known=None):
         coverage=[dict(signal=k[0],frequency=k[1],items=v) for k,v in sorted(groups.items())]
         detailed=any(t['IntervalType'] in (-1,0,1) for t in times)
         daily=systems(rows) if any(t['IntervalType']==2 for t in times) else {}
+        if raw.get('variable_outputs'):
+            report=raw['variable_outputs']
+            out['variable_outputs']={k:report[k] for k in ('series','readings','points','index_sha256') if k in report}
         out['monthly_loads'] = raw.get('monthly') or []
         out['stack_selections'] = raw.get('stack_response',{}).get('selections',[])
         out['monthly_controls'] = monthly_controls(db, env, raw, rows)
-        out.update(frequencies=times,coverage=coverage,dictionary=rows,systems=sorted(daily),
+        out.update(objects=saved_objects(db),frequencies=times,coverage=coverage,dictionary=rows,systems=sorted(daily),
                    building_daily_issue=building_daily_issue(rows,raw,daily),
                    has_subdaily_time_records=detailed,max_days=MAX_DAYS,
                    hourly_note='发现小时／步级时间记录，可按原变量和对象读取有限日期范围；房间与表面位置不从对象名称自动推断。' if detailed else '本结果没有逐小时／逐步时间记录。求解步长不等于输出频率；月均室温和平均状态不能还原变化过程。',
@@ -231,41 +285,172 @@ def inventory(root,batch,index,known=None):
 
 
 def series(root,batch,index,variable,start,end):
-    """One saved variable. Detailed series are bounded to 31 days / 12,000 points."""
+    """Single-variable API retains its original response shape."""
+    out = linked_series(root,batch,index,[variable],start,end)
+    out.update(out.pop('series')[0])
+    return out
+
+
+def reading(root, batch, index, variable, start, end, sha, time=None):
+    """Bound one shared answer to its original result. Return no raw trajectory or local paths."""
+    require(re.fullmatch(r'batch_[a-f0-9]{32}', batch) and re.fullmatch(r'[0-9]{1,9}', index)
+            and re.fullmatch(r'-?[1-9][0-9]{0,8}', variable) and re.fullmatch('[a-f0-9]{64}', sha)
+            and all(re.fullmatch('[0-9]{2}-[0-9]{2}', d) for d in (start, end)), '读数地址中的来源或日期无效。')
+    require(time is None or re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', time), '时刻应为 00:00 至 23:59。')
+    case, code = int(index), int(variable)
+    data = series(root, batch, case, code, start, end)
+    require(data['summary_sha256'] == sha, '原结果标识已变，请重新核对来源。')
+    require(data['registered_status'] in ('passed','reused') and not data['review_info'],
+            '请先核对该结果的接受状态及适用范围。')
+    v, rows = data['variable'], data['rows']
+    require(not v['IsMeter'] and v['Type'] in ('Avg','Sum') and rows, '该项没有可直接使用的记录。')
+    freq = v['ReportingFrequency']
+    position = dict(panel='case', section='result', batch=batch, index=case, explorer=1,
+                    sha=sha, variables=code, start=start, end=end)
+    step = {'Zone Timestep': data['step_minutes'], 'Hourly': 60, 'Daily': 1440}.get(freq)
+    if step is None:
+        require(time is None and len(rows)==1 and freq in ('Monthly','Run Period'), '仅能读取一个已保存统计时段。')
+        interval = rows[0]['label']
+    else:
+        require(start==end and len(rows)*step==1440, '单次读数须核对完整的一个模拟日。')
+        interval = start+' 00:00–24:00'
+        if time is not None:
+            require(step<1440, '仅有逐日值，无法还原指定时刻。')
+            hour, minute = map(int,time.split(':'))
+            # SQL labels the end. An exact boundary belongs to the interval starting there.
+            point = (hour*60+minute)//step
+            position['point'] = point
+            rows = [rows[point]]
+            begin = point*step
+            interval = f"{start} {begin//60:02d}:{begin%60:02d}–{rows[0]['label'][-5:]}"
+        elif step<1440:
+            position['bin'] = 'day'
+    value = math.fsum(r['Value'] for r in rows)
+    if v['Type']=='Avg':
+        value /= len(rows)
+    result = {k:data[k] for k in ('batch','index','city','period','step_minutes','registered_status',
+                                  'acceptance_note','summary_sha256','sql_sha256')}
+    result.update(object=v['KeyValue'], variable=code, name=v['Name'], unit=v['Units'],
+                  frequency=freq, saved_minutes=step, interval=interval, samples=len(rows),
+                  statistic=v['Type'], value=value, first_time_index=rows[0]['TimeIndex'],
+                  last_time_index=rows[-1]['TimeIndex'], position='/?'+urlencode(position))
+    if v['Name']=='Surface Inside Face Conduction Heat Transfer Rate per Area':
+        result['direction']='正值向相邻热区，负值向构件内部。'
+    return result
+
+
+def linked_series(root,batch,index,variables,start,end):
+    """One verified SQL snapshot for up to four equal-frequency series."""
+    require(1 <= len(variables) <= 4 and all(type(v) is int for v in variables) and
+            len(variables) == len(set(variables)), '请选择 1—4 个不同的输出项。')
     with source(root,batch,index) as (db,raw,env,out):
-        row=next((r for r in display_dictionary(dictionary(db),raw) if r['ReportDataDictionaryIndex']==variable),None)
-        require(row is not None,'输出项不存在。')
-        source_id=row.get('SourceDictionaryIndex',variable)
-        if row['ReportingFrequency'] in ('Monthly','Run Period'):
-            points = period_points(db, env, raw, dict(row, ReportDataDictionaryIndex=source_id), start, end)
-            out.update(variable=row,start=start,end=end,rows=points,
-                       note='读数对应所示模拟时段。Sum 为累积量，Avg 为均值。')
+        by_id = {r['ReportDataDictionaryIndex']: r for r in display_dictionary(dictionary(db), raw)}
+        require(all(v in by_id for v in variables), '输出项不存在。')
+        rows = [by_id[v] for v in variables]
+        freq = rows[0]['ReportingFrequency']
+        require(all(r['ReportingFrequency'] == freq for r in rows), '联动读数需要相同的保存频率。')
+        ids = [r.get('SourceDictionaryIndex', r['ReportDataDictionaryIndex']) for r in rows]
+        out.update(start=start, end=end, series=[])
+        if freq in ('Monthly','Run Period'):
+            for row, vid in zip(rows, ids):
+                points = period_points(db, env, raw, dict(row, ReportDataDictionaryIndex=vid), start, end)
+                out['series'].append(dict(variable=row, rows=points))
+            out['note']='读数对应所示模拟时段。Sum 为累积量，Avg 为均值。'
             return out
-        first=day_number(start,raw['period']);last=day_number(end,raw['period'])
-        require(1<=last-first+1<=31,'每次请选择连续 1—31 天。')
-        types={'Daily':(2,1440),'Hourly':(1,60),'Zone Timestep':(-1,raw['step_minutes'])}
-        require(row['ReportingFrequency'] in types,'请选择逐日、逐时或区域步输出。')
-        it,minutes=types[row['ReportingFrequency']];expected=(last-first+1)*1440//minutes
-        require(expected<=12000,'本次范围超过 12,000 个时间点，请缩短日期范围。')
-        points=[dict(r) for r in db.execute('''SELECT t.TimeIndex,t.Year,t.Month,t.Day,t.Hour,t.Minute,t.Interval,t.SimulationDays,r.Value
+        saved = interval_records(db, env, raw, ids, freq, start, end, verified_sql=out.get('sql_sha256'))
+        out['series']=[dict(variable=row,rows=saved[vid]) for row,vid in zip(rows,ids)]
+        out['note']='时间为原模拟当地时间的区间结束时刻。Sum 是区间累积量，Avg 是区间均值；原单位保留，不自动换算为耗电量。'
+    return out
+
+
+def _step_offsets(db, raw, ids, verified_sql):
+    """Only use a validated all-variable grid within source()'s verified snapshot.
+
+    variable_outputs.inspect_sql already proved exactly one value per slot
+    and dictionary ID. Row order is NOT part of that contract. Use the first
+    block as a hint only, and verify every hit against both IDs below.
+    """
+    profile = raw.get('variable_outputs')
+    if (not verified_sql or not isinstance(profile, dict)
+            or raw.get('checks', {}).get('full_period') is not True
+            or not any(Path(k).name.lower() == 'eplusout.sql' and v == verified_sql
+                       for k,v in raw.get('artifacts', {}).items())):
+        return None
+    width = profile.get('series')
+    count = profile.get('points')
+    if (type(width) is not int or not 1 <= width <= MAX_DICTIONARY
+            or type(count) is not int or count <= 0 or len(ids) > 64
+            or profile.get('readings') != width * count
+            or not any(r[1] == 'ReportDataIndex' and r[2].upper() == 'INTEGER' and r[5] == 1
+                       for r in db.execute('PRAGMA table_info(ReportData)'))):
+        return None
+    marks = ','.join('?' for _ in ids)
+    rows = db.execute(f'''SELECT ReportDataDictionaryIndex, ReportDataIndex FROM ReportData
+                          WHERE ReportDataIndex BETWEEN 1 AND ? AND TimeIndex = 1
+                          AND ReportDataDictionaryIndex IN ({marks})''', (width, *ids))
+    offsets = dict(rows)
+    return (width, offsets) if len(offsets) == len(ids) else None
+
+
+def _seek_steps(db, plan, env, first, last, expected):
+    width, offsets = plan
+    # Clock first, then a primary-key seek per requested point. A month
+    # boundary, warmup rows or reordered data can invalidate the hint.
+    picks = ','.join('(?,?)' for _ in offsets)
+    pairs = [item for pair in offsets.items() for item in pair]
+    size = expected * len(offsets)
+    rows = list(db.execute(f'''WITH picks(code, pos) AS (VALUES {picks})
+        SELECT r.ReportDataDictionaryIndex, t.TimeIndex,t.Year,t.Month,t.Day,t.Hour,t.Minute,
+               t.Interval,t.SimulationDays,r.Value
+        FROM Time t CROSS JOIN picks p CROSS JOIN ReportData r
+        WHERE t.EnvironmentPeriodIndex=? AND t.IntervalType=-1 AND COALESCE(t.WarmupFlag,0)=0
+          AND t.SimulationDays BETWEEN ? AND ?
+          AND r.ReportDataIndex=(t.TimeIndex-1)*?+p.pos
+          AND r.TimeIndex=t.TimeIndex AND r.ReportDataDictionaryIndex=p.code
+        ORDER BY t.TimeIndex LIMIT ?''', (*pairs,env,first,last,width,size+1)))
+    return rows if len(rows) == size else None
+
+
+def interval_records(db, env, raw, ids, freq, start, end, *, verified_sql=None):
+    """Validate local clock, coverage and alignment in a single registered snapshot."""
+    first=day_number(start,raw['period']);last=day_number(end,raw['period'])
+    require(1<=last-first+1<=MAX_DAYS,'每次请选择连续 1—31 天。')
+    types={'Daily':(2,1440),'Hourly':(1,60),'Zone Timestep':(-1,raw['step_minutes'])}
+    require(freq in types,'请选择逐日、逐时或区域步输出。')
+    it,minutes=types[freq];expected=(last-first+1)*1440//minutes
+    require(expected<=12000,'本次范围超过 12,000 个时间点，请缩短日期范围。')
+    saved = {vid: [] for vid in ids}
+    marks = ','.join('?' for _ in saved)
+    plan = _step_offsets(db, raw, saved, verified_sql) if it == -1 else None
+    points = _seek_steps(db, plan, env, first, last, expected) if plan else None
+    if points is None:
+        points = db.execute(f'''SELECT r.ReportDataDictionaryIndex, t.TimeIndex,t.Year,t.Month,t.Day,t.Hour,t.Minute,
+                t.Interval,t.SimulationDays,r.Value
             FROM ReportData r JOIN Time t USING(TimeIndex)
-            WHERE r.ReportDataDictionaryIndex=? AND t.EnvironmentPeriodIndex=? AND t.IntervalType=?
-            AND COALESCE(t.WarmupFlag,0)=0 AND t.SimulationDays BETWEEN ? AND ? ORDER BY t.TimeIndex LIMIT 12001''',
-            (source_id,env,it,first,last))]
-        require(len(points)==expected and len({p['TimeIndex'] for p in points})==expected,'所选范围的数据缺失或重复；未插值或补零。')
-        origin=dt.date(2025,*raw['period'][:2]);slots=set()
-        for p in points:
+            WHERE r.ReportDataDictionaryIndex IN ({marks}) AND t.EnvironmentPeriodIndex=? AND t.IntervalType=?
+            AND COALESCE(t.WarmupFlag,0)=0 AND t.SimulationDays BETWEEN ? AND ? ORDER BY t.TimeIndex LIMIT ?''',
+            (*saved,env,it,first,last,len(saved)*expected+1))
+    for result in points:
+        point = dict(result)
+        saved[point.pop('ReportDataDictionaryIndex')].append(point)
+    origin=dt.date(2025,*raw['period'][:2])
+    reference=None
+    for series_points in saved.values():
+        require(len(series_points)==expected and len({p['TimeIndex'] for p in series_points})==expected,
+                '所选范围的数据缺失或重复；未插值或补零。')
+        ticks=[]
+        for p in series_points:
             date=origin+dt.timedelta(days=p['SimulationDays']-1)
             require((p['Month'],p['Day'])==(date.month,date.day) and p['Interval']==minutes and
                     isinstance(p['Value'],(int,float)) and math.isfinite(p['Value']),'时间或数值未通过核对。')
             ending=1440 if it==2 else p['Hour']*60+p['Minute']
             require(minutes<=ending<=1440 and ending%minutes==0,'明细时刻与统计间隔不一致。')
-            slots.add((p['SimulationDays'],ending))
+            ticks.append((p['SimulationDays'],ending))
             p['label']=f"{p['Month']:02}-{p['Day']:02} {ending//60:02}:{ending%60:02}"
-        require(len(slots)==expected,'明细时刻重复。')
-        out.update(variable=row,start=start,end=end,rows=points,
-                   note='时间为原模拟当地时间的区间结束时刻。Sum 是区间累积量，Avg 是区间均值；原单位保留，不自动换算为耗电量。')
-    return out
+        require(len(set(ticks))==expected,'明细时刻重复。')
+        require(ticks==sorted(ticks) and (reference is None or reference==ticks), '明细时刻与联动范围不一致。')
+        reference=ticks
+    return saved
 
 
 def day_number(text,period):

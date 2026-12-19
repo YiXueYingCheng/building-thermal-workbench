@@ -1,6 +1,6 @@
 # 公用库、材料与气象下载
 
-适用范围：v0.73.18 基线；参考库公开范围见 [逐项清单](REFERENCE_DISTRIBUTION_REVIEW.md)。材料的光学输入、可见光继承、密度辅助和状态名称用法见 [材料参数说明](MATERIAL_INPUTS.md)，自动化调用见 [Agent 接口说明](MATERIAL_AGENT_API.md)。
+适用范围：v0.73.19 基线；参考库公开范围见 [逐项清单](REFERENCE_DISTRIBUTION_REVIEW.md)。材料的光学输入、可见光继承、密度辅助和状态名称用法见 [材料参数说明](MATERIAL_INPUTS.md)，自动化调用见 [Agent 接口说明](MATERIAL_AGENT_API.md)。
 
 ## 公用参考库
 

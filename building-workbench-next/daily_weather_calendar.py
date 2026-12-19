@@ -141,5 +141,7 @@ def accept(root,p,task,expected,decision):
     receipt=dict(id=task['id'],status='calendar_only',scope=SCOPE,reason=note,created=at,binding=failure_binding(j),
                  report_sha256=expected,result=str(result),result_sha256=sha(result))
     require(failure_binding(source(root,b['id'],j['idx'])[1])==receipt['binding'],'原运行已变化。')
+    from calendar_rule_snapshots import freeze
+    freeze(root,p,expected)
     write_json(loc/'accepted.json',receipt,root)
     return receipt

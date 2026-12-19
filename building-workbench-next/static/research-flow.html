@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>从研究问题查结果 · 建筑热环境工作台</title>
+<link rel="stylesheet" href="/research-flow.css"><script src="/research-flow.js" defer></script></head>
+<body><main>
+<nav><a href="/">← 工作台</a><div><a href="/agent-tasks.html">已有数据目录</a>　<a href="/research-questions.html">按批次选择</a></div></nav>
+<header><div class="eyebrow">围护结构研究　/　屋面与房间</div><h1>屋面变化时，房间温度怎么变？</h1>
+<p>先查同一个算例里的两条曲线。逐日比较峰值，保留原始区间和来源。</p></header>
+<section class="paper">
+<form id="filter">
+<label>地点<input id="city" required maxlength="80" placeholder="如长沙"></label>
+<label>观测对象<input id="surface" placeholder="留空列出屋面" maxlength="120"></label>
+<label>屋面指标<select id="focus"><option value="outside">外表面温度</option><option value="inside">内表面温度</option><option value="inward">内表面导热流密度</option></select></label>
+<label>时段<select id="period"><option value="summer">夏季三天（6–8 月）</option><option value="all">按原算例</option><option value="range">指定月日</option></select></label>
+<button type="submit" class="primary">查已有结果</button>
+<div id="window" hidden><label>开始月日<input id="start" placeholder="07-19" maxlength="5"></label><label>结束月日<input id="end" placeholder="07-21" maxlength="5"></label></div>
+</form>
+<div class="row muted"><span id="binding">按求解步长检查实际保存的区间。查询不会提交计算。</span><button id="resume" hidden>回到上次查询</button></div>
+</section>
+<div id="notice" role="status" aria-live="polite"></div>
+<div id="report"></div>
+<footer><a href="/api/workspace-docs/oneflow" target="_blank" rel="noopener">研究问题与 Agent 使用说明 ↗</a><br>只比较同一模拟日的峰值先后。气象、空调和内热源都会影响室温，时差不能单独证明因果关系或构件的传热延迟。</footer>
+</main></body></html>

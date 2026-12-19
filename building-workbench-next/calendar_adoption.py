@@ -41,8 +41,7 @@ def receipt_for(root, job):
         from result_review import folder
         review = folder(root, receipt['id'])
         result = review / 'calendar-result.json'
-        if (workspace_path(root, receipt['result']) != result or sha(result) != receipt['result_sha256']
-                or not current_report(review, root) or sha(review/'report.json') != receipt['report_sha256']):
+        if not current_report(review, root, receipt=receipt):
             return None
         return dict(receipt, result=str(result))
     except (OSError, ValueError, TypeError, KeyError):

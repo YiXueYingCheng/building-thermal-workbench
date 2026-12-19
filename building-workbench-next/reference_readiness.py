@@ -147,8 +147,9 @@ def result_evidence(job, case, root):
         return dict(accepted=False,status=job['status'],note='全年显热需求已采用；当地日历依据需另行核对。')
     if any(r[k] != case[k] for k in ('identity','site_id','mode','period','step_minutes')) or r['status'] != 'passed':
         raise ValueError('结果身份或接受状态不符。')
-    verify_artifacts(r,root)
     if calendar_only:
+        from calendar_rule_snapshots import calendar_artifacts
+        verify_artifacts(dict(r, artifacts=calendar_artifacts(root,r,path)),root)
         from calendar_warmup_review import WORKFLOW
         review=r.get('scientific_review') or {}
         if (r.get('acceptance_scope')!=WORKFLOW or case.get('output_contract')!='daily_sensible_reference_v1'
@@ -156,6 +157,7 @@ def result_evidence(job, case, root):
                 or sha(output_storage.checked_path(review['original_result'],root))!=review['original_result_sha256']):
             raise ValueError('当地日历审核与当前地点、原运行或试算依据不符。')
     else:
+        verify_artifacts(r,root)
         review = reviewed(r, root)
     return dict(accepted=True, status=job['status'], result_path=str(path), result_sha256=job['result_sha256'],
                 days=r.get('days'), loads=r.get('loads'), scientific_review=review)

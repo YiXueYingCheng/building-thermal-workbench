@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>屋面与房间 · 研究问答</title>
+  <link rel="stylesheet" href="/research-questions.css">
+  <script src="/research-questions.js" defer></script>
+</head>
+<body>
+<main>
+  <nav><div><a href="/">工作台</a>　/　<a href="/research-flow.html">从问题查找</a>　/　研究问答</div><span>只读本机已有结果</span></nav>
+  <h1>屋面和房间，峰值相隔多久？</h1>
+  <p class="intro">选一面屋顶，沿着同一条时间轴，查看屋面与相邻热区的变化。</p>
+  <section class="paper inputs" aria-label="研究问题与来源">
+    <form id="ask">
+      <label for="question">你想研究什么？</label>
+      <div class="row">
+        <input id="question" autocomplete="off" maxlength="128" placeholder="例如，屋面外表面和相邻房间空气温度的每日峰值相差多久？">
+        <button class="primary">识别问题</button>
+      </div>
+      <small>限屋面外温、内温或内表面导热与相邻热区空气温度。问句只在此页识别，地点和日期以所选算例及下方范围为准。</small>
+      <p id="intent" role="status"></p>
+    </form>
+    <details id="scope" open>
+      <summary id="scope-label">选择已计算的方案与地点</summary>
+      <div id="picker" class="row">
+        <label>来源批次<select id="batch"></select></label>
+        <label>地点与算例<select id="case"></select></label>
+        <button id="change" hidden>另选批次</button>
+      </div>
+      <div class="settings">
+        <label>室外屋面 · 相邻热区<select id="surface"><option value="">先选择来源</option></select></label>
+        <label>屋面指标<select id="focus"></select></label>
+        <label>请求频率<select id="frequency"><option value="auto">优先共同细频率</option><option value="Timestep">逐步</option><option value="Hourly">逐时</option></select></label>
+        <label>起日<input id="start" placeholder="MM-DD" maxlength="5"></label>
+        <label>止日<input id="end" placeholder="MM-DD" maxlength="5"></label>
+        <button id="read" class="primary">核对结果</button>
+      </div>
+    </details>
+  </section>
+  <p id="message" role="status"></p>
+  <button id="retry" hidden>重试读取</button>
+  <details id="answer" open hidden>
+    <summary id="caption">核对结果</summary>
+    <div id="content"></div>
+  </details>
+  <details id="directory"><summary>物理量目录与统计方法</summary><div id="definitions"></div></details>
+</main>
+</body>
+</html>

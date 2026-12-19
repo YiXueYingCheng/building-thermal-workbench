@@ -227,6 +227,8 @@ function responseActions(d,row){
  }
  for(const side of ['left','right']){
    const e=row[side+'_evidence'];
+   if(e?.kind==='execution' && e.result_sha256 && window.explorerEntry)
+     buttons.push(explorerEntry(e,side==='left'?'参考':'研究'));
    if(row[side+'_stack_response'] && e?.kind==='execution')buttons.push('<button data-stack-open data-batch="'+esc(e.batch_id)+'" data-index="'+esc(e.index)+'">'+(side==='left'?'基准':'研究')+' · 分层测点</button>');
  }
  return buttons.join('');
@@ -258,3 +260,28 @@ document.addEventListener('change',e=>{
  box.dataset.site=row.site_id;box.querySelector('.response-tool-actions').innerHTML=responseActions(d,row);
  box.querySelector('[data-response-why]').innerHTML=spectralSideNote(row);
 });
+
+// Drafts are confined to a single document and reading. They never become URL or CSV data.
+const chartPrompts=(()=>{
+ const drafts=new Map();
+ function box(id,placeholder){
+  return `<label class="chart-prompt"><span>我的问题 <small>可选</small></span><textarea id="${id}" rows="2" maxlength="1000" placeholder="${esc(placeholder)}"></textarea></label>`;
+ }
+ function bind(input,identity){
+  if(!input)return;
+  const key=JSON.stringify(identity);
+  if(input.dataset.scope===key)return;
+  input.dataset.scope=key;
+  input.value=drafts.get(key)||'';
+  input.oninput=()=>{
+   drafts.delete(key);
+   if(input.value)drafts.set(key,input.value);
+   if(drafts.size>64)drafts.delete(drafts.keys().next().value);
+  };
+ }
+ function attach(snapshot,input){
+  const q=input?.value.trim();
+  return q?'我的问题：'+q+'\n\n所选读数与依据\n'+snapshot:snapshot;
+ }
+ return {box,bind,attach};
+})();

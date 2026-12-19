@@ -88,9 +88,11 @@ def status(root,ident):
         path=location(root,job['failure'])/'accepted.json'
         if path.is_file():
             receipt=read_json(path)
-            if receipt['id']==ident and receipt['report_sha256']==out.get('report_sha256'):
+            if (receipt['id']==ident and receipt['report_sha256']==out.get('report_sha256')
+                    and receipt.get('binding')==job['failure']):
                 out['acceptance']=receipt
-        if (p/'validity.json').is_file() and not current_report(p, root):
+        if ((p/'validity.json').is_file() or out.get('acceptance')) and not current_report(
+                p, root, receipt=out.get('acceptance')):
             out.update(state='error',error='原数据或规则已变化，请重新试算。',report=None,acceptance=None)
     if (p/'decision.json').exists():out['user_decision']=read_json(p/'decision.json')['user_decision']
     if job.get('workflow')=='warmup_annual' and 'warmup_windows' not in out.get('report',{}):
@@ -349,8 +351,9 @@ def _accept(root,ident,expected,decision=None):
         from user_result_review import prepare_decision
         prepare_decision(root,ident,report,job,decision)
     evidence=read_json(p/'outcome.json');require(evidence['passed'] is True and sha(p/'outcome.json')==(read_json(p/'decision.json')['evidence_sha256'] if report['recommendation']=='user_decision' else report['evidence_sha256']),'复核依据不完整。')
-    from history_locations import input_path
-    for ref in evidence['verified_sources']:require(sha(input_path(root,ref['path'],ref['sha256']))==ref['sha256'],'复核引用资料发生变化，请重新检查。')
+    from calendar_evidence import reviewed_sources
+    for source, checksum in reviewed_sources(root, evidence['verified_sources'], (p/'acceptance.json').is_file()):
+        require(sha(source)==checksum,'复核引用资料发生变化，请重新检查。')
     b,j,raw=target(root,job['batch'],job['index'])
     if j['status']=='passed' and raw.get('scientific_review',{}).get('id')==ident:
         reviewed(raw,root)

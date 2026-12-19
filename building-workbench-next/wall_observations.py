@@ -60,7 +60,7 @@ def attach(model,record,contract):
     return dict(frequency=frequency,points=points)
 
 
-def verify(db,config,step,days):
+def verify(db,config,step,days,*,row_keys=None):
     freq,interval_type=FREQUENCIES[config['frequency']]
     minutes=step if interval_type==-1 else 60
     expected=days*1440//minutes
@@ -74,11 +74,16 @@ def verify(db,config,step,days):
             matches=db.execute('SELECT ReportDataDictionaryIndex,Units,Type FROM ReportDataDictionary WHERE KeyValue=? COLLATE NOCASE AND Name=? COLLATE NOCASE AND ReportingFrequency=?',(key,name,freq)).fetchall()
             if len(matches)!=1 or tuple(matches[0])[1:]!=(unit,'Avg'):
                 raise ValueError('测点缺少对应输出或单位不符：'+key+' '+name)
+            # The full output scan may already have located this exact
+            # series. Retain all time, value and cardinality checks below.
+            keys=(row_keys or {}).get(matches[0][0])
+            restrict=(' AND r.ReportDataIndex IN ('+','.join(str(int(i)) for i in keys)+')'
+                      if keys and len(keys)==expected else '')
             row=db.execute('''SELECT COUNT(*),COUNT(DISTINCT t.TimeIndex),COUNT(DISTINCT t.SimulationDays*1440+t.Hour*60+t.Minute),
                 MIN(t.SimulationDays),MAX(t.SimulationDays),MIN(t.Interval),MAX(t.Interval),
                 SUM(CASE WHEN r.Value IS NULL OR ABS(r.Value)>1e300 OR (t.Hour*60+t.Minute)%? <> 0
                 OR t.Hour*60+t.Minute NOT BETWEEN ? AND 1440 THEN 1 ELSE 0 END)
                 FROM ReportData r JOIN Time t USING(TimeIndex) WHERE r.ReportDataDictionaryIndex=? AND t.IntervalType=?
-                AND COALESCE(t.WarmupFlag,0)=0''',(minutes,minutes,matches[0][0],interval_type)).fetchone()
+                AND COALESCE(t.WarmupFlag,0)=0'''+restrict,(minutes,minutes,matches[0][0],interval_type)).fetchone()
             if tuple(row)!=(expected,expected,expected,1,days,minutes,minutes,0):
                 raise ValueError('测点读数或时间轴不完整：'+key+' '+name)

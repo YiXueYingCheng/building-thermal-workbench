@@ -61,6 +61,17 @@ def checked(root,review,checksum,bundle_id,bundle_sha,record,queue_plan=None,*,h
 
 def prepare(root,ident,store,expected=None,separate_from=None,output_contract=OUTPUT_CONTRACT):
     root=Path(root).resolve();m,r,bundle_sha=saved_input(root,ident,store,expected)
+    if m.get('format')=='frozen_probe_v1':
+        if separate_from is not None:
+            raise ValueError('请从补测批次选择独立重跑。')
+        from probe_planning import _existing, _review
+        intent=m['probe_derivation']['intent']
+        row=_existing(root,intent)
+        if not row:raise ValueError('没有对应补测预算，请从原始结果核对。')
+        saved=_review(root,store,row,intent)
+        if saved['bundle_id']!=ident or saved['output_contract']!=output_contract:
+            raise ValueError('原补测输入或记录频率不一致，请从原批次核对。')
+        return dict(saved,preparation_reused=True)
     validate_output(r,output_contract)
     rows=[b for b in submitted(root,ident) if b['plan']['output_contract']==output_contract]
     if separate_from is not None:

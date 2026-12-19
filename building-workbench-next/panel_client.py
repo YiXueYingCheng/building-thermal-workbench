@@ -71,8 +71,10 @@ def calculation_progress(root, job):
             last = json.loads(lines[-1])
             if 'ended' in last:
                 result['stage'] = '正式计算 · 预热已结束'
+            elif 'missing_slot' in last:
+                result.update(stage=f'预热 · 第 {last["day"]} 天记录缺步', observed_steps=last.get('steps'))
             elif type(last.get('day')) is int:
-                result.update(stage=f'预热 · 已记录 {last["day"]} 天',warmup_day=last['day'],
+                result.update(stage=f'预热 · 已记录第 {last["day"]} 天',warmup_day=last['day'],
                               observed_steps=last.get('steps'))
     except (OSError,ValueError,KeyError,TypeError,OverflowError):
         pass

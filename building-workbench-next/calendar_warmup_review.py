@@ -148,26 +148,28 @@ def analyse(root,ident):
     write_json(p/'validity.json',dict(report=sha(p/'report.json'),files=signature(refs)),root)
 
 
-def current_report(p, root=None):
+def current_report(p, root=None, *, receipt=None):
     try:
-        meta=read_json(p/'validity.json')
-        if meta['report'] != sha(p/'report.json'):
-            return False
         from history_locations import workspace_path
-        sources = None
+        from calendar_rule_snapshots import signed_paths
+        meta=read_json(p/'validity.json')
+        report=read_json(p/'report.json')
+        sources=report.get('verified_sources', {})
+        if meta['report'] != sha(p/'report.json') or meta['files'].keys() != sources.keys():
+            return False
+        frozen=signed_paths(root,p,receipt,report) if receipt is not None else {}
         for original, expected in meta['files'].items():
+            if original in frozen:
+                continue  # Exact bytes already checked against this signed report.
             path = workspace_path(root, original) if root is not None else Path(original)
-            if path != Path(original):
-                if sources is None:
-                    sources = read_json(p/'report.json')['verified_sources']
-                if sha(path) != sources.get(original):
-                    return False
-            else:
+            if path == Path(original):
                 stat = path.stat()
                 if [stat.st_size, stat.st_mtime_ns] != expected:
                     return False
+            if sha(path) != sources[original]:
+                return False
         return True
-    except (OSError, KeyError, TypeError, ValueError):
+    except (OSError, KeyError, TypeError, ValueError, AttributeError):
         return False
 
 
@@ -213,6 +215,8 @@ def accept(root,p,job,expected,decision):
                  binding=failure_binding(j),report_sha256=expected,result=str(p/'calendar-result.json'),
                  result_sha256=sha(p/'calendar-result.json'))
     require(failure_binding(source(root,b['id'],j['idx'])[1])==receipt['binding'],'原算例已变化。')
+    from calendar_rule_snapshots import freeze
+    freeze(root,p,expected)
     write_json(loc/'accepted.json',receipt,root)
     return receipt
 

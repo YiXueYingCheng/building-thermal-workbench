@@ -97,6 +97,25 @@ def fail_attempt(q,job,phase,error):
         print('算例已记录失败，但诊断文件暂未写入：'+str(log_error),flush=True)
 
 
+def month_stop_reason(root,r):
+    """Only monthly full-output attempts have a measured runtime cap."""
+    limits=r.get('month_limits')
+    if not limits:
+        return None
+    from variable_outputs import check_running
+    try:
+        folder=r['folder']
+        volume=output_storage.volume(folder)
+        if output_storage.identity(volume)!=r['result_volume']:
+            return '整月全量记录的结果盘已经改变。'
+        size=sum(path.stat().st_size for path in folder.rglob('*') if path.is_file())
+        check_running(limits,time.monotonic()-r['started'],r['peak'],size,
+                      resources.snapshot(root),volume['free_gib'],r['policy'])
+    except (OSError, ValueError) as error:
+        return str(error)
+    return None
+
+
 def complete_attempt(q,r,rc):
     job=r['job'];root=q.root
     try:
@@ -157,8 +176,16 @@ def run(root,idle_exit=False):
                 r['memory']['reserved_gib']=max(r['resource_estimate']['reserved_gib'],latest['reserved_gib'],r['peak_working']*1.25+.05)
                 r['memory']['reserved_commit_gib']=max(r['resource_estimate']['reserved_commit_gib'],latest['reserved_commit_gib'],r['peak_commit']*1.25+.05)
                 rc=r['proc'].poll()
-                if rc is None:continue
-                complete_attempt(q,r,rc)
+                if rc is None:
+                    stop=month_stop_reason(root,r)
+                    if not stop:continue
+                    if r['proc'].poll() is None:
+                        r['proc'].terminate()
+                    r['proc'].wait(timeout=30)
+                    r['log'].close()
+                    fail_attempt(q,r['job'],'resource_limit',stop+' 本次已停止，原批次仍保留。')
+                else:
+                    complete_attempt(q,r,rc)
                 del active[key]
                 try:history.refresh()
                 except Exception as error:print('内存历史暂未更新，保留已读取的预算：'+str(error),flush=True)
@@ -190,6 +217,13 @@ def run(root,idle_exit=False):
                         if job:fail_attempt(q,job,'input',error)
                         reason=str(error)
                 if resource_estimate is not None:
+                    profile=candidate.get('variable_profile')
+                    if profile:
+                        from variable_outputs import month_limits, profile_allowance
+                        minimum=profile_allowance(profile)['memory_gib']
+                        resource_estimate=dict(resource_estimate)
+                        for key in ('reserved_gib','reserved_commit_gib'):
+                            resource_estimate[key]=max(resource_estimate.get(key) or 0,minimum)
                     estimate=resource_estimate['reserved_gib']
                     budget=resources.dispatch_budget(policy,machine,[r['memory'] for r in active.values()],estimate,
                         per_job_commit_gib=resource_estimate.get('reserved_commit_gib'),exclusive=candidate.get('exclusive',False))
@@ -197,6 +231,12 @@ def run(root,idle_exit=False):
                     budget.update({k:resource_estimate.get(k) for k in ('reference_peak_gib','reference_commit_gib','used_samples','legacy_peak','reserved_commit_gib','budget_note')})
                     budget.update(batch=candidate['batch'],index=candidate['idx'])
                     disk_budget=output_storage.dispatch_capacity(root,candidate['batch'],policy,list(active.values()))
+                    if profile or any(r['job']['case'].get('variable_profile') for r in active.values()):
+                        from variable_outputs import dispatch_disk
+                        disk_budget=dispatch_disk(root,disk_budget,profile,list(active.values()),policy)
+                    if profile and not budget['reason'] and (machine['available_gib']<budget['required_available_gib']
+                            or machine['commit_available_gib']<budget['required_commit_gib']):
+                        budget.update(reason='等待全量记录所需内存和提交额度',allowed=False)
                     budget['storage']=disk_budget
                     if budget['reason'] is None and disk_budget['reason']:budget.update(reason=disk_budget['reason'],allowed=False)
                     settling=startup_wait_seconds([dict(started_seconds=r['started'],unseen_configuration=r['resource_estimate']['unseen_configuration']) for r in active.values()],time.monotonic())
@@ -219,6 +259,9 @@ def run(root,idle_exit=False):
                         try:
                             try:
                                 plan=load_review(root,job['plan']['id'],job['checksum'],only_index=job['idx'])
+                                if profile or 'variable_profile' in plan['cases'][job['idx']]:
+                                    if plan['cases'][job['idx']]!=job['case'] or profile!=job['case'].get('variable_profile'):
+                                        raise ValueError('全变量排队记录与冻结清单不一致。')
                                 context=history.context(job['batch'],job['idx'])
                                 if context['case']['identity']!=job['identity']:
                                     raise ValueError('冻结算例与排队记录的身份不一致。')
@@ -248,6 +291,9 @@ def run(root,idle_exit=False):
                                     group.add(proc)
                                 except Exception:log.close();raise
                                 active[job['attempt']]=dict(proc=proc,log=log,folder=folder,job=job,started=time.monotonic(),memory={'working_gib':0,'commit_gib':0,'reserved_gib':estimate},peak=0,policy=policy,resource_estimate=resource_estimate,cpu=cpu_budget.ProcessSamples())
+                                if profile:
+                                    active[job['attempt']].update(month_limits=month_limits(profile),
+                                        result_volume=disk_budget['destination']['volume'])
                                 if token:
                                     active[job['attempt']]['shared_token']=token
                                     shared.bind(token,proc.pid)

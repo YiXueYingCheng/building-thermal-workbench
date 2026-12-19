@@ -173,6 +173,7 @@ function budgetAction(p,d,standalone){
  if(p.existing_batch)return `<aside class="budget-decision"><h4>已提交</h4><p>本次核对显示相同输入当前可复用的结果。</p>
  <button class="primary" data-prepared-batch="${esc(p.existing_batch.id)}">查看原批次</button>
  <button data-action="prepare-independent">另备独立清单（不计算）</button></aside>`;
+ if(d?.needs_compute&&d.storage?.variables?.preflight?.allowed===false)return '<aside class="budget-decision"><h4>资源预检未通过</h4><p>'+esc(d.storage.variables.preflight.reason)+' 请刷新预算。</p></aside>';
  const button=standalone?'data-question-submit':'data-action="submit-execution"';
  return `<aside class="budget-decision"><h4>${standalone?'已有预算':'提交到计算队列'}</h4>
  ${dest?`<p>结果保存到 <strong>${esc(dest.label)}</strong></p><small class="budget-path">${esc(dest.path)}</small>`:'<p>核对预算与结果保存位置后可以提交。</p>'}
@@ -194,6 +195,7 @@ function calculationBudgetView(p=S.executionReview,d=S.calculationBudget,standal
  return start+`<div class="budget-groups">${budgetCaseGroup(p,d,true)}${budgetCaseGroup(p,d,false)}</div>
  ${d.invalid_cache?`<p class="warning">其中 ${d.invalid_cache} 项缓存未通过核验，已计入「还要算」。</p>`:''}
  <small class="budget-stamp">核对于 ${esc(readableTime(d.created))}</small></section>${budgetAction(p,d,standalone)}</div>
+ ${d.storage?.variables?variableBudget(d.storage.variables.cost,d.storage.variables.preflight,d.storage.variables.estimate):''}
  ${diskWarning?`<p class="warning">${diskWarning} 请核对下方磁盘预算。</p>`:''}
  ${policyChanged?'<p class="warning">设备投入已变化，请刷新预算。</p>':''}
  <details class="budget-fold" ${queueDetailAttributes(p.id,'resources')}><summary>耗时与磁盘预算</summary>

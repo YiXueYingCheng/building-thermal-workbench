@@ -180,7 +180,8 @@ class Admission:
                     return None,'等待其他端新启动算例的资源采样稳定',[]
             ram = max([policy['reserve_gib']]+[r['floor_ram'] for r in peers])
             delta = ram-policy['reserve_gib']
-            if exclusive:
+            extra=storage.get('variable_allowance') or {}
+            if exclusive and not extra:
                 if min(machine['available_gib'],machine['commit_available_gib'])<=ram:
                     return None,'等待共享内存保留量',[]
             elif (machine['available_gib'] < budget['required_available_gib']+delta+sum(ram for ram,_ in growth)
@@ -195,6 +196,8 @@ class Admission:
                 growth = sum(json.loads(r['disks']).get(key,0) for r in peers)
                 if shutil.disk_usage(path).free < required+(floor-policy['disk_reserve_gib']+growth)*2**30:
                     return None,'等待共享磁盘满足各端启动预算',[]
+                if extra:
+                    amount=max(amount,extra['workspace_bytes' if path==self.root else 'target_bytes']/2**30)
                 disks[key] = disks.get(key,0)+amount
             token = uuid.uuid4().hex
             db.execute('INSERT INTO leases VALUES(?,?,?,NULL,NULL,?,?,?,?,?,?,?,NULL)',

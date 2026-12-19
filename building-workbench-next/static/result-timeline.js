@@ -28,7 +28,7 @@ function rtClose(){
 function rtShell(body){
  const d=rtDialog(), back=rtState.context?'返回月度差异':'返回结果';
  const sub=rtState.inventory?.city || rtState.context?.city || '';
- d.innerHTML=`<header class="viewer-head"><div><h2 id="rt-title">${sub?`<span class="rt-city">${esc(sub)}</span> · `:''}输出频率与时序明细</h2>${sub?`<p class="muted">算例 ${rtState.index+1}${rtState.inventory?.period?' · '+monthPeriodText(rtState.inventory.period):''}</p>`:''}</div><button data-rt-close autofocus>${back}</button></header>${rtState.inventory?rtFrequencyBanner(rtState.inventory):''}<div class="focused-body">${body}</div>`;
+ d.innerHTML=`<header class="viewer-head"><div><h2 id="rt-title">${sub?`<span class="rt-city">${esc(sub)}</span> · `:''}<span id="rt-view-title">计算结果概览</span></h2>${sub?`<p class="muted">算例 ${rtState.index+1}${rtState.inventory?.period?' · '+monthPeriodText(rtState.inventory.period):''}</p>`:''}</div><button data-rt-close autofocus>${back}</button></header>${rtState.inventory?rtFrequencyBanner(rtState.inventory):''}<div class="focused-body">${body}</div>`;
  if(d.open)d.querySelector('[data-rt-close]').focus({preventScroll:true});
 }
 function rtCaseUrl(kind,batch,index,extra={}){return '/api/result-timeline/'+kind+'?'+new URLSearchParams({batch,index,...extra});}
@@ -61,17 +61,16 @@ function rtFrequencyBanner(d){
 }
 function rtInventory(d){
  const [start,,end]=d.period, monthChoices=Array.from({length:end-start+1},(_,i)=>[start+i,(start+i)+' 月']);
- const tabs=[['month','月度概览'],...(d.systems.length?[['daily','逐日冷热需求']]:[]),['series','按指标查明细'],['source','输出清单与来源']];
+ const tabs=[['month','月度概览'],...(d.systems.length?[['daily','逐日冷热需求']]:[]),['source','输出清单与来源']];
  const sides=rtState.context?.sides;
  const context=sides?`<label>对照工况<select id="rt-side">${options(sides.map((s,i)=>[i,s.name]),rtState.context.side)}</select></label>`:'';
  return `${d.registered_status==='review'?'<p class="warning" role="status">此结果仍待复核。可在「输出清单与来源」查看接受说明。</p>':''}<div class="rt-navigation"><div class="rt-toolbar">${context}<label>查看月份<select id="rt-month">${options(monthChoices,rtState.month)}</select></label></div>
- <div class="rt-tabs" role="group" aria-label="查看内容">${tabs.map(([k,v])=>`<button data-rt-tab="${k}" aria-pressed="false">${v}</button>`).join('')}${d.stack_selections?.length?'<button data-stack-open data-batch="'+esc(d.batch)+'" data-index="'+d.index+'">材料响应</button>':''}</div></div>
+ <div class="rt-tabs" role="group" aria-label="查看内容">${tabs.map(([k,v])=>`<button data-rt-tab="${k}" aria-pressed="false">${v}</button>`).join('')}${explorerEntry(rtReference(d))}${d.stack_selections?.length?'<button data-stack-open data-batch="'+esc(d.batch)+'" data-index="'+d.index+'">材料响应</button>':''}</div></div>
  <section data-rt-panel="month"></section>
  ${d.systems.length?`<section data-rt-panel="daily" hidden><h3>逐日显热需求</h3><div class="rt-fields"><label>查看范围<select id="rt-system">${d.building_daily_issue?'':'<option value="">整栋建筑（全部系统）</option>'}${rtOptions(d.systems)}</select></label>${rtDateFields('rt')}</div>${d.building_daily_issue?`<p class="muted">${esc(d.building_daily_issue)}</p>`:'<button data-rt-period>选择整个计算时段</button>'}<button class="primary" data-rt-load>读取所选范围</button><div id="rt-daily" aria-live="polite"></div></section>`:''}
- <section data-rt-panel="series" hidden></section>
  <section data-rt-panel="source" hidden><h3>实际输出频率</h3><p>${esc(d.acceptance_note||'沿用已登记接受范围')}</p><div class="viewer-table"><table class="table"><thead><tr><th>频率</th><th>时间记录数</th></tr></thead><tbody>${d.frequencies.map(f=>`<tr><td>${esc(f.label)}</td><td>${f.records}</td></tr>`).join('')}</tbody></table></div>
  <details><summary>按变量类别查看输出数量</summary><div class="viewer-table"><table class="table"><thead><tr><th>变量类别</th><th>频率</th><th>登记项数</th></tr></thead><tbody>${d.coverage.map(x=>`<tr><td>${esc(x.signal)}</td><td>${esc(rtFreq[x.frequency]||x.frequency)}</td><td>${x.items}</td></tr>`).join('')}</tbody></table></div></details>
- <details><summary>原始变量与对象（${d.dictionary.length} 项）</summary><label>搜索变量或对象<input id="rt-dictionary-search"></label><div id="rt-dictionary"></div></details>
+ <details><summary>原始变量与对象（${d.dictionary.length} 项）</summary><label>查找原始输出<input type="search" id="rt-dictionary-search" placeholder="输入中文指标、原变量、对象或 #编号"></label><div id="rt-dictionary"></div></details>
  <details><summary>文件与核对时间</summary><p>SQL 校验值 <code>${esc(d.sql_sha256)}</code></p><p>文件核对 ${format(d.timing.verification_seconds,3)} 秒，读取与登记复查 ${format(d.timing.query_seconds,3)} 秒。</p></details></section>`;
 }
 function rtMonthView(){
@@ -89,7 +88,7 @@ function rtMonthView(){
  }
  const finer=d.dictionary.some(r=>['Hourly','Zone Timestep'].includes(r.ReportingFrequency));
  const signals=[...new Set(d.dictionary.filter(r=>r.KeyValue==='EMS' && rtControlName(r.Name) && rtQueryable.includes(r.ReportingFrequency)).map(r=>r.Name))];
- const shortcuts=signals.length>4?`<label>材料控制指标<select id="rt-material-signal">${options(signals.map(n=>[n,rtControlName(n)]),signals[0])}</select></label><button data-rt-tab-jump="series" data-rt-control-picker>查看材料时序</button>`:signals.map(name=>`<button data-rt-tab-jump="series" data-rt-control="${esc(name)}">查看${esc(rtControlName(name))}</button>`).join('');
+ const shortcuts=signals.length>4?`<label>材料控制指标<select id="rt-material-signal">${options(signals.map(n=>[n,rtControlName(n)]),signals[0])}</select></label><button data-rt-explore data-rt-control-picker>查看材料时序</button>`:signals.map(name=>`<button data-rt-explore data-rt-control="${esc(name)}">查看${esc(rtControlName(name))}</button>`).join('');
  const note=signals.length?'按指标查看实际保存的材料状态。区间占比无法还原区间内的具体切换时刻。':'本结果未登记可识别的材料控制时序。';
  const daily=d.systems.length?(d.building_daily_issue?'本月可查看各系统的逐日供暖、制冷需求。':'可查看整栋建筑或单个系统的逐日供暖、制冷需求。'):finer?'可按指标查看已记录的细时段。':'本结果的房间或系统需求明细请按实际输出频率查看。';
  return `${row?sensibleLoadSummary(row,`${m} 月建筑显热需求`):'<p>本结果没有建筑月度冷热需求汇总。</p>'}
@@ -110,17 +109,55 @@ function rtEstimate(){
  const freq=d.querySelector('#rt-est-frequency').value,n=freq==='day'?1:freq==='hour'?24:1440/rtState.inventory.step_minutes;
  out.textContent=`${rtMD(rtState.month,day)} 至 ${rtMD(rtState.month,day+days-1)}，每个变量、每个对象预计 ${format(days*n,0)} 个读数。实际文件大小还取决于输出对象数量。`;
 }
+function rtReference(d){
+ return {batch_id:d.batch,index:d.index,result_sha256:d.summary_sha256};
+}
+function rtResultEntries(ref){
+ const button=(view,title)=>`<button class="batch-timeline-entry" data-rt-batch="${esc(ref.batch_id)}" data-rt-index="${Number(ref.index)}" data-rt-view="${view}">${title}</button>`;
+ return [explorerEntry(ref),button('month','计算结果概览'),button('source','输出清单与来源')].join(' ');
+}
 function rtDictionary(){
  const target=rtDialog().querySelector('#rt-dictionary');if(!target)return;
- const q=rtDialog().querySelector('#rt-dictionary-search').value.trim().toLowerCase();
- const rows=rtState.inventory.dictionary.filter(r=>[rtVariableName(r.Name),r.Name,r.KeyValue,r.ReportingFrequency].join(' ').toLowerCase().includes(q));
- target.innerHTML=`<p>匹配 ${rows.length} 项，显示前 ${Math.min(rows.length,100)} 项。</p><div class="viewer-table"><table class="table"><thead><tr><th>原变量</th><th>原对象</th><th>频率</th><th>单位／统计</th></tr></thead><tbody>${rows.slice(0,100).map(r=>`<tr><td>${esc(r.Name)}</td><td>${esc(r.KeyValue)}</td><td>${esc(rtFreq[r.ReportingFrequency]||r.ReportingFrequency)}</td><td>${esc(r.Units||'无量纲')} · ${esc(r.Type)}</td></tr>`).join('')}</tbody></table></div>`;
+ const q=rtDialog().querySelector('#rt-dictionary-search').value.normalize('NFKC').trim().toLowerCase();
+ const rows=rtState.inventory.dictionary.filter(r=>{
+   if(/^#-?[0-9]+$/.test(q))return q==='#'+r.ReportDataDictionaryIndex;
+   const fields=[r.display?.label,...(r.display?.aliases||[]),rtVariableName(r.Name),r.Name,r.KeyValue,r.ReportingFrequency,rtFreq[r.ReportingFrequency]];
+   return fields.join(' ').normalize('NFKC').toLowerCase().includes(q);
+ });
+ const line=r=>{
+   const id=r.ReportDataDictionaryIndex,name=rtControlName(r.Name)||r.display?.label||rtVariableName(r.Name);
+   const action=!r.IsMeter&&rtQueryable.includes(r.ReportingFrequency)?`<button data-rt-variable="${id}">查看数据</button>`:'仅列示';
+   return `<tr><td>#${id} · ${esc(name)}${r.Name!==name?`<br><small>${esc(r.Name)}</small>`:''}</td>
+     <td>${esc(r.KeyValue)}</td><td>${esc(rtFreq[r.ReportingFrequency]||r.ReportingFrequency)}</td>
+     <td>${esc(r.Units||'无量纲')} · ${esc(r.Type)}</td><td>${action}</td></tr>`;
+ };
+ target.innerHTML=`<p>匹配 ${rows.length} 项，显示前 ${Math.min(rows.length,100)} 项。</p><div class="viewer-table"><table class="table"><thead><tr><th>原变量</th><th>原对象</th><th>频率</th><th>单位／统计</th><th>数据探索</th></tr></thead><tbody>${rows.slice(0,100).map(line).join('')}</tbody></table></div>`;
+}
+function rtExploreFromTimeline(b){
+ const d=rtState.inventory,ref=rtReference(d);
+ const name=b.dataset.rtControl||rtDialog().querySelector('#rt-material-signal')?.value;
+ const match=d.dictionary.filter(r=>!r.IsMeter&&(b.hasAttribute('data-rt-variable')?
+  r.ReportDataDictionaryIndex===Number(b.dataset.rtVariable):r.KeyValue==='EMS'&&r.Name===name));
+ const f=rtQueryable.find(freq=>match.some(r=>r.ReportingFrequency===freq));
+ const rows=match.filter(r=>r.ReportingFrequency===f);
+ if(!f||rows.length!==1){
+   rtShowTab('source');
+   const search=rtDialog().querySelector('#rt-dictionary-search');
+   search.closest('details').open=true;search.value=name||'';rtDictionary();search.focus();return;
+ }
+ const [sm,sd,em,ed]=d.period;
+ let {start,end,first,last}=rtMonthRange();
+ if(f==='Run Period'){start=rtMD(sm,sd);end=rtMD(em,ed);}
+ if(f==='Zone Timestep'&&(last-first+1)*1440/d.step_minutes>12000)end=rtMD(rtState.month,first+6);
+ void openExplorer(ref,b,{sha:d.summary_sha256,ids:[rows[0].ReportDataDictionaryIndex],start,end,bin:'raw',point:0,mode:'metric'});
 }
 function rtShowTab(tab){
  const d=rtDialog(),panel=d.querySelector(`[data-rt-panel="${tab}"]`);if(!panel)return;
  for(const p of d.querySelectorAll('[data-rt-panel]'))p.hidden=p!==panel;
  for(const b of d.querySelectorAll('[data-rt-tab]'))b.setAttribute('aria-pressed',String(b.dataset.rtTab===tab));
+ if(rtState.tab!==tab)d.querySelector('.focused-body').scrollTop=0;
  rtState.tab=tab;
+ d.querySelector('#rt-view-title').textContent=tab==='source'?'输出清单与来源':'计算结果概览';
  if(tab==='month' && panel.dataset.month!==String(rtState.month)){
    panel.innerHTML=rtMonthView();panel.dataset.month=rtState.month;rtEstimate();
  }
@@ -128,10 +165,10 @@ function rtShowTab(tab){
   panel.dataset.initialRead='1';
   void rtLoad();
  }
- if(tab==='series'&&!panel.children.length)rtSeriesSetup(panel);
  if(tab==='source'&&!d.querySelector('#rt-dictionary').children.length)rtDictionary();
 }
 async function rtOpen(batch,index,context=null,trigger=document.activeElement){
+ const view=trigger?.dataset?.rtView;
  const key=JSON.stringify([batch,index,context]),dialog=rtDialog();
  const same=rtState?.key===key;
  const state=same?rtState:{key,batch,index,context,month:context?.month};
@@ -148,14 +185,17 @@ async function rtOpen(batch,index,context=null,trigger=document.activeElement){
    if(rtState!==state||request!==state.openRequest)return;
    const d=receipt.summary,expected=context?.sides[context.side];
    if(expected && (expected.sha!==d.summary_sha256 || !['passed','reused'].includes(d.registered_status)))throw Error('已有结果登记发生变化，请返回对比集重新读取。');
-   if(state.inventory===d)return;
-   rtSequence++;state.seriesRequest=(state.seriesRequest||0)+1;state.daily=null;state.series=null;
+   if(state.inventory===d){
+     if(view&&view!==state.tab&&!(view==='month'&&state.tab==='daily'))rtShowTab(view);
+     return;
+   }
+   rtSequence++;state.daily=null;
    state.inventory=d;
    state.month=state.month>=d.period[0]&&state.month<=d.period[2]?state.month:d.period[0];
-   rtShell(rtInventory(d));rtShowTab((d.monthly_loads?.length||Object.keys(d.monthly_controls||{}).length)?'month':'series');
+   rtShell(rtInventory(d));rtShowTab(view||'month');
  }catch(e){
    if(rtState===state&&request===state.openRequest){
-    rtSequence++;state.seriesRequest=(state.seriesRequest||0)+1;state.inventory=null;state.series=null;state.daily=null;
+    rtSequence++;state.inventory=null;state.daily=null;
     rtShell(`<p class="warning" role="alert">${esc(e.message)}</p><p>可返回结果检查原始资料。</p>`);
    }
  }finally{
@@ -168,20 +208,10 @@ function rtInvalidate(){
  const t=rtDialog().querySelector('#rt-daily');if(t)t.textContent='请读取所选范围的逐日需求。';
 }
 document.addEventListener('click',e=>{
- const b=e.target.closest('[data-rt-period],[data-rt-batch],[data-rt-close],[data-rt-load],[data-rt-export],[data-rt-day],[data-rt-tab],[data-rt-tab-jump],[data-rt-rooms],[data-rt-room-retry]');
+ const b=e.target.closest('[data-rt-period],[data-rt-batch],[data-rt-close],[data-rt-load],[data-rt-export],[data-rt-day],[data-rt-tab],[data-rt-tab-jump],[data-rt-rooms],[data-rt-room-retry],[data-rt-variable],[data-rt-explore]');
  if(!b)return;e.preventDefault();e.stopImmediatePropagation();
- if(b.dataset.rtTab||b.dataset.rtTabJump){
-   rtShowTab(b.dataset.rtTab||b.dataset.rtTabJump);
-   const d=rtDialog(),name=b.dataset.rtControl||(b.hasAttribute('data-rt-control-picker') && d.querySelector('#rt-material-signal')?.value);
-   if(name){
-     d.querySelector('#rt-variable-name').value=name;
-     d.querySelector('#rs-search').value='';
-     rtSeriesOptions(true);
-     const freq=d.querySelector('#rs-frequency');
-     freq.value=['Zone Timestep','Hourly','Daily','Monthly','Run Period'].find(f=>[...freq.options].some(o=>o.value===f));
-     rtSeriesOptions(false);rtSeriesDates();rtSeriesInvalidate();rtReadSeries();
-   }
- }
+ if(b.hasAttribute('data-rt-variable')||b.hasAttribute('data-rt-explore'))rtExploreFromTimeline(b);
+ else if(b.dataset.rtTab||b.dataset.rtTabJump)rtShowTab(b.dataset.rtTab||b.dataset.rtTabJump);
  else if(b.hasAttribute('data-rt-close'))rtClose();
  else if(b.hasAttribute('data-rt-period')){
    const d=rtDialog(),[sm,sd,em,ed]=rtState.inventory.period;
@@ -224,7 +254,7 @@ document.addEventListener('change',e=>{
    if(rtDialog().querySelector('#rt-start')){
      rtDialog().querySelector('#rt-start').value=range.start;rtDialog().querySelector('#rt-end').value=range.end;
    }
-   rtSeriesDates();rtShowTab(rtState.tab);
+   rtShowTab(rtState.tab);
  }
 });
 function rtChart(data){
@@ -352,12 +382,12 @@ resultViewContent=function(v){
  if(d&&v.kind==='batch'){
    const row=S.executionResults.results.find(r=>r.index===S.batchSelected);
    const batch=esc(row.evidence.batch_id),idx=row.evidence.index;
-   d.groups.summary+=`<p><button data-rt-batch="${batch}" data-rt-index="${idx}">查看输出频率与时序明细 ↗</button>
+   d.groups.summary+=`<p>${rtResultEntries(row.evidence)}
      ${row.stack_response?.selections?.length?`<button data-stack-open data-batch="${batch}" data-index="${idx}">材料响应</button>`:''}
      ${spectralOpenButton([row.evidence],true)} ${row.spectral_variant?spectralOpenButton([row.evidence]):''}</p>`;
  }
  return d;
 };
 const rtPriorReport=raReport;
-raReport=function(r){return rtPriorReport(r)+`<p><button data-rt-batch="${esc(r.batch)}" data-rt-index="${r.index}">查看输出频率与时序明细 ↗</button></p>`;};
+raReport=function(r){return rtPriorReport(r)+`<p>${rtResultEntries(rtReference(r))}</p>`;};
 

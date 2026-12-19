@@ -91,6 +91,32 @@ def reconcile(daily,hourly,summary):
         metric='建筑显热供热需求与制冷需求，kWh；逐小时累加，不是电耗。',date_basis='非闰参考年，1 月 1 日至 12 月 31 日；小时终点 1–24 归属该日。')
 
 
+def historical_file(path,reader,expected=None):
+    # Relative model references belong to the original layout even if the
+    # model itself was moved to a directory keyed by its SHA-256.
+    from history_locations import locations,workspace_path
+    import os
+    catalog=getattr(reader,'catalog',None) or {}
+    path=Path(os.path.abspath(path))
+    evidence=catalog.get('_archived_sources',{}).get(str(path))
+    migrated=catalog.get('_migrated_workspace')
+    pinned=evidence[1] if evidence else None
+    if migrated and not pinned:
+        table=locations(migrated)
+        rel=table.get('external_paths',{}).get(os.path.normcase(str(path)))
+        if rel and Path(rel).is_relative_to('data/history-locations/files'):
+            registered=workspace_path(migrated,path)
+            pinned=registered.stem
+            entry=table['inputs'].get(pinned,{})
+            if (entry.get('kind')!='local' or entry.get('path')!=rel
+                    or len(pinned)!=64 or set(pinned)-set('0123456789abcdef')):
+                raise ValueError('历史文件映射缺少匹配的内容登记。')
+    if pinned and expected and pinned!=expected:
+        raise ValueError('原始登记和历史文件摘要不一致。')
+    h=expected or pinned or sha(path)
+    return reader.check(dict(path=str(path),sha256=h)),h
+
+
 def model_value(model,folder,reader):
     value=copy.deepcopy({k:v for k,v in model.items() if not k.startswith('Output')})
     loc=value.get('Site:Location',{})
@@ -99,7 +125,7 @@ def model_value(model,folder,reader):
     value['Site:Location']={'location':next(iter(loc.values()))}
     for s in value.get('Schedule:File',{}).values():
         path=Path(s['file_name']);path=path if path.is_absolute() else Path(folder)/path
-        checksum=sha(path);reader.check(dict(path=str(path),sha256=checksum))
+        _,checksum=historical_file(path,reader)
         s['file_name']='sha256:'+checksum
     return value
 
@@ -110,7 +136,7 @@ def inspect(source,catalog,reader=None):
         daily_checks_passed=False,can_adopt=False,weather_sha256=source['weather_sha256'],evidence=[],issues=[])
     observed={}
     def file(path,expected=None):
-        h=expected or sha(path);p=reader.check(dict(path=str(path),sha256=h));observed[str(p)]=h
+        p,h=historical_file(path,reader,expected);observed[str(p)]=h
         return p
     try:
         file(source['anchor']['path'],source['anchor']['sha256'])
@@ -123,7 +149,7 @@ def inspect(source,catalog,reader=None):
         file(source['weather_path'],source['weather_sha256'])
         counts=reconcile(csv_rows(daily),csv_rows(hourly),summary)
         path=file(folder/'controlled/model.epJSON');model=read_json(path)
-        normalized=model_value(model,path.parent,reader)
+        normalized=model_value(model,folder/'controlled',reader)
         timestep=next(iter(model['Timestep'].values()))['number_of_timesteps_per_hour']
         period=next(iter(model['RunPeriod'].values()))
         actual=[period[k] for k in ('begin_month','begin_day_of_month','end_month','end_day_of_month')]
@@ -138,7 +164,7 @@ def inspect(source,catalog,reader=None):
         else:
             for p,h in source['protected'].items():file(p,h)
             template=Path(source['template'])/'W00/controlled/model.epJSON'
-            expected=model_value(read_json(template),template.parent,reader)
+            expected=model_value(read_json(file(template)),template.parent,reader)
             expected['Site:Location']=normalized['Site:Location']
             if expected!=normalized:raise ValueError('原参考模型不符合已冻结模板及登记地点。')
             model_binding='frozen_template_with_location'
@@ -192,7 +218,8 @@ def build(record,catalog,root=ROOT):
                 item['input_match']=digest(current)==item['physical_sha256']
                 item['compatibility']='非输出模型及作息、气象内容匹配；旧执行证据及警告仍需确认。' if item['input_match'] else '旧模型与当前原构造参考不同，不能直接作为本方案参考。'
                 if not item['input_match']:
-                    old=model_value(read_json(Path(source['folder'])/'controlled/model.epJSON'),Path(source['folder'])/'controlled',reader)
+                    original,_=historical_file(Path(source['folder'])/'controlled/model.epJSON',reader,item['model_sha256'])
+                    old=model_value(read_json(original),Path(source['folder'])/'controlled',reader)
                     item['different_object_types']=[k for k in sorted(set(old)|set(current)) if old.get(k)!=current.get(k)]
             row['sources'].append(item)
         if found:row['status']='matched_pending_review' if any(s['input_match'] for s in row['sources']) else 'found_needs_review'

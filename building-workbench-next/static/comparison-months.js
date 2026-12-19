@@ -37,6 +37,27 @@ function monthChange(site,metric){
   value:format(Math.abs(relative?percent:delta)),unit:relative?'%':'kWh',
   note:relative?`相差 ${format(Math.abs(delta))} kWh`:delta!==0?'参考需求为零，按绝对差值显示':'两侧需求相同'};
 }
+function commonMonthLink(d,month,site,day){
+ const req=comparisonRequest(),p=new URLSearchParams({panel:'compare',comparison:req.id,left_source:req.left_source,
+  right_source:req.right_source,mode:req.mode,month:month.month,site:site.site_id,day,
+  metric:monthDisplayMetric(d,site),dataset:d.dataset_sha256});
+ return new URL('/?'+p,location.origin).href;
+}
+async function restoreMonthLink(p){
+ const month=Number(p.get('month')),day=Number(p.get('day'));
+ if(!p.get('dataset')||!p.get('site')||!Number.isInteger(month)||!Number.isInteger(day))throw Error('读数链接缺少地点、日期或结果标识。');
+ if(!await showComparisonResults()||S.view!=='compare'||S.comparePage!=='results')return;
+ const d=S.comparisonData,m=d?.common_months?.months.find(v=>v.month===month);
+ const site=m?.sites.find(v=>v.site_id===p.get('site')&&!v.reason);
+ if(!d||d.dataset_sha256!==p.get('dataset')||!site||day<1||day>m.days||monthDisplayMetric(d,site)!==p.get('metric')){
+  S.comparisonData=null;S.comparisonReceipt=null;
+  throw Error('原对照、地点或结果标识已变化，无法定位当日读数。请核对双方来源。');
+ }
+ rememberCommonMonth(d,month,site.site_id);
+ const state=monthDailyState(d,m,site);
+ Object.assign(state,{trendDay:day,pinned:true,pane:'trend'});
+ requestAnimationFrame(()=>{if(currentMonthDaily()?.state===state)document.querySelector('month-load-trend')?.scrollIntoView({block:'center'});});
+}
 function monthQuestionText(d,month,site,row,metric,chart){
  const field=metric+'_kWh',delta=row.left[field]-row.right[field];
  const evidence=d.sites.find(s=>s.site_id===site.site_id);
@@ -54,12 +75,14 @@ function monthQuestionText(d,month,site,row,metric,chart){
    `取值批次 ${source.batch_id} · 算例索引 ${source.index}`);
   if(source.original_failure)lines.push(`原批次 ${source.original_failure.batch_id}，本地点采用补算结果。`);
  }
+ if(chart==='逐日走势'&&typeof location!=='undefined'&&typeof comparisonRequest==='function')
+   lines.push('本工作区只读位置 '+commonMonthLink(d,month,site,Number(row.date.slice(-2))));
  return lines.join('\n');
 }
 
-function copyMonthQuestion(d,month,site,row,metric,chart){
- return copyChartQuestion(monthQuestionText(d,month,site,row,metric,chart),
-  `已复制 ${site.city} ${row.date} 的${metricNames[metric]}读数与来源，可粘贴给 AI。`);
+function copyMonthQuestion(d,month,site,row,metric,chart,input){
+ return copyChartQuestion(chartPrompts.attach(monthQuestionText(d,month,site,row,metric,chart),input),
+  `已复制 ${site.city} ${row.date} 的${metricNames[metric]}读数与来源${input?.value.trim()?'，含你的问题':''}。`);
 }
 
 function commonMonthChart(d,m,site){
@@ -382,6 +405,7 @@ function monthDailyView(state){
    <dl>${['left','right'].map(side=>`<div><dt><i class="cm-key ${side}" aria-hidden="true"></i>${side==='left'?'参考':'研究'}</dt><dd>${format(selected[side][field])} <small>kWh</small></dd></div>`).join('')}</dl>
   </div><div class="cm-delta-figure">${monthDailyPlot(deltas,day)}
    ${deltas.every(v=>v===0)?'<p class="cm-flat-note">本月每天的需求均持平。</p>':''}</div></div>
+  ${chartPrompts.box('cm-delta-question','例如，哪一天的需求差值最大？请说明计算依据。')}
   <div class="cm-delta-footer"><button type="button" data-cm-daily="copy">复制给 AI</button><button id="cm-room-toggle" data-cm-daily="rooms" aria-expanded="${!!state.roomOpen}" aria-controls="cm-room-detail">${state.roomOpen?'收起房间明细':'按房间展开'}</button></div>
   <section id="cm-room-detail" aria-label="房间负荷明细"${state.roomOpen?'':' hidden'}>${state.roomOpen?monthRoomTable(state):''}</section>`;
  }
@@ -404,6 +428,7 @@ function refreshMonthDaily(state,focus){
   else if(active.dataset.metric)focus=`[data-metric="${CSS.escape(active.dataset.metric)}"]`;
  }
  target.innerHTML=monthDailyView(state);
+ chartPrompts.bind(target.querySelector('#cm-delta-question'),['delta',state.key,state.day,state.metric]);
  const scroller=target.querySelector('.cm-room-scroll');
  if(scroller)scroller.scrollTop=state.roomScroll||0;
  if(focus)target.querySelector(focus)?.focus({preventScroll:true});
@@ -416,7 +441,7 @@ document.addEventListener('click',event=>{
  const {d,month,site,state}=currentMonthDaily();
  const action=control.dataset.cmDaily;
  if(action==='copy'){
-  void copyMonthQuestion(d,month,site,state.rows[state.day-1],state.metric,'每日需求差值');
+  void copyMonthQuestion(d,month,site,state.rows[state.day-1],state.metric,'每日需求差值',document.getElementById('cm-delta-question'));
   return;
  }
  if(action==='toggle')state.open=!state.open;
@@ -470,8 +495,10 @@ function installMonthTrend(){
     Object.assign(this,current);
     this.metric=monthDisplayMetric(this.d,this.site);
     try{this.follow=localStorage.getItem('cm-follow-mouse')==='on';}catch{this.follow=false;}
-    if(!this.follow)this.state.pinned=false;
+    if(this.state.pinned)this.follow=true;
     this.update();
+    const delta=document.getElementById('cm-delta-question');
+    chartPrompts.bind(delta,['delta',this.state.key,this.state.day,this.state.metric]);
     this.observer=new ResizeObserver(()=>{
      if(this.plot?.clientWidth&&this.plot.clientWidth!==this.width)this.draw();
     });
@@ -498,7 +525,8 @@ function installMonthTrend(){
    <select aria-label="走势日期">${s.rows.map((r,i)=>`<option value="${i+1}">${this.month.month} 月 ${i+1} 日</option>`).join('')}</select></div></div>
    <div class="cm-readings"><dl aria-live="polite" aria-atomic="true">${['参考','研究','当日差值'].map((t,i)=>`<div><dt${i<2?' class="cm-key '+(i===0?'left':'right')+'"':''}>${t}</dt><dd><b></b><small>kWh</small></dd></div>`).join('')}</dl></div>
    <svg class="cm-trend-svg" role="img"></svg>
-   <div class="cm-trend-foot"><span id="cm-tracking-hint" role="status"></span><div class="cm-chart-actions"><button type="button" data-copy-reading>复制给 AI</button><button type="button" data-export-daily>导出逐日 CSV</button></div></div>`;
+   ${chartPrompts.box('cm-trend-question','例如，这一天的降幅和全月平均相比如何？')}
+   <div class="cm-trend-foot"><span id="cm-tracking-hint" role="status"></span><div class="cm-chart-actions"><button type="button" data-copy-day-link>复制读数位置</button><button type="button" data-copy-reading>复制给 AI</button><button type="button" data-export-daily>导出逐日 CSV</button></div></div>`;
    this.plot=this.querySelector('svg');
    const select=this.querySelector('select');
    select.onchange=()=>this.selectDay(Number(select.value));
@@ -515,9 +543,13 @@ function installMonthTrend(){
     if(e.key==='Enter'||e.key===' '){e.preventDefault();if(!e.repeat)togglePin();}
     if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();this.selectDay(Math.max(1,Math.min(s.rows.length,s.trendDay+(e.key==='ArrowRight'?1:-1))));}
    };
+   this.querySelector('[data-copy-day-link]').onclick=e=>{
+    e.stopPropagation();
+    void copyChartQuestion(commonMonthLink(this.d,this.month,this.site,s.trendDay),'已复制本工作区的只读位置。');
+   };
    this.querySelector('[data-copy-reading]').onclick=e=>{
     e.stopPropagation();
-    void copyMonthQuestion(this.d,this.month,this.site,s.rows[s.trendDay-1],this.metric,'逐日走势');
+    void copyMonthQuestion(this.d,this.month,this.site,s.rows[s.trendDay-1],this.metric,'逐日走势',this.querySelector('#cm-trend-question'));
    };
    this.querySelector('[data-export-daily]').onclick=e=>{
     e.stopPropagation();
@@ -580,6 +612,7 @@ function installMonthTrend(){
   selectDay(day){
    const s=this.state,r=s.rows[day-1],x=this.x(day-1),field=this.field;
    s.trendDay=day;this.querySelector('select').value=String(day);
+   chartPrompts.bind(this.querySelector('#cm-trend-question'),['trend',s.key,day,this.metric]);
    this.plot.querySelector('.cm-guide').setAttribute('d',`M${x},12 V148`);
    for(const dot of this.plot.querySelectorAll('circle')){
     dot.setAttribute('cx',x);dot.setAttribute('cy',this.y(r[dot.dataset.side][field]));

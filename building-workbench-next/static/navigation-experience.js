@@ -86,6 +86,48 @@ async function openPanelDestination(params){
  if(!job)throw Error('这条算例已不在当前队列，请核对批次或地点。');
  revealPanelBatch(batch,job);
  const section=params.get('section');
+ if(params.get('question')==='roof' && params.get('probe')==='1' && !params.has('explorer')){
+  if(kind!=='case'||section!=='result'||!['passed','reused'].includes(job.status))
+   throw Error('需要自动核验通过的原算例。');
+  const q=new URLSearchParams();
+  for(const name of ['batch','index','sha','surface','focus','frequency','start','end']){
+   if(params.getAll(name).length!==1)throw Error('研究问题缺少定位信息，请从研究页重新进入。');
+   q.set(name,params.get(name));
+  }
+  const [answer,{summary:inv}]=await Promise.all([api('/api/research-questions?'+q),rtReadInventory(batch.id,job.idx)]);
+  const request=answer.suggestion;
+  if(S.view!=='execution')return;
+  if(!request||request.frequency!=='Timestep'||request.sha!==inv.summary_sha256||
+     request.batch!==inv.batch||request.index!==inv.index)throw Error('原问题已变化或不再需要逐步补测，请回到研究页重新核对。');
+  const back='/research-questions.html?'+q;
+  showProbePreview(inv,{key:request.surface,zone:request.zone},null,
+    id=>inv.dictionary.some(x=>x.ReportDataDictionaryIndex===id),
+    id=>location.assign('/?'+new URLSearchParams({panel:'case',section:'result',batch:batch.id,index:job.idx,sha:request.sha,explorer:1,variables:id,start:request.start,end:request.end})),
+    {...request,back});
+  return;
+ }
+ if(params.get('compareOutputs')==='1'){
+  if(kind!=='case'||section!=='result'||!['passed','reused'].includes(job.status))throw Error('请先选择已核验的原批次。');
+  if(await loadBatchResults(batch.id,true)&&S.executionResults?.id===batch.id){
+   const row=S.executionResults.results.find(r=>r.index===job.idx);
+   if(row?.evidence?.batch_id!==batch.id||row.evidence.index!==job.idx)throw Error('请从实际取值批次核对。');
+   const full=params.get('tier')==='variables';
+   if(full&&(!params.get('sha')||params.get('sha')!==row.evidence.result_sha256))throw Error('原批次结果已变化，请返回计算安排重新核对。');
+   await openExplorer(row.evidence,null,null,full?'variables':true);
+  }
+  return;
+ }
+ if(params.has('explorer')){
+  if(kind!=='case'||section!=='result'||!['passed','reused','review'].includes(job.status))
+   throw Error('指定算例的结果不可用，请核对原批次。');
+  const pin=explorerPin(params);
+  if(await loadBatchResults(batch.id,true)&&S.executionResults?.id===batch.id){
+   const row=S.executionResults.results.find(r=>r.index===job.idx);
+   if(!row?.evidence||row.evidence.result_sha256!==pin.sha)throw Error('原结果标识不符，已停止定位。');
+   await openExplorer(row.evidence,null,pin);
+  }
+  return;
+ }
  if(section==='result'&&['passed','reused','review'].includes(job.status)){
   if(await loadBatchResults(batch.id,true)&&S.executionResults?.id===batch.id&&S.executionResults.results.length>1){
    await openQueueCase(S.queueResultWindow,job.idx);

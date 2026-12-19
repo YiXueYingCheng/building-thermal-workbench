@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>把问题交给 Agent · 建筑热工工作台</title>
+<style>
+:root{--ink:#21382e;--weak:#4b6359;--paper:#f3f5f2;--green:#326450;--line:#ccd9d2;--tint:#e1ede6;--warn:#83511b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1144px;padding:38px 32px 72px;margin:auto}
+header,.bar,.actions,.top{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+header{margin:24px 0}
+.top{font-size:14px;letter-spacing:.06em;border-bottom:1px solid var(--line);padding-bottom:14px;color:var(--green);font-weight:650}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(26px,4vw,36px);letter-spacing:-.03em;line-height:1.34}
+header p{margin-top:8px}
+h2{font-size:21px}h3{font-size:17px}
+button,input{font:inherit;color:inherit;min-width:0}
+input,button{padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:white}
+input{display:block;width:100%;margin-top:5px}
+button{cursor:pointer;line-height:1.55;font-weight:600}
+button:disabled{opacity:.55;cursor:default}
+button:hover:not(:disabled){border-color:var(--green);background:var(--tint);color:var(--ink)}
+button[aria-pressed=true],button.primary{background:var(--green);color:white;border-color:var(--green)}
+:focus-visible{outline:3px solid var(--warn);outline-offset:3px}
+label,.muted,footer,small{color:var(--weak);font-size:14px}
+label{font-weight:600}label input{font-size:16px;font-weight:400;color:var(--ink)}
+#port{width:116px}
+nav{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:8px 0 16px}
+nav button{padding:13px 6px}
+.sheet{display:grid;grid-template-columns:minmax(0,43fr) minmax(0,57fr);border:1px solid var(--line);border-radius:12px;background:white;overflow:hidden}
+article,aside{padding:26px 28px;min-width:0}
+aside{border-left:1px solid var(--line)}
+.inputs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:17px 0}
+.span{grid-column:1/-1}
+[hidden]{display:none!important}
+.hint{margin-top:18px;background:var(--paper);padding:14px 16px;border-left:3px solid var(--green);font-size:15px}
+#task{margin:14px 0 16px;font-size:17px;overflow-wrap:anywhere;white-space:pre-line}
+.actions{justify-content:flex-start;gap:10px}
+#status{font-size:14px;color:var(--green)}
+#command{font:14px/1.65 Consolas,monospace;display:block;background:var(--paper);padding:12px;margin:12px 0;border-radius:6px;overflow-wrap:anywhere;white-space:pre-wrap}
+hr{border:0;border-top:1px solid var(--line);margin:22px 0 16px}
+#problem{color:var(--warn);font-weight:600}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px;margin-top:14px}
+.steps section{padding-top:12px;border-top:2px solid var(--line)}
+.steps p{margin-top:6px;color:var(--weak);font-size:15px}
+.lower{margin-top:30px}
+footer{border-top:1px solid var(--line);padding-top:16px;margin-top:26px}a{color:var(--green);text-underline-offset:4px}
+code{overflow-wrap:anywhere}
+@media(max-width:820px){main{padding:20px 16px 42px}nav{grid-template-columns:repeat(2,1fr)}.sheet,.steps{grid-template-columns:1fr}article,aside{padding:20px}aside{border:0;border-top:1px solid var(--line)}.steps{gap:14px}}
+@media(max-width:390px){.inputs{grid-template-columns:1fr}}
+</style>
+<main>
+<div class="top"><span>建筑热工工作台　/　Agent 使用指南</span><span>离线示例 · 仅读已有结果</span></div>
+<header><div><h1>想从已有结果里查什么？</h1><p>选一个问题，换成自己的方案和测点，再复制给能访问本机的 Agent。</p></div>
+<label>工作台端口<input id="port" inputmode="numeric" value="8776" maxlength="5"></label></header>
+<nav aria-label="选择查询任务">
+<button type="button" aria-pressed="true">查墙面热流</button>
+<button type="button" aria-pressed="false">查屋面温度</button>
+<button type="button" aria-pressed="false">看材料层两侧</button>
+<button type="button" aria-pressed="false">比较两套方案</button>
+</nav>
+<div class="sheet">
+<article>
+<h2 id="title">这面墙的热流朝哪边？</h2>
+<p class="muted">下方为示例，替换成结果列表里的名称和编号。</p>
+<div class="inputs">
+<label class="span"><span id="name-label">方案名称片段</span><input id="name" value="夏季外墙" maxlength="70"></label>
+<label class="span" hidden>研究方案名称片段<input id="study" value="外墙改造" maxlength="70"></label>
+<label><span id="surface-label">外墙编号</span><input id="surface" value="S_204" maxlength="24"></label>
+<label hidden>从室外数第几层<input id="layer" value="2" maxlength="2" inputmode="numeric"></label>
+<label>模拟月日<input id="day" value="07-20" maxlength="5"></label>
+<label>当地时刻（可留空）<input id="time" value="19:05" maxlength="5"></label>
+<label class="span">地点（可留空）<input id="city" value="长沙" maxlength="50"></label>
+</div>
+<p id="problem" role="alert"></p>
+<p id="hint" class="hint">正值向室内，负值向墙内。读数单位是 W/m²，不能直接当成整间房的制冷需求。</p>
+</article>
+<aside>
+<div class="bar"><h2>给 Agent 的任务</h2><button class="primary" data-copy="task">复制任务</button></div>
+<p id="task"></p>
+<div id="status" role="status"></div>
+<hr>
+<h3>也可以自己查</h3>
+<p class="muted">在程序包根目录打开 PowerShell，使用 Python 3.10 或更高版本。</p>
+<code id="command"></code>
+<div class="actions"><button data-copy="command">复制命令</button><button id="list">复制清单命令</button></div>
+</aside>
+</div>
+<noscript>请启用本地脚本生成任务，或阅读同目录的 ASK_RESULTS.md。</noscript>
+<section class="lower"><h2>读到答复之后</h2>
+<div class="steps">
+<section><h3>有多个候选</h3><p>核对版本、批次和地点。复制候选行中的编号参数，补到命令末尾。对照的参考和研究两侧分别指定，避免选错批次。</p></section>
+<section><h3>查不到数据</h3><p>先看实际保存了什么。每 5 分钟求解也可能只存逐月汇总。缺少内表面温度时，室温不能代替。补算需要另行确认。</p></section>
+<section><h3>中途关掉或超时</h3><p>用相同编号重新查询，对照两次的结果摘要。若已有输入准备仍在进行，请让 Agent 按原任务编号查进度，避免重复发起。</p></section>
+</div></section>
+<footer>此页只在本机生成文字，不连接服务、不执行命令。复制前请检查是否含有私有方案名。请勿向外部服务发送令牌、工作目录或原始数据库。<br><a href="ONEFLOW.md">屋面与相邻房间研究</a>　·　<a href="ASK_RESULTS.md">查询语法和返回字段</a>　·　<a href="AGENT_GUIDE.md">接口与异步恢复</a></footer>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const tasks=[
+ ['这面墙的热流朝哪边？','夏季外墙','S_204','墙面入室热流','正值向室内，负值向墙内。读数单位是 W/m²，不能直接当成整间房的制冷需求。'],
+ ['屋面靠室内的一侧有多热？','夏季住宅','S_305','屋面内表面温度','单位是 °C。确认测量位置是屋面内表面。屋面相邻房间的室温是另一个量。'],
+ ['这一层的两侧各是多少度？','复合外墙','S_408','','层序从室外数起。请分别读出这一层的室外侧和室内侧温度，确认层名和保存步长。'],
+ ['哪套方案的冷热需求更低？','夏季参考','','','以参考减研究计算。正数表示需求减少，负数表示增加。供暖和制冷要分开看，显热需求不能直接当成耗电量。']
+];
+let mode=0, listCmd='';
+const drafts=tasks.map(t=>({name:t[1],surface:t[2],day:'07-20',time:'19:05'}));
+const buttons=Array.from(document.querySelectorAll('nav button'));
+const val=k=>$(k).value.trim();
+const quoted=s=>"'"+s.replaceAll("'","''")+"'";
+function update(){
+ const pair=mode===3, port=val('port'),city=val('city'),name=val('name'),day=val('day'),time=val('time');
+ const date=new Date('2025-'+day+'T00:00:00Z');
+ let error='';
+ if(!/^[1-9]\d{0,4}$/.test(port)||+port>65535)error='请输入 1 至 65535 的端口。';
+ else if(!name||pair&&!val('study')||!/^[-\p{L}\p{N} ._+·#()（）/、]+$/u.test((name+city+(pair?val('study'):'')).normalize('NFKC')))error='请使用不含引号或特殊符号的名称片段。';
+ else if(!pair&&!/^S_\d+$/i.test(val('surface')))error='请按 S_数字 的格式输入表面编号。';
+ else if(mode===2&&!/^[1-9]\d?$/.test(val('layer')))error='请输入正整数层号。';
+ else if(!pair&&(!/^\d\d-\d\d$/.test(day)||!Number.isFinite(+date)||date.toISOString().slice(5,10)!==day))error='请填写有效的月日，例如 07-20。';
+ else if(!pair&&time&&!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time))error='请填写 00:00 至 23:59 的时刻或留空。';
+ $('problem').textContent=error;$('status').textContent='';
+ document.querySelectorAll('aside button').forEach(b=>b.disabled=!!error);
+ if(error){$('command').textContent='';$('task').textContent='请先核对左侧参数。';return;}
+ const what=mode===2?'第'+val('layer')+'层两侧温度':tasks[mode][3];
+ const question=pair?'比较「'+name+'」和「'+val('study')+'」':['查「'+name+'」',val('surface').toUpperCase(),day,time,what].filter(Boolean).join(' ');
+ const want=pair?'第一套作参考，第二套作研究。只报严格配对的整栋显热需求，按参考减研究列供暖、制冷、合计（kWh）。':
+   (time?'请给出覆盖该时刻的实际保存区间和区间均值。':'请给出当天完整记录的均值和样本数。')+
+   (mode===0?'注明正负方向和单位。':mode===2?'标出材料名称和两侧的温度（°C）。':'只看屋面内表面温度（°C）。');
+ $('task').textContent='请只读本机 '+port+' 端口的已有结果。'+(city?'地点选「'+city+'」。':'')+question+'。'+want+
+  '\n请附地点、版本、批次、实际步长、结果摘要和本机链接。若有多个候选，请先列出让我选。缺项请说明原因，不补算、不提交、不采用。';
+ const cmd='python examples/ask_results.py --port '+port+' ';
+ $('command').textContent=cmd+quoted(question)+(city?' --site '+quoted(city):'');
+ listCmd=cmd+quoted(pair?'有哪些对照':'有哪些批次');
+}
+function select(i){
+ for(const id of Object.keys(drafts[mode]))drafts[mode][id]=$(id).value;
+ mode=i;buttons.forEach((b,n)=>b.setAttribute('aria-pressed',String(n===i)));
+ $('title').textContent=tasks[i][0];$('hint').textContent=tasks[i][4];
+ $('name-label').textContent=i===3?'参考方案名称片段':'方案名称片段';
+ $('surface-label').textContent=i===1?'屋面编号':'外墙编号';
+ for(const [id,value] of Object.entries(drafts[i]))$(id).value=value;
+ for(const id of ['surface','day','time'])$(id).closest('label').hidden=i===3;
+ $('layer').closest('label').hidden=i!==2;$('study').closest('label').hidden=i!==3;
+ update();
+}
+buttons.forEach((b,i)=>b.addEventListener('click',()=>select(i)));
+document.querySelectorAll('input').forEach(el=>el.addEventListener('input',update));
+async function copy(value,label){
+ try{await navigator.clipboard.writeText(value);$('status').textContent='已复制'+label+'。';}
+ catch{const box=document.createElement('textarea');box.readOnly=true;box.rows=4;box.style.width='100%';box.value=value;
+ $('status').textContent='浏览器未授予剪贴板权限，请按 Ctrl+C 复制。';$('status').append(box);box.select();}
+}
+document.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',()=>copy($(b.dataset.copy).textContent,b.textContent.slice(2))));
+$('list').addEventListener('click',()=>copy(listCmd,'清单命令'));select(0);
+</script>
+</html>

@@ -27,8 +27,13 @@ def timestep_mismatch(minutes, steps, log=''):
 def close(a,b):
     require(math.isclose(a,b,rel_tol=1e-8,abs_tol=1e-7),f'汇总不能闭合：{a} / {b}')
 
-def verify(folder,case,returncode,elapsed):
-    return _read(folder,case,returncode,elapsed,inspect_warmup=False)
+def verify(folder,case,returncode,elapsed,*,progress=None,before_index=None,compare_index=False):
+    if compare_index or before_index:
+        require('variable_profile' in case and case.get('output_contract','monthly_period_v1')
+                in ('monthly_period_v1','envelope_probes_v1')
+                and not (compare_index and before_index), '只支持核对全量结果的输出目录。')
+    return _read(folder,case,returncode,elapsed,inspect_warmup=False,progress=progress,
+                 before_index=before_index,compare_index=compare_index)
 
 def inspect_annual_warmup(folder,case,returncode,elapsed):
     """Inspect the annual demand of a completed non-reference run, including detailed output."""
@@ -38,10 +43,10 @@ def inspect_annual_warmup(folder,case,returncode,elapsed):
     require(sha(Path(folder)/'model.epJSON')==case['model_sha256'],'实际模型与绑定输入不一致。')
     return _read(folder,case,returncode,elapsed,inspect_warmup=True)
 
-def _read(folder,case,returncode,elapsed,*,inspect_warmup):
+def _read(folder,case,returncode,elapsed,*,inspect_warmup,progress=None,before_index=None,compare_index=False):
     folder=Path(folder);out=folder/'run';model=read_json(folder/'model.epJSON')
     contract=case.get('output_contract','monthly_period_v1')
-    require(contract in ('monthly_period_v1','daily_sensible_reference_v1',*output_resolution.CONTRACTS),'结果输出类型未知。')
+    require(contract in ('monthly_period_v1','daily_sensible_reference_v1','envelope_probes_v1',*output_resolution.CONTRACTS),'结果输出类型未知。')
     daily=None
     if contract=='daily_sensible_reference_v1':
         require(case['mode']=='controlled' and case['period']==[1,1,12,31] and not case.get('validation_trace'),'逐日参考仅支持全年温控精简输出。')
@@ -70,7 +75,12 @@ def _read(folder,case,returncode,elapsed,*,inspect_warmup):
     with closing(sqlite3.connect((out/'eplusout.sql').as_uri()+'?mode=ro',uri=True)) as db:
         db.row_factory=sqlite3.Row
         def rows(sql,args=()):return [dict(x) for x in db.execute(sql,args)]
+        if progress:progress('integrity')
+        row_keys={}
+        if 'variable_profile' in case:
+            db.execute('BEGIN')  # One snapshot for the scan and all secondary lookups.
         require(db.execute('PRAGMA quick_check').fetchone()[0]=='ok','结果数据库完整性检查失败。')
+        if progress:progress('calendar')
         sim=rows('select * from Simulations')
         require(len(sim)==1,'结果库需要一条模拟记录，实际为 '+str(len(sim))+' 条。')
         steps=sim[0]['NumTimestepsPerHour']
@@ -90,10 +100,23 @@ def _read(folder,case,returncode,elapsed,*,inspect_warmup):
         probes=case.get('stack_response',[])
         observations=case.get('wall_observations')
         extra_intervals={-1} if probes else set()
+        variable_report=None
+        if 'variable_profile' in case:
+            from variable_outputs import verify as verify_variables
+            variable_report=verify_variables(db,env[0]['EnvironmentPeriodIndex'],case,model,
+                                             row_keys=row_keys,progress=progress)
+            extra_intervals.add(-1)
+        if progress:progress('measurements')
+        probe_data=None
+        if 'probe_requirements' in case:
+            from output_tiers import verify as verify_probes
+            require(bool(case['probe_requirements']), '补测方案未登记输出要求。')
+            probe_data=verify_probes(db,env[0]['EnvironmentPeriodIndex'],case,case['probe_requirements'])
+            extra_intervals.add(-1)
         if observations:
             from wall_observations import FREQUENCIES,verify as verify_walls
             extra_intervals.add(FREQUENCIES[observations['frequency']][1])
-            verify_walls(db,observations,case['step_minutes'],days)
+            verify_walls(db,observations,case['step_minutes'],days,row_keys=row_keys)
         if probes:
             from stack_response import verify as verify_stack
             stack_detail=verify_stack(db,out,probes,days*1440//case['step_minutes'])
@@ -106,7 +129,10 @@ def _read(folder,case,returncode,elapsed,*,inspect_warmup):
         elif case.get('validation_trace'):
             require(len(trace)==days*24*60//case['step_minutes'] and all(t['Interval']==case['step_minutes'] for t in trace),'验证轨迹的求解步数不符。')
         else:require(all(t['IntervalType'] in extra_intervals for t in trace),'存在非预期的详细时序输出。')
-        data=rows("select d.*,r.Value,t.Month,t.Interval,e.MinValue,e.MaxValue from ReportData r join ReportDataDictionary d using(ReportDataDictionaryIndex) join Time t using(TimeIndex) left join ReportExtendedData e using(ReportDataIndex) WHERE d.ReportingFrequency IN ('Monthly','Run Period')")
+        if progress:progress('summary')
+        keys=row_keys.get('summary')
+        restrict=(' AND r.ReportDataIndex IN ('+','.join(str(int(i)) for i in keys)+')' if keys else '')
+        data=rows("select d.*,r.Value,t.Month,t.Interval,e.MinValue,e.MaxValue from ReportData r join ReportDataDictionary d using(ReportDataDictionaryIndex) join Time t using(TimeIndex) left join ReportExtendedData e using(ReportDataIndex) WHERE d.ReportingFrequency IN ('Monthly','Run Period')"+restrict)
         require(all(math.isfinite(x['Value']) for x in data),'结果包含非有限数值。')
         def variable(name,freq):return [x for x in data if x['Name']==name and x['ReportingFrequency']==freq]
         def unique(rr,keys,label):require(len(rr)==len(keys) and {x['KeyValue'].upper() for x in rr}==keys,label+'缺失或重复。')
@@ -145,10 +171,28 @@ def _read(folder,case,returncode,elapsed,*,inspect_warmup):
         daily=verify_sql(out/'eplusout.sql',model,case['step_minutes'])
         for key,value in daily['totals'].items():close(value,loads[key])
         (folder/'daily-loads.csv').write_text(daily_csv(daily),encoding='utf-8-sig',newline='')
+    if progress:progress('files')
+    if before_index:
+        require(variable_report and not pending,'试跑需要复核，无法直接登记为通过。原文件已保留。')
+        folder=before_index()
+        out=folder/'run'
     artifacts={str(folder/'model.epJSON'):sha(folder/'model.epJSON')}
     if case.get('warmup_observer'):
         artifacts[str(folder/'wb_warmup.py')] = sha(folder/'wb_warmup.py')
     artifacts.update({str(out/n):sha(out/n) for n in ('eplusout.sql','eplusout.err','eplusout.end')})
+    if variable_report:
+        from foundation import write_json
+        index_file=folder/'variable-index.json'
+        index=dict(schema=1,identity=case['identity'],model_sha256=case['model_sha256'],
+                  sql_sha256=artifacts[str(out/'eplusout.sql')],environment=env[0]['EnvironmentPeriodIndex'],
+                  series=variable_report.pop('series_index'))
+        if compare_index:
+            require(read_json(index_file)==index,'已存全量目录与原始记录不符。')
+        else:
+            write_json(index_file,index,folder)
+        artifacts[str(index_file)]=sha(index_file)
+        variable_report.update(index_file=index_file.name,index_sha256=artifacts[str(index_file)],
+                               calibration=case['variable_profile']['calibration'])
     if daily:artifacts[str(folder/'daily-loads.csv')]=sha(folder/'daily-loads.csv')
     result=dict(created=now(),status='review' if pending else 'passed',site_id=case['site_id'],city=case['city'],mode=case['mode'],period=case['period'],days=days,step_minutes=case['step_minutes'],
         loads=loads,monthly=monthly,rooms=rooms,temperatures=[dict(zone=x['KeyValue'],mean_C=x['Value'],min_C=x['MinValue'],max_C=x['MaxValue']) for x in temps],temperature_extrema=extrema,
@@ -160,6 +204,11 @@ def _read(folder,case,returncode,elapsed,*,inspect_warmup):
         result['checks']['warmup_converged']=False
     if case.get('schedule_sharing'):result['schedule_sharing']=case['schedule_sharing']
     if probes:result['stack_response']=stack_detail
+    if contract=='envelope_probes_v1':
+        require(probe_data is not None, '整栋详细记录未核对。')
+        result['output_contract']=contract
+    if probe_data:result['probe_data']=probe_data
+    if variable_report:result['variable_outputs']=variable_report
     if observations:result['wall_observations']=observations
     if daily:result.update(output_contract=contract,daily_reference=daily)
     if contract in output_resolution.CONTRACTS:result.update(output_contract=contract,time_detail=time_detail)

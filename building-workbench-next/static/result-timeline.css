@@ -14,7 +14,7 @@
 #result-timeline .rt-selected{background:#e1eee7}
 @media(max-width:680px){#result-timeline .rt-fields{grid-template-columns:1fr}#result-timeline .focused-body{padding:12px}#result-timeline .viewer-head,#result-timeline .viewer-foot{padding:12px}}
 
-#bulk-review-dialog,#failure-diagnostic-dialog{width:min(1000px,94vw);max-height:90vh;border:1px solid #9ab5a7;border-radius:14px;padding:24px;overflow:auto}#failure-diagnostic-dialog pre{white-space:pre-wrap;overflow-wrap:anywhere}#rs-content .viewer-table{max-height:400px;overflow:auto}
+#bulk-review-dialog,#failure-diagnostic-dialog{width:min(1000px,94vw);max-height:90vh;border:1px solid #9ab5a7;border-radius:14px;padding:24px;overflow:auto}#failure-diagnostic-dialog pre{white-space:pre-wrap;overflow-wrap:anywhere}
 #result-timeline::backdrop{background:#193b2e66}
 #result-timeline .focused-body{overscroll-behavior:contain;padding:clamp(14px,2.5vw,28px)}
 #result-timeline [hidden]{display:none!important}
@@ -32,20 +32,13 @@
 #result-timeline .rt-filter-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 #result-timeline .rt-fields{display:flex;align-items:end;flex-wrap:wrap}
 #result-timeline .rt-dates label{max-width:8.5rem}
-#result-timeline .rt-range,#result-timeline #rs-range{margin:.8rem 0}
+#result-timeline .rt-range{margin:.8rem 0}
 #result-timeline .rt-presets{margin-bottom:.8rem}
 #result-timeline details{margin:.9rem 0}#result-timeline summary{cursor:pointer}
 #result-timeline .rt-readout{border-top:1px solid var(--line);margin-top:1rem;padding-top:1rem}
 #result-timeline .rt-readout h4{margin:0}
-#result-timeline .rt-series-chart{margin:1rem 0;color:#355d4a}
-#result-timeline .rt-series-chart svg{display:block;width:100%;height:125px;background:#f0f6f1}
-#result-timeline .rt-series-chart path{stroke:#356550;stroke-width:1.6;fill:none;vector-effect:non-scaling-stroke}
-#result-timeline .rt-series-chart svg{cursor:crosshair}
 #result-timeline .rt-cursor{stroke:#97632e;stroke-width:1;stroke-dasharray:3 3;vector-effect:non-scaling-stroke}
-#result-timeline #rt-series-cursor{width:100%;margin-inline:0;accent-color:#356550}
-#result-timeline .rt-series-chart output{font-variant-numeric:tabular-nums}
 #result-timeline .rt-cards + h3{margin-top:1rem}
-#result-timeline .rt-series-chart div{display:flex;justify-content:space-between;font-size:.87em}
 #result-timeline .rt-single strong{font-size:1.5rem}
 .rs-month-inspect{padding:3px 6px;border:0;background:transparent;text-decoration:underline;text-underline-offset:.18em;color:#245c43}
 @media(max-width:600px){#result-timeline .rt-filter-grid{grid-template-columns:1fr}#result-timeline .rt-toolbar .muted{width:100%}#result-timeline .rt-tabs button{padding:7px 9px}}
@@ -151,11 +144,6 @@
 #result-timeline .rt-room-table {max-height:230px;overscroll-behavior:contain;font-variant-numeric:tabular-nums}
 #result-timeline .rt-room-table thead {position:sticky;top:0;background:#f0f5f1}
 #result-timeline .rt-room-table :is(th,td):not(:first-child) {text-align:right}
-#result-timeline .rt-series-chart {margin:12px 0}
-#result-timeline .rt-series-chart figcaption {font-size:.85rem;margin:6px 0;color:#50695a}
-#result-timeline .rt-series-chart svg {background:white}
-#result-timeline .rt-series-chart path {stroke:#17755e;stroke-width:2}
-#result-timeline .rt-series-chart output {display:block;font-weight:600;color:#165e4c}
 #result-timeline .rt-filter-grid label,#result-timeline .rt-fields label {font-size:.85rem;color:#455f50;max-width:100%}
 #result-timeline .rt-fields select,#result-timeline .rt-filter-grid select {text-overflow:ellipsis}
 @media(max-width:620px){

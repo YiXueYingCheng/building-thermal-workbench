@@ -13,6 +13,7 @@ from foundation import ROOT, read_json, write_json, sha, digest, owned, now
 from model_adapter import VerifiedReader
 
 OUTPUT_CONTRACT = 'monthly_period_v1'
+ENVELOPE = 'envelope_probes_v1'
 DAILY_CONTRACT = 'daily_sensible_reference_v1'
 CODE_FILES = ('execution_inputs.py','execution_results.py','execution_queue.py','execution_worker.py','resources.py','cpu_budget.py','worker_runtime.py','daily_reference.py','resource_history.py','output_storage.py','output_resolution.py','wb_warmup.py','site_recalculation.py','schedule_sharing.py','history_locations.py','stack_response.py')
 
@@ -78,7 +79,7 @@ def stage_observer(folder, codes, *, frozen_folder=None):
     if sha(target) != checksum:
         raise ValueError('预热记录程序与冻结版本不一致，请重新准备。')
 
-CODE_FILES += ('wall_observations.py','shared_dispatch.py')
+CODE_FILES += ('wall_observations.py','shared_dispatch.py','output_tiers.py','variable_outputs.py')
 
 def code_hashes():
     return {str(ROOT/n):sha(ROOT/n) for n in CODE_FILES}
@@ -104,7 +105,8 @@ def execution_revision(frozen,root,*,historical=False):
                     'timestep_preflight_update', 'warmup_observation_update', 'warmup_review_update',
                     'warmup_daily_means_update', 'warmup_detail_scope_update',
                     'integrated_panel_update', 'integrated_warmup_update','shared_dispatch_update','shared_candidate_update',
-                    'roof_observation_update'):
+                    'roof_observation_update','probe_outputs_update','variable_outputs_update','variable_window_update',
+                    'warmup_zone_step_update','variable_month_update','variable_verification_update'):
             item=contract.get(key)
             if item:edges.append((item['from'],item['to'],item['id']))
         if historical and contract.get('schema')==2:
@@ -193,6 +195,10 @@ def compact_model(original):
     return model
 
 def validate_output(record, output_contract):
+    if output_contract == ENVELOPE:
+        if not 1 <= output_resolution.days(record['factors']['scope']['period']) <= 31:
+            raise ValueError('整栋详细记录限连续 1 至 31 天。请缩短时段或使用精简记录。')
+        return
     if output_contract not in (OUTPUT_CONTRACT,DAILY_CONTRACT):output_resolution.validate(record,output_contract)
     if output_contract==DAILY_CONTRACT:
         from daily_reference import require_baseline
@@ -235,6 +241,18 @@ def frozen_condfd_scope(path, checksum):
     return condfd_step_scope(json.loads(data))
 
 
+def add_envelope(model,row,record,output_contract):
+    """Additional whole-building requests, separate from main frequency."""
+    if output_contract != ENVELOPE:
+        return None
+    from output_tiers import prepare as extend
+    mode=row.get('mode') or record['factors']['condition']['operation']['mode']
+    case=dict(mode=mode,period=row['period'],step_minutes=row['step_minutes'])
+    spec=extend(model,case,'envelope')
+    model['Output:Variable']=spec['model']['Output:Variable']
+    return spec['requirements']
+
+
 def bundle(root,ident,expected=None,output_contract=OUTPUT_CONTRACT,*,observe_warmup=True,share_schedules=True):
     root=Path(root).resolve()
     if not re.fullmatch(r'inputs_[a-f0-9]{32}',str(ident)):raise ValueError('输入包编号不正确。')
@@ -265,6 +283,7 @@ def bundle(root,ident,expected=None,output_contract=OUTPUT_CONTRACT,*,observe_wa
         probes=attach(prepared,folder,row,record,output_contract)
         from wall_observations import attach as attach_walls
         observations=attach_walls(prepared,record,output_contract)
+        extended=add_envelope(prepared,row,record,output_contract)
         # Verify every external schedule is already registered, never implicit cwd search.
         refs={str(Path(r['path']).resolve()):r['sha256'] for r in manifest['verified_sources']}
         weather=row['weather']['path'] if isinstance(row['weather'],dict) else row['weather']
@@ -288,6 +307,7 @@ def bundle(root,ident,expected=None,output_contract=OUTPUT_CONTRACT,*,observe_wa
         if observations:identity['wall_observations']=observations
         cases.append(dict(site_id=row['site_id'],city=row['city'],mode=mode,period=row['period'],step_minutes=row['step_minutes'],
             weather=weather,dependencies=required,model=prepared,physical_digest=digest(physical),identity=digest(identity)))
+        if extended:cases[-1]['probe_requirements']=extended
         if observer:cases[-1]['warmup_observer']=observer
         if probes:cases[-1]['stack_response']=probes
         if observations:cases[-1]['wall_observations']=observations
@@ -313,7 +333,14 @@ def prepare(root,ident,output_contract=OUTPUT_CONTRACT):
     return public(plan,root)
 
 def public(plan,root):
-    return {k:plan[k] for k in ('id','created','bundle_id','record_name','record_id','revision','case_count','output_contract')} | dict(
+    extras={}
+    if plan.get('probe_derivation'):
+        extras['probe_derivation']=plan['probe_derivation']
+    if plan['output_contract']==ENVELOPE:
+        series=sum(len(c['probe_requirements']) for c in plan['cases'])
+        readings=sum(len(c['probe_requirements'])*output_resolution.days(c['period'])*(1440//c['step_minutes']) for c in plan['cases'])
+        extras['envelope_detail']=dict(series=series,readings=readings)
+    return extras | {k:plan[k] for k in ('id','created','bundle_id','record_name','record_id','revision','case_count','output_contract')} | dict(
         cases=[{k:c[k] for k in ('index','site_id','city','mode','period','step_minutes')} |
                (dict(schedule_counts=dict(original=c['schedule_sharing']['original_count'],
                                           retained=c['schedule_sharing']['retained_count'])) if c.get('schedule_sharing') else {})
@@ -348,7 +375,17 @@ def load_review(root,ident,checksum,*,historical=False,only_index=None):
         reader.check(dict(path=str(observer_source(folder)),sha256=observer_checksum(plan['code_hashes'])))
     for c in cases:
         if c.get('output_contract',OUTPUT_CONTRACT)!=plan['output_contract']:raise ValueError('算例与清单的输出类型不一致。')
+        if plan['output_contract']==ENVELOPE and not c.get('probe_requirements'):
+            raise ValueError('整栋详细记录缺少正式期输出要求。')
         model_path = reader.check(dict(path=str(owned(folder/c['model_file'],folder)),sha256=c['model_sha256']))
+        if not historical and (plan.get('probe_derivation',{}).get('tier')=='variables'
+                               or 'variable_profile' in c):
+            profile=c.get('variable_profile')
+            if (not profile or len(plan['cases'])!=1 or
+                    profile.get('calibration')!=plan.get('probe_derivation',{}).get('calibration')):
+                raise ValueError('全变量试验缺少匹配的单算例字典依据。')
+            from variable_outputs import validate
+            validate(c,read_json(model_path))
         if not historical and c['step_minutes']>3:
             check_condfd_step(c,frozen_condfd_scope(model_path,c['model_sha256']))
         for p,h in c['dependencies'].items():reader.check(dict(path=p,sha256=h))

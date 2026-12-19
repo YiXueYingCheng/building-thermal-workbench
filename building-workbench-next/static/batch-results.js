@@ -80,6 +80,14 @@ function warmupRules(t,comparisons){
   (t.minimum_days?'<p>本模型至少预热 '+t.minimum_days+' 天'+(t.maximum_days?'，最多 '+t.maximum_days+' 天':'')+'。</p>':'')+
   '<p>分段均值、振幅和周期供复核时参考。引擎原判以日志为准。</p></details></section>';
 }
+function warmupCoverage(t){
+ const c=t.coverage;
+ if(!c)return '';
+ const days=c.engine_days==null?'引擎总天数待核对':'引擎预热 '+c.engine_days+' 天';
+ const text=c.state==='recording'?'已记录 '+c.observed_days+' 天，等待预热结束。':
+  days+' · 已记录 '+c.observed_days+' 天'+(c.state==='complete'?' · 日序完整':'');
+ return '<p class="'+(c.state==='incomplete'?'warning':'muted')+'">'+esc(text)+'</p>';
+}
 function warmupRoomView(t,selection,limits){
  const logged=(t.engineChecks||[]).map(c=>({zone:c.zone.toUpperCase(),label:warmupLabels[c.measure]||c.label,unit:c.unit==='比值'?'W':'°C',
   delta:c.value,tolerance:c.tolerance,failed:!c.passed,environment:c.environment,day:c.days}));
@@ -88,7 +96,7 @@ function warmupRoomView(t,selection,limits){
  const series=(t.series||t.rows||[]).map(c=>({...c,zone:c.zone.toUpperCase()}));
  const failedRooms=new Set(failures.map(c=>c.zone));
  const zones=[...new Set([...failedRooms,...[...new Set([...series.map(c=>c.zone),...Object.keys(t.temperature_context||{})])].sort()])];
- const closest=series.reduce((best,c)=>!best||c.delta/c.tolerance>best.delta/best.tolerance?c:best,null);
+ const closest=series.filter(c=>Number.isFinite(c.delta)).reduce((best,c)=>!best||c.delta/c.tolerance>best.delta/best.tolerance?c:best,null);
  const zone=zones.includes(selection.zone)?selection.zone:failures[0]?.zone||closest?.zone||zones[0];
  const curves=series.filter(c=>c.zone===zone);
  const context=t.temperature_context?.[zone];
@@ -97,22 +105,26 @@ function warmupRoomView(t,selection,limits){
  const nearest=!failedRooms.has(zone)&&closest?.zone===zone?closest.label:measures[0];
  const measure=measures.includes(selection.measure)?selection.measure:nearest;
  const row=curves.find(c=>c.label===measure);
+ const incomplete=t.coverage?.state==='incomplete';
+ const pair=t.coverage&&t.coverage.state!=='complete'&&!logged.length?'已记录的最近两天':'末两天';
  const heading=failedRooms.size?(logged.length?'引擎判定未通过':'最近两天超限')+' · '+failedRooms.size+' 间房':
-  series.length?(t.loads?'末两天已记录的指标均在限值内':'末两天已记录的室温均在限值内'):'暂缺可判读的房间记录';
+  incomplete?'预热记录不完整':t.first===t.last&&t.first?'已记录 1 天，待比较':
+  series.length?pair+(t.loads?'的已存指标均在限值内':'的已存室温均在限值内'):'暂缺可判读的房间记录';
  const rows=failures.map(c=>'<button type="button" class="wu-fail-row" data-wu-room="'+esc(c.zone)+'" data-wu-metric="'+esc(c.label)+'"><strong>'+esc(c.zone)+'</strong><span>'+esc(c.label)+'</span><span>'+
   warmupComparison(c.delta,c.unit)+' <small>／ '+warmupComparison(c.tolerance,c.unit)+'</small></span></button>');
- const summary='<section class="wu-summary'+(rows.length?' wu-alert':!series.length?' wu-pending':'')+'"><h3>'+esc(heading)+'</h3>'+
+ const summary='<section class="wu-summary'+(rows.length||incomplete?' wu-alert':!series.length?' wu-pending':'')+'"><h3>'+esc(heading)+'</h3>'+warmupCoverage(t)+
   (rows.length?'<p>按超限倍数排序 · 比较值 ／ 限值</p>'+rows.slice(0,5).join('')+
    (rows.length>5?'<details data-warmup-detail="other-failures"><summary>其余 '+(rows.length-5)+' 项</summary>'+rows.slice(5).join('')+'</details>':''):'')+
-  (t.note&&(!t.first||t.note.includes('缺少')||t.note.includes('不符')||(!series.length&&!rows.length))?'<p>'+esc(t.note)+'</p>':'')+
+  (t.note&&(incomplete||!t.first||t.note.includes('缺少')||t.note.includes('不符')||(!series.length&&!rows.length))?'<p>'+esc(t.note)+'</p>':'')+
   (t.first&&!t.loads?'<p>原清单只保存逐日室温。负荷仍由引擎核查，原清单没有负荷曲线。</p>':'')+'</section>';
  const read=failures.find(c=>c.zone===zone&&c.label===measure)||logged.find(c=>c.zone===zone&&c.label===measure)||row;
- const metrics=read&&Number.isFinite(read.delta)?'<p class="wu-reading">末两天比较值 <strong>'+warmupComparison(read.delta,read.unit)+'</strong>　限值 '+warmupComparison(read.tolerance,read.unit)+'</p>':'';
+ const metrics=read&&Number.isFinite(read.delta)?'<p class="wu-reading">'+pair+'比较值 <strong>'+warmupComparison(read.delta,read.unit)+'</strong>　限值 '+warmupComparison(read.tolerance,read.unit)+'</p>':'';
  const chart=zones.length?'<section class="wu-room" data-warmup-observation><h3>房间逐日记录</h3><div class="wu-picks">'+
   '<label>房间<select data-warmup-zone>'+options(zones.map(z=>[z,z+(failedRooms.has(z)?' · '+(logged.length?'未通过':'超限'):'')]),zone)+'</select></label>'+
   '<label>逐日指标<select data-warmup-measure>'+options(measures.map(m=>[m,m]),measure)+'</select></label></div>'+metrics+
   (logged.some(c=>c.failed&&c.zone===zone)?warmupScopeView(t,zone,measure,limits):'')+
-  (row?.values?warmupSeriesView(t.first,row.values,row.unit):'<p class="wu-empty">原记录未提供此项逐日曲线。</p>')+'</section>':'';
+  (row?.values?.length===1?'<p class="wu-reading">第 '+t.first+' 天　<strong>'+format(row.values[0],row.unit==='W'?2:3)+' '+esc(row.unit)+'</strong></p>':
+   row?.values?warmupSeriesView(t.first,row.values,row.unit):'<p class="wu-empty">原记录未提供此项逐日曲线。</p>')+'</section>':'';
  return summary+warmupRules(t,logged.length?logged:series)+chart+(t.diagnostic_replay?'<details data-warmup-detail="replay"><summary>查看隔离回放</summary>'+warmupTrendView(t.diagnostic_replay)+'</details>':'');
 }
 function warmupTrendView(t){
@@ -130,7 +142,7 @@ function warmupTrendView(t){
    (r.max_two_day_delta==null?'':'<p>相隔两天的最大差异 '+fmt(r.max_two_day_delta,unit)+'</p>')+'</details>';
  }).join('');
  const context=Object.entries(t.temperature_context||{}).map(([zone,values])=>'<details data-warmup-detail="'+esc(zone)+'"><summary>'+esc(zone)+' · 同期最低室温</summary>'+warmupSeriesView(t.first,values,'°C')+'</details>').join('');
- return '<section class="well"><h3>'+(t.replay?'隔离回放 · 逐日峰值':'预热诊断')+'</h3>'+
+ return '<section class="well"><h3>'+(t.replay?'隔离回放 · 逐日峰值':'预热诊断')+'</h3>'+warmupCoverage(t)+
   (t.first?'<p>第 '+t.first+'–'+t.last+' 个预热日 · '+t.step+' 分钟步长'+(t.ended?' · 预热已结束':'')+'</p>':'')+
   (t.maximum_days?'<p>本模型预热范围 '+t.minimum_days+'–'+t.maximum_days+' 天</p>':t.minimum_days?'<p>本模型至少预热 '+t.minimum_days+' 天</p>':'')+
   (t.note?'<p>'+esc(t.note)+'</p>':'')+ext+context+(t.diagnostic_replay?warmupTrendView(t.diagnostic_replay):'')+'</section>';
@@ -166,7 +178,8 @@ document.addEventListener('click', event=>{
   remember();current=t;position.snapshot=t;
   const focusKey=document.activeElement?.matches('[data-warmup-zone]')?'[data-warmup-zone]':
    document.activeElement?.matches('[data-warmup-measure]')?'[data-warmup-measure]':null;
-  dialog.querySelector('[data-wu-meta]').textContent=[button.dataset.warmupCity,t.first?'第 '+t.first+'–'+t.last+' 个预热日':'',t.step?t.step+' 分钟步长':'',t.ended?'预热已结束':''].filter(Boolean).join(' · ');
+  const range=t.first?'显示第 '+t.first+(t.first===t.last?'':'–'+t.last)+' 天':'';
+  dialog.querySelector('[data-wu-meta]').textContent=[button.dataset.warmupCity,range,t.step?t.step+' 分钟步长':'',t.ended||t.coverage?.engine_days?'预热已结束':''].filter(Boolean).join(' · ');
   const draft=reviewDrafts.get(warmupBatch+'/'+warmupIndex);
   const limits=t.job_status==='review'&&t.scope_report_hash&&draft?.hash===t.scope_report_hash?draft.decision?.limits:t.scope_limits;
   body.innerHTML=warmupRoomView(t,position,limits);
@@ -219,7 +232,7 @@ document.addEventListener('click', event=>{
    },saved=>!force&&((!saved.trend.live&&!saved.trend.scope_windows&&saved.trend.ended&&saved.trend.series?.length)||Date.now()-saved.at<5000));
    if(!dialog.open)return;
    if(warmupAttempt&&read.trend.attempt&&warmupAttempt!==read.trend.attempt)throw Error('算例已有新的运行记录，请从队列重新打开。');
-   if(current?.series?.length&&read.trend.live&&!read.trend.first){
+   if(current?.series?.length&&read.trend.live&&!read.trend.first&&read.trend.coverage?.state!=='incomplete'){
     errorBox.textContent='显示上次完整记录。'+(read.trend.note||'等候下一次读取。');
    }else draw(read.trend);
    if(read.trend.live&&!read.trend.ended)timer=setTimeout(()=>refresh(true),5000);
@@ -424,7 +437,7 @@ function batchHeadline(d){
  <div class="batch-report-state">${esc(statuses||'尚无核验记录')}<button data-action="refresh-batch-results">重新核验</button><button class="batch-inline-close" data-action="close-execution-results">关闭结果</button></div></div>
  ${single?.loads?sensibleLoadSummary(single.loads,'时段总显热需求'):''}
  ${independentRerunEntry(d,single)}
- ${available?`<button class="primary batch-timeline-entry" data-rt-batch="${esc(single.evidence.batch_id)}" data-rt-index="${single.evidence.index}">查看输出频率与时序明细</button>`:''}`;
+ ${available?rtResultEntries(single.evidence):''}`;
 }
 function batchResultsView(){
  const d=S.executionResults,c=d.counts,f=S.batchFilter;

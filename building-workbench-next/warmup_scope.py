@@ -42,7 +42,7 @@ def summary(root, folder, info, attempt):
     aligned = (checks and zones == {z for z, _ in checks}
                and all((z, MEASURES[m][1]) in matched for z, m in checks if m in MEASURES)
                and all(m in MEASURES for _, m in checks) and len(info['zones']) == info['severe_records'])
-    if not trend.get('ended') or not zones:
+    if not trend.get('ended') or not zones or trend.get('coverage',{}).get('state')=='incomplete':
         return out
     try:
         days, ended = tail(folder/'warmup.jsonl')

@@ -100,7 +100,7 @@ function resultSourceCard(side,c){
    pair.mode===S.comparisonSources.mode && pair.sites.length===1 && pair.sites[0].status==='paired'?pair.sites[0]:null;
  const heat=site?.[side+'_heating_kWh'],cool=site?.[side+'_cooling_kWh'];
  const demand=Number.isFinite(heat)&&Number.isFinite(cool)?`<p class="source-demand"><strong>${esc(site.city)} · 时段显热需求</strong><br>供暖 ${format(heat)} kWh　制冷 ${format(cool)} kWh</p>`:'';
- const frequency={monthly_period_v1:'逐月及时段汇总',timeseries_timestep_v1:'按求解步长',timeseries_hourly_v1:'逐小时',timeseries_daily_v1:'逐日',daily_sensible_reference_v1:'逐日参考'}[d?.output_contract];
+ const frequency={monthly_period_v1:'逐月及时段汇总',timeseries_timestep_v1:'按求解步长',envelope_probes_v1:'整栋详细记录（逐步）',timeseries_hourly_v1:'逐小时',timeseries_daily_v1:'逐日',daily_sensible_reference_v1:'逐日参考'}[d?.output_contract];
  return `<section class="result-source-card"><span class="source-role">${role}</span><h3>${esc(r?.name||role+'方案')}</h3><p class="muted">${r?`${esc(planVersionLabel(r))} · ${esc(periodLabel(r.period))} · 方案求解步长 ${r.step_minutes} min · ${r.site_count} 地点`:'版本由此比较关系固定'}</p>
  ${r?versionNoteMarkup(r):''}<label class="field">${role}${selected?.id?.startsWith('observed_')?'结果来源':'计算批次'}${c[side].length===1?'（已自动匹配）':''}<select id="comparison-source-${side}">${options([['','请选择计算批次'],...c[side].map(x=>[x.id,sourceOptionLabel(x,c[side].length>1)])],S.comparisonSources[side])}</select></label>
  ${frequency?`<p class="muted">批次主输出 · ${frequency}${d.extra_probes?'，另有单独设置的测点':''}</p>`:''}${demand}

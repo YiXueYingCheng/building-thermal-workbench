@@ -176,7 +176,8 @@ def prepare(root,ident,output_contract='monthly_period_v1'):
     if manifest['id']!=ident or digest(record)!=manifest['identity']['record']:raise ValueError('输入包绑定内容变化。')
     ex.validate_output(record,output_contract)
     reader=VerifiedReader();refs={r['path']:r['sha256'] for r in manifest['verified_sources']}
-    for ref in manifest['verified_sources']:reader.check(ref)
+    from calendar_evidence import check_manifest
+    relocated = check_manifest(reader, root, record, manifest['verified_sources'])
     engine=manifest['engine_files'];engines=[p for p in engine if Path(p).name.lower()=='energyplus.exe']
     if len(engines)!=1:raise ValueError('执行引擎登记不唯一。')
     for p,h in engine.items():reader.check(dict(path=p,sha256=h))
@@ -197,11 +198,13 @@ def prepare(root,ident,output_contract='monthly_period_v1'):
         probes=attach(model,folder,row,record,output_contract)
         from wall_observations import attach as attach_walls
         observations=attach_walls(model,record,output_contract)
+        extended=ex.add_envelope(model,row,record,output_contract)
         del original
         weather=row['weather']['path'] if isinstance(row['weather'],dict) else row['weather']
         required={str(Path(weather).resolve()):None}
         for v in model.get('Schedule:File',{}).values():required[str(Path(v['file_name']).resolve())]=None
         for p in required:
+            if p in relocated:reader.check(dict(path=p,sha256=refs[p]))
             if p not in refs:raise ValueError('模型引用未登记：'+p)
             required[p]=refs[p]
         for v in model.get('Schedule:File',{}).values():
@@ -217,6 +220,7 @@ def prepare(root,ident,output_contract='monthly_period_v1'):
         case=dict(site_id=row['site_id'],city=row['city'],mode=mode,period=row['period'],step_minutes=row['step_minutes'],
             weather=weather,dependencies=required,physical_digest=digest({k:v for k,v in model.items() if not k.startswith('Output')}),
             identity=digest(dict(inputs=identity,executor=codes)),index=index,model_file=name,model_sha256=sha(staging/name))
+        if extended:case['probe_requirements']=extended
         if observer:case['warmup_observer']=observer
         if probes:case['stack_response']=probes
         if observations:case['wall_observations']=observations

@@ -10,7 +10,18 @@ def verify_catalog(catalog):
     def check(condition,label):
         checks.append(label)
         if not condition:failures.append(label)
-    check(len(catalog['records'])==len(catalog['roundtrips'])+2,'旧方案与两个全球参考方案全部登记')
+    ordinary={v['record']['id']:v['record'] for v in catalog.get('ordinary_buildings',{}).values()}
+    ordinary_ok=(len(ordinary)==len(catalog.get('ordinary_buildings',{}))
+        and all(r['provenance']['adapter']=='ordinary_building_v1'
+                and catalog['records'].get(i)==r for i,r in ordinary.items()))
+    originals={r['id']:'legacy_plan_v011' for r in catalog['roundtrips']}
+    globals_={'global_w00':'global_frozen_v011','global_fixed':'global_frozen_v011'}
+    expected={**originals,**globals_,**{i:'ordinary_building_v1' for i in ordinary}}
+    records=catalog['records']
+    check(ordinary_ok and len(expected)==len(catalog['roundtrips'])+2+len(ordinary)
+          and set(records)==set(expected) and all(records[i]['id']==i
+          and records[i]['provenance']['adapter']==adapter for i,adapter in expected.items()),
+          '旧方案、两个全球参考方案与普通建筑登记逐项一致')
     for record in catalog['records'].values():
         check(not validate(record,catalog['sites']),'方案结构有效：'+record['id'])
         if record['provenance']['adapter']=='legacy_plan_v011':
@@ -50,7 +61,8 @@ def verify_catalog(catalog):
         if not entry['sha256']:continue
         available+=1
         try:
-            if sha(path)!=entry['sha256']:changed.append(path)
+            current,proof=catalog.get('_archived_sources',{}).get(path,(path,entry['sha256']))
+            if proof!=entry['sha256'] or sha(current)!=entry['sha256']:changed.append(path)
         except OSError:changed.append(path)
     check(not changed,'所有已核对来源保持不变')
     historical_mismatches=[]

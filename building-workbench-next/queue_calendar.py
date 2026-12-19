@@ -26,7 +26,9 @@ def derive(candidate,row,root,reader):
     if registered!=candidate['daily']:raise ValueError('核对期间逐日来源变化，请重新预览。')
     evidence=candidate['evidence'];result_ref=dict(path=evidence['result_path'],sha256=evidence['result_sha256'])
     result=reader.json(result_ref)
-    refs=[result_ref,*[dict(path=p,sha256=h) for p,h in result['artifacts'].items()]]
+    from calendar_rule_snapshots import calendar_artifacts
+    artifacts=calendar_artifacts(root,result,result_ref['path'])
+    refs=[result_ref,*[dict(path=p,sha256=h) for p,h in artifacts.items()]]
     review=result.get('scientific_review')
     if review:
         refs += [dict(path=review['original_result'],sha256=review['original_result_sha256']),dict(path=review['evidence'],sha256=review['evidence_sha256'])]

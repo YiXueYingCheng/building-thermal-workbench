@@ -1,34 +1,32 @@
 'use strict';
-const outputResolutionOptions=[['monthly_period_v1','逐月（默认）'],['timeseries_daily_v1','逐天'],['timeseries_hourly_v1','逐时'],['timeseries_timestep_v1','逐步（不超过 31 天）']];
+const outputResolutionOptions=[['monthly_period_v1','逐月（默认）'],['timeseries_daily_v1','逐天'],['timeseries_hourly_v1','逐时'],['timeseries_timestep_v1','逐步（不超过 31 天）'],['envelope_probes_v1','整栋详细记录（逐步，最多 31 天）']];
 function locationChartHint(hasLoads,contract){
  if(!hasLoads)return '本次只算自然室温，地点行没有供暖、制冷需求图。';
  if(contract==='timeseries_daily_v1'||contract==='daily_sensible_reference_v1')return '计算完成后，在地点行点「查看冷热图」，可看整栋建筑每天的供暖和制冷，也可切换到月度汇总。';
- return '地点行可查看已保存的月度冷热需求。要画整栋建筑的逐日冷热需求图，请选择「逐天」。';
+ return '地点行可查看已保存的月度冷热需求。要画整栋建筑的逐日冷热需求图，请选择「自定义记录 → 主结果保存频率 → 逐天」。';
 }
 function wallChartPreview(m,step,days){
  const {config,layers}=probeSettings(),ui=m.wallEditor;
  const building=S.record.factors.building.id;
  const wall=(ui?.building===building&&ui.wall)||configuredWalls()[0];
- const point=config.points.find(p=>p.wall===wall),hasFlux=point?.fields.includes('inward');
+ const point=config.points.find(p=>p.wall===wall);
  const frequency=config.points.length?config.frequency:ui?.frequency||config.frequency;
- const roof=ui?.geometry?.roofs?.some(surface=>surface.id===wall);
- const perStep=frequency==='Timestep'||(frequency==='Hourly'&&step===60);
- let note,action,target;
+ const hourly=frequency==='Hourly',rate=hourly?'逐时':'每 '+step+' 分钟';
+ const count=days*(hourly?24:1440/step);
+ let note,action='查看或调整测点',target='wall';
  if(S.saved.factors.building.id!==building){
-   note='先保存当前建筑，再选择它的测点。';
+   note='先保存当前建筑，再选择它的测点。';action=null;
  }else if(config.points.length&&config.building_id!==building){
-   note='已登记的测点属于另一栋建筑。请先移除旧测点。';action='核对墙面测点';target='summary';
+   note='已登记的测点属于另一栋建筑。请先移除旧测点。';action='核对测点';target='summary';
  }else if(ui?.geometry&&!probeSurfaces(ui.geometry).length){
-   note='当前建筑没有可选的外墙或屋面。';
- }else if(days>31&&(step<60||frequency==='Timestep')){
-   note='当前时段超过 31 天。要按求解步长记录，请先缩短计算时段；保留此时段可选逐时测点。';action='查看墙面测点';target='wall';
- }else if(!hasFlux){
-   const missing=[...(!wall?['选一面外墙或屋面']:[]),'勾选「内表面导热」',...(!perStep?['将「墙面与房间」从逐时改为每 '+step+' 分钟']:[])];
-   note='还需'+missing.join('，')+'。';action=wall?'去勾选内表面导热':'去选墙和测量项';target=wall?'inward':'wall';
- }else if(!perStep){
-   note='已选内表面导热，目前逐时保存。要看每 '+step+' 分钟的波动，只需调整墙面测点频率。';action='去调整测点频率';target='frequency';
+   note='当前建筑没有可选的外墙或屋面。';action=null;
+ }else if(days>31&&!hourly){
+   note='逐步测点限 31 天。保留当前时段可选逐时测点。';action='调整测点频率';target='frequency';
+ }else if(point?.fields.length){
+   note='已选'+point.fields.map(f=>wallMetrics[f]).join('、')+'，每条预计 '+count.toLocaleString('zh-CN')+' 个读数。'+
+     (point.fields.includes('inward')?'内表面导热流密度单位为 W/m²，正值传向相邻热区。':'');
  }else{
-   note='已选内表面导热，预计每 '+step+' 分钟一条，所选时段共 '+(days*1440/step).toLocaleString()+' 条（W/m²，'+(roof||!ui?.geometry?'正值传向相邻热区':'正值向室内')+'）。';action='查看或调整测点';target='inward';
+   note='按需选择表面温度、内表面导热流密度或相邻房间室温。';action='选择测点';
  }
  const button=action&&!inputFlowWindow?.design?'<button type="button" data-chart-probe="'+target+'"'+(m.pending||m.recovering?' disabled':'')+'>'+esc(readonly()?'查看墙面测点':action)+'</button>':'';
  const selectedWalls=configuredWalls();
@@ -41,25 +39,291 @@ function wallChartPreview(m,step,days){
    }
    return '<li><strong>'+esc(w)+'</strong> · '+esc(parts.join('；'))+'</li>';
  }).join('')+'</ul></details>':'';
- return '<div class="chart-preview-wall"><div><strong>'+esc(wall?wall+' · ':'')+(roof?'屋面内表面导热流密度':wall&&!ui?.geometry?'内表面导热流密度':'入室热流')+' · 每 '+step+' 分钟</strong><p>'+esc(note)+'</p></div>'+button+'</div>'+list;
+ return '<div class="chart-preview-wall"><div><strong>'+esc((wall||'表面与房间测点')+' · '+rate)+'</strong><p>'+esc(note)+'</p></div>'+button+'</div>'+list;
 }
-function outputResolutionMarkup(m){
- const period=S.record.factors.scope.period,step=S.record.numerics.step_minutes;
- const day=(mo,d)=>Date.UTC(2025,mo-1,d),days=(day(period[2],period[3])-day(period[0],period[1]))/86400000+1;
+function variableWindow(days,step,period){
+ const valid=Number.isInteger(step)&&step>0&&60%step===0&&Number.isInteger(days)&&days>0;
+ if(!valid)return {limit:true,month:false,summary:'请核对原算例时段和求解步长。'};
+ const steps=days*1440/step;
+ const maxDays=Math.min(7,Math.floor(4320*step/1440));
+ const month=step===5&&Array.isArray(period)&&period.length===4&&period.every(Number.isInteger)&&
+   period[0]>=1&&period[0]<=12&&period[0]===period[2]&&period[1]===1&&period[3]===days&&
+   days===new Date(Date.UTC(2025,period[0],0)).getUTCDate();
+ const limit=days>maxDays&&!month;
+ const summary=month?period[0]+' 月整月 · 每 5 分钟，共 '+steps.toLocaleString('zh-CN')+' 步。':
+  '每 '+step+' 分钟的短例最多 '+maxDays+' 天，本次 '+days+' 天、'+steps.toLocaleString('zh-CN')+' 步。';
+ return {limit,month,summary:summary+(limit?'整月需每 5 分钟、当月 1 日至月末。':'')};
+}
+const recordTiers=[
+ ['compact','精简记录','月度汇总与已有测点'],
+ ['custom','自定义记录','自选频率与测点'],
+ ['detail','整栋详细','逐步记录表面与热区'],
+ ['full','全量记录','算后探索更多变量']
+];
+function recordScope(m){
+ const period=S.record.factors.scope.period, step=S.record.numerics.step_minutes;
+ const d=(mo,day)=>Date.UTC(2025,mo-1,day),days=(d(period[2],period[3])-d(period[0],period[1]))/86400000+1;
+ const steps=days*1440/step;
  const contract=m.outputContract||m.prepared?.output_contract||'monthly_period_v1';
- const points=contract==='timeseries_daily_v1'?days:contract==='timeseries_hourly_v1'?days*24:contract==='timeseries_timestep_v1'?days*1440/step:period[2]-period[0]+1;
- const opts=outputResolutionOptions.map(([k,label])=>`<option value="${k}"${contract===k?' selected':''}${k==='timeseries_timestep_v1'&&days>31?' disabled':''}>${label}</option>`).join('');
- const hasLoads=['controlled','both'].includes(S.record.factors.condition.operation.mode);
- const roomFrequency=contract==='timeseries_timestep_v1'?'每 '+step+' 分钟':contract==='timeseries_daily_v1'?'逐日':contract==='timeseries_hourly_v1'?'逐时':'逐月';
- return `<section class="well"><h3>结果保存的时间尺度</h3><label class="field">主结果保存频率<select id="output-resolution" aria-describedby="output-resolution-hint"${m.pending||m.recovering?' disabled':''}>${opts}</select></label>
- <p class="muted">求解步长 ${step} 分钟。主结果另存月度与时段汇总；墙面测点可单独设频率。逐步主输出最多支持 31 天。</p></section>
- <section class="chart-preview" aria-label="本次出图预览"><h3>这次能画哪些图？</h3>
- <div><strong>整栋建筑 · 冷热需求</strong><p id="output-resolution-hint">${locationChartHint(hasLoads,contract)}</p></div>
- <div><strong>房间 · 室温</strong><p>${roomFrequency}保存，每个房间预计 ${points.toLocaleString()} 个读数。算完可在结果明细中查看。</p></div>
- ${wallChartPreview(m,step,days)}</section>`;
+ const full=variableWindow(days,step,period);
+ const active=m.recordingTier==='full'?'full':contract==='envelope_probes_v1'?'detail':
+  (m.recordingTier==='custom'||contract!=='monthly_period_v1')?'custom':'compact';
+ const source=S.dirty?null:m.recordReference;
+ const data=source?.result;
+ const limit=full.limit||!!data?.blocked;
+ return {period,days,steps,step,contract,active,source,data,full,limit};
 }
+function selectRecording(m,tier,value){
+ if(!m||m.pending||m.recovering||!recordTiers.some(([id])=>id===tier))return;
+ const s=recordScope(m);
+ if(tier==='detail'&&s.days>31||tier==='full'&&s.limit)return;
+ if(tier==='custom'){
+  value=value||m.customRate||(s.active==='custom'?s.contract:'timeseries_daily_v1');
+  if(value==='timeseries_timestep_v1'&&s.days>31)value='timeseries_daily_v1';
+  if(!outputResolutionOptions.slice(0,4).some(([c])=>c===value))return;
+  m.customRate=value;
+ }
+ m.recordingTier=tier;
+ // Full recording is always a separate, source-bound flow. No substitution of a regular contract.
+ if(tier!=='full'){
+  const next=tier==='detail'?'envelope_probes_v1':tier==='custom'?value:'monthly_period_v1';
+  if(next!==s.contract){
+   m.prepared=null;
+   if(m.job?.kind==='prepare')m.job=null;
+   m.message='已切换范围，原预算保留。提交前需重备清单。';
+  }
+  m.outputContract=next;
+ }
+ renderInputFlow();
+}
+function recordingHistory(m){
+ const a=S.planActivity;
+ return !S.dirty&&a?.record_id===m.id&&a.revision===m.revision?a.batches.filter(b=>b.counts.passed||b.counts.reused):[];
+}
+function recordingLoad(m,retry=false){
+ if(S.dirty||!inputFlowCurrent(m))return;
+ const batches=recordingHistory(m);
+ const b=batches.find(b=>b.id===m.recordBatch)||(batches.length===1?batches[0]:null);
+ if(!b){m.recordReference=null;return;}
+ if(m.recordBatch!==b.id){m.recordBatch=b.id;m.recordIndex=null;}
+ const index=b.case_count===1?0:m.recordIndex;
+ if(!Number.isInteger(index)||index<0||index>=b.case_count){m.recordReference=null;return;}
+ const key=new URLSearchParams({record:m.id,revision:m.revision,batch:b.id,index}).toString();
+ if(m.recordReference?.key===key&&(!retry||m.recordReference.busy))return;
+ const entry=m.recordReference={key,busy:true};
+ api('/api/recording-reference?'+key).then(data=>{
+  if(data.source.batch!==b.id||data.source.index!==index)throw Error('来源已改变，请重新核对。');
+  entry.result=data;
+ }).catch(error=>entry.error=error.message).finally(()=>{
+  entry.busy=false;
+  if(m===inputFlowWindow?.model&&m.recordReference===entry)refreshRecording(m);
+ });
+}
+function refreshRecording(m){
+ const d=inputFlowDialog(),focus=d.contains(document.activeElement)?document.activeElement:null;
+ const id=focus?.dataset.recordTier,field=focus?.id,restore=focus?.matches('[data-rec-rate]')?'[data-rec-rate]:checked':focus?.matches('[data-rec-probe-rate]')?'[data-rec-probe-rate]':focus?.matches('.rec-edit')?'.rec-edit':'';
+ renderInputFlow();
+ const target=id?d.querySelector('[data-record-tier="'+id+'"]'):field?document.getElementById(field):restore?d.querySelector(restore):null;
+ if(target&&d.contains(target))target.focus({preventScroll:true});
+}
+function recordingSourcePicker(m){
+ if(S.dirty)return '保存修改后可按新版本查找样本。';
+ const batches=recordingHistory(m);
+ if(!batches.length)return S.planActivityError?'版本记录读取失败。<button data-input-flow="reload-scope">重试</button>':
+  S.planActivity?'该版本暂无可用的原批次。':'正在读取本版本的批次…';
+ const b=batches.find(x=>x.id===m.recordBatch);
+ const list=batches.length===1?'批次尾号 '+esc(batches[0].id.slice(-8)):
+  '<label>原批次 <select id="record-batch"><option value="">选择批次</option>'+batches.map(x=>`<option value="${esc(x.id)}"${x===b?' selected':''}>${esc(readableTime(x.created))} · ${esc(x.id.slice(-8))}</option>`).join('')+'</select></label>';
+ const index=b?.case_count>1?`<label>算例 <select id="record-index"><option value="">请选择</option>${Array.from({length:b.case_count},(_,i)=>`<option value="${i}"${m.recordIndex===i?' selected':''}>第 ${i+1} 项</option>`).join('')}</select></label>`:'';
+ const entry=m.recordReference;
+ const tail=entry?.busy?'核对原件中，可收起':entry?.error?esc(entry.error):
+  entry?.result?esc(entry.result.city)+' · '+(entry.result.mode==='controlled'?'温控':'自然室温'):'请选择参考来源';
+ return `${list} ${index} <span>${tail}</span> ${entry&&!entry.busy?'<button data-input-flow="reload-scope">'+(entry.error?'重试':'重新核对')+'</button>':''}`;
+}
+function recIcon(kind){
+ const path=kind==='rate'?'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>':
+  '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/>';
+ return '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">'+path+'</svg>';
+}
+function recordingFrequency(s,locked){
+ const {period,days,step,steps,contract,active}=s;
+ const detailed=active==='detail',full=active==='full';
+ const monthly=contract==='monthly_period_v1';
+ const n=contract==='timeseries_daily_v1'?days:contract==='timeseries_hourly_v1'?days*24:monthly?period[2]-period[0]+1:steps;
+ const title=`<h4 id="rec-rate-title">${recIcon('rate')}主结果保存频率</h4>`;
+ if(full||detailed)return `<div class="rec-frequency">${title}<strong>逐步 · 每 ${step} 分钟</strong>
+  <p>每条 ${steps.toLocaleString('zh-CN')} 个读数，保留原有汇总。</p></div>`;
+ const choices=outputResolutionOptions.slice(0,4).map(([key],i)=>{
+  const unavailable=i===3&&days>31;
+  return `<label><input type="radio" name="rec-rate" data-rec-rate value="${key}"${key===contract?' checked':''}${locked||unavailable?' disabled':''}><span>${['逐月','逐天','逐时','逐步'][i]}</span></label>`;
+ }).join('');
+ const note=days>31?'逐步限 31 天以内。':contract==='timeseries_timestep_v1'?'每 '+step+' 分钟保存。':active==='compact'?'改选频率会进入自定义。':'测点频率独立设置。';
+ return `<div class="rec-frequency">${title}
+  <div id="output-resolution" role="radiogroup" aria-labelledby="rec-rate-title" aria-describedby="rec-rate-notice">${choices}</div>
+  <p id="rec-rate-notice">每条 <b>${n.toLocaleString('zh-CN')}</b> 个${monthly?'月度':''}读数。${note}</p></div>`;
+}
+function recordingProbes(m,s,locked){
+ const {config,layers}=probeSettings(),{active,step,steps,days}=s;
+ const ui=m.wallEditor;
+ const full=active==='full',detail=active==='detail';
+ const title=`<h4>${recIcon('point')}测点设置</h4>`;
+ if(full)return `<div class="rec-points">${title}<strong>按模型的可用变量记录</strong>
+  <p>先查已有结果。表计和材料剩余潜热不在此范围内。</p></div>`;
+ const walls=configuredWalls(),first=walls[0],point=config.points.find(p=>p.wall===first);
+ const building=S.record.factors.building.id;
+ const mismatch=config.points.length&&config.building_id!==building;
+ const choice=walls.length?'调整测点':'添加测点';
+ const target=mismatch?'summary':'wall';
+ const action=inputFlowWindow?.design?'':`<button type="button" class="rec-edit" data-chart-probe="${target}" aria-expanded="${!!ui?.open}"${locked?' disabled':''}>${readonly()?'查看测点':choice}</button>`;
+ let desc='';
+ if(mismatch)desc='<p class="warning">已有测点属于其他建筑，请先核对。</p>';
+ else if(!first)desc='<p>'+(detail?'已包含室外墙面、屋面和各热区，可另选材料层。':'可选外墙、屋面、相邻房间或材料层。')+'</p>';
+ else{
+  const kinds=s.data?.surface_kinds||{};
+  const type=ui?.geometry?.roofs?.some(r=>r.id===first)?'Roof':ui?.geometry?.walls?.some(r=>r.id===first)?'Wall':kinds[first];
+  const obj=({Roof:'屋面 ',Wall:'外墙 '}[type]||'')+first;
+  const fields=(point?.fields||[]).map(f=>wallMetrics[f]);
+  const strata=layers.filter(r=>r.wall===first);
+  const readings=config.frequency==='Hourly'?days*24:steps;
+  const select=`<select aria-label="表面与房间测点保存频率" data-rec-probe-rate${readonly()||locked||inputFlowWindow?.design?' disabled':''}>
+    <option value="Hourly"${config.frequency==='Hourly'?' selected':''}>逐时</option>
+    <option value="Timestep"${config.frequency==='Timestep'?' selected':''}${days>31?' disabled':''}>每 ${step} 分钟</option></select>`;
+  desc=`<div class="rec-target"><b>${esc(obj)}</b>${point?.zone?'<span>相邻热区 '+esc(point.zone)+'</span>':''}
+    ${walls.length>1?'<span>等 '+walls.length+' 个表面</span>':''}</div>
+    ${fields.length?'<p class="rec-fields">'+esc(fields.join('、'))+'</p>':''}
+    ${config.points.length?`<div class="rec-point-rate">测点保存频率 ${select} <span>每条 <b>${readings.toLocaleString('zh-CN')}</b> 个读数</span></div>`:''}
+    ${strata.length?'<p>'+esc(strata.map(l=>'第 '+l.layer+' 层').join('、'))+'两侧温度 · 每 '+step+' 分钟</p>':layers.length?'<p>另选 '+layers.length+' 个材料层 · 每 '+step+' 分钟</p>':''}
+    ${days>31&&config.points.length&&config.frequency==='Timestep'?'<p class="warning">逐步测点限 31 天。请改为逐时或缩短时段。</p>':''}`;
+ }
+ return `<div class="rec-points"><div class="rec-point-head">${title}${action}</div>${desc}</div>`;
+}
+function recordingTiming(data,count){
+ if(!Number.isInteger(count)||!Number.isInteger(data?.envelope)||count<=data.detail)return null;
+ const pair=data.related_timings,dev=data.development_timings;
+ const a=pair?.compact??dev?.compact.median,b=pair?.envelope??dev?.envelope.median;
+ if(![a,b].every(v=>Number.isFinite(v)&&v>0))return null;
+ const larger=count>data.envelope;
+ const enough=Math.max(a,b)<=Math.min(a,b)*2;
+ const high=data.resources?.variables;
+ const near=!larger||(data.full>=count&&high?.method==='measured'&&Number.isFinite(high.elapsed_seconds)&&high.elapsed_seconds>0);
+ const seconds=Math.max(a,b);
+ const scale=seconds<1?'不到一秒':seconds<10?'几秒':seconds<60?'几十秒':seconds<600?'几分钟':seconds<3600?'几十分钟':'小时级';
+ const note=larger?'本档读数多于整栋详细，用时可能更久。':'';
+ const explanation=pair?`同机试跑 · 精简 ${a.toFixed(2)} 秒，整栋详细 ${b.toFixed(2)} 秒。当前频率未实测。${note}`:
+  `仅有开发机记录，当前频率未实测。设备和负载不同，实际用时会变。${note}`;
+ return {scale:enough&&near?(larger&&seconds<10?'秒级':scale):'仅供对照',explanation,local:!!pair};
+}
+function recordingEvidence(data){
+ const dev=data?.development_timings;
+ if(!dev)return '';
+ const line=(tag,t)=>`<p><strong>${tag}</strong> · ${t.n} 次，用时 ${t.low.toFixed(2)}–${t.high.toFixed(2)} 秒，中位数 ${t.median.toFixed(2)} 秒。</p>`;
+ return `<details data-rec-history><summary>开发试跑记录 · ${dev.compact.n+dev.envelope.n} 次</summary>
+  ${line('精简',dev.compact)}${line('整栋详细',dev.envelope)}
+  <p>同一模型、气象、时段与步长。这里统计平台计时的单次运行时间，不含排队和结果核验。设备与负载会影响耗时。历史范围不能当作本次用时上下限，也不用于派发。</p>
+ </details>`;
+}
+function recordingStats(s){
+ const {data,active,contract,days,step,steps,period}=s;
+ const key=active==='full'?'variables':contract;
+ const cost=data?.resources?.[key];
+ const name={measured:'同条件实测',sample:'校准样本',original:'原批次实测',interpolated:'样本内插值'}[cost?.method];
+ const has=v=>typeof v==='number'&&Number.isFinite(v)&&v>0;
+ const fmt=n=>Number(n).toLocaleString('zh-CN');
+ const freq={timeseries_daily_v1:['Daily',days],timeseries_hourly_v1:['Hourly',days*24],timeseries_timestep_v1:['Zone Timestep',steps]}[key];
+ const extra=freq&&data?.additional?.[freq[0]];
+ const base=data?.detail;
+ const count=key==='variables'?data?.full:key==='envelope_probes_v1'?data?.envelope:
+  data?.contract===key?base:Number.isInteger(extra)&&Number.isInteger(base)?base+extra*freq[1]:null;
+ const first=['预计明细读数',Number.isInteger(count)?fmt(count)+' 个':s.source?.busy?'核对中':'待核对'];
+ const change=Number.isInteger(base)&&Number.isInteger(count)&&count>base?' 比原批次多 '+fmt(count-base)+' 个。':'';
+ const wait=s.source?.busy?'核对中':'待估算';
+ const history=active==='custom'&&freq&&!has(cost?.elapsed_seconds)?recordingTiming(data,count):null;
+ const part=(label,value)=>`<div><span>${label}</span><strong${value===wait||value==='待核对'?' class="rec-unknown"':''}>${value}</strong></div>`;
+ const parts=[first,[history?(history.local?'运行用时 · 粗估':'用时 · 开发机参考'):'运行用时',has(cost?.elapsed_seconds)?cost.elapsed_seconds.toFixed(2)+' 秒':history?.scale||wait],
+  ['运行目录',has(cost?.run_bytes)?(cost.run_bytes/1048576).toFixed(2)+' MiB':wait],
+  [cost?.method==='interpolated'?'样本峰值内存':'峰值驻留内存',has(cost?.peak_gib)?cost.peak_gib.toFixed(3)+' GiB':wait]];
+ const caption=history?.explanation||(name?name+' · 单算例参考，不含排队和核验。':s.source?.busy?'正在核对同条件记录。':S.dirty?'保存新版本后可重新核对。':'缺少同条件样本，暂不估计资源用量。');
+ return `<section class="rec-cost" aria-label="用时与资源参考"><h4>用时与资源参考</h4>
+  <div class="rec-stats" aria-live="polite">${parts.map(p=>part(...p)).join('')}</div>
+  <p class="rec-basis">${esc(caption)}</p>
+  <div class="rec-source">明细含测点，不含月度和全期汇总。${change}</div>${recordingEvidence(data)}</section>`;
+}
+function recordFullLink(s){
+ const ref=s.data?.source;
+ if(!ref||s.limit||s.data.derived||s.data.note||s.source?.busy)return '';
+ return '/?'+new URLSearchParams({panel:'case',section:'result',batch:ref.batch,index:ref.index,sha:ref.sha256,compareOutputs:1,tier:'variables'});
+}
+function recordingAction(m){
+ const s=recordScope(m);
+ if(s.active!=='full')return '';
+ const url=recordFullLink(s);
+ return url?`<a class="rec-go" href="${esc(url)}" target="_blank" rel="noopener">核对并查看全量记录 ↗</a>`:
+  '<button data-input-flow="use-compact">返回精简记录</button>';
+}
+function recordingFullText(s){
+ const r=s.data;
+ return s.limit?(r?.blocked||s.full.summary):S.dirty?'先保存当前修改，再核对同版原批次。':
+  s.source?.busy?'正在查找同条件原件。':s.source?.error?'原件读取失败，请重试。':
+  r?.derived?'已是派生记录，请回原方案选择原批次。':r?.note||
+  (r?.retention?.state==='saved'?'找到已登记的全量结果，核对通过即可查看。':
+   r?.retention?.state==='held'?'试跑结果已暂存，核对后可直接保留。':
+   r?'按所选算例核对复用。若需校准，将另行确认两次串行试跑。':
+   recordingHistory(inputFlowWindow.model).length?'请先选择一个原批次和算例。':'请先用精简记录完成同条件原算例，再回来核对全量记录。');
+}
+function outputResolutionMarkup(m,editor=''){
+ const s=recordScope(m),{active,days,step,contract,steps,period,data}=s;
+ const noChange=m.pending||m.recovering;
+ const detailed=active==='detail',isFull=active==='full';
+ const cards=recordTiers.map(([id,title,desc])=>{
+  const locked=id==='detail'&&days>31||id==='full'&&s.limit;
+  const clue=locked?(id==='full'?data?.blocked||s.full.summary:'最多 31 天，请缩短时段。'):
+   id==='full'&&s.full.month?'整月 · 逐步探索更多变量':desc;
+  return `<label class="rec-card${locked?' rec-locked':''}"><input type="radio" name="record-tier" data-record-tier="${id}" value="${id}"${active===id?' checked':''}${noChange||locked?' disabled':''}><span>${title}</span><small>${esc(clue)}</small></label>`;
+ }).join('');
+ const loads=['controlled','both'].includes(S.record.factors.condition.operation.mode);
+ const frequency=contract==='timeseries_daily_v1'?'逐日':contract==='timeseries_hourly_v1'?'逐时':contract==='monthly_period_v1'?'逐月':'每 '+step+' 分钟';
+ const n=contract==='timeseries_daily_v1'?days:contract==='timeseries_hourly_v1'?days*24:contract==='monthly_period_v1'?period[2]-period[0]+1:steps;
+ const charts=isFull?'可按对象查屋面、室温、透窗日照等曲线，具体以当前模型实际输出目录为准。不能还原步内瞬时值或推算剩余潜热。':
+  detailed?'可逐步查看室外墙面和屋面的内外表面温度、内表面导热流密度与各热区气温。'+(loads?'温控理想系统还记录逐步显热冷热需求。':'')+'材料层内部仍需另选。':
+  '房间室温'+frequency+'保存，每条预计 '+n.toLocaleString('zh-CN')+' 个读数。另存月度和时段汇总。';
+ const note=isFull?`<p class="rec-full"><strong>${esc(recordingFullText(s))}</strong></p>
+   ${s.full.month?'<p class="rec-month"><strong>'+esc(s.full.summary)+'</strong>首次校准需在工作区额外留出 3 GiB。两次串行试跑需确认，全量结果核对通过可直接保留。</p>':''}
+   <p>短例最多 7 天、4,320 步，完整自然月仅支持每 5 分钟。最多 8 个热区，建筑面和窗面各最多 60 面。仅保存核验通过的非表计变量。</p>
+   <details data-rec-meter><summary>高级选项 · 表计试验</summary><p>${days>3||steps>2160?'当前时段超出表计试验范围。':''}普通表计与累计表计需要独立字典和收支核对，限 3 天、2,160 步。当前仅可核对范围，未开放随全量提交。</p></details>`:
+   '';
+ const daily=['timeseries_daily_v1','daily_sensible_reference_v1'].includes(contract)&&!isFull;
+ const heat=!loads?'只算自然室温，未安排冷热需求。':daily?'可查看逐日曲线和月度汇总。':'可看月度汇总。逐日冷热图需逐天保存。';
+ return `<section class="recording-panel" aria-labelledby="rec-title"><div class="rec-top"><h3 id="rec-title">保存哪些数据</h3><span>${days} 天 · 每 ${step} 分钟求解 · ${steps.toLocaleString('zh-CN')} 步</span></div>
+ <div class="rec-cards" role="radiogroup" aria-labelledby="rec-title">${cards}</div>
+ <div class="rec-config">${recordingFrequency(s,noChange)}${recordingProbes(m,s,noChange)}</div>
+ ${note}${editor}
+ ${recordingStats(s)}<div class="rec-evidence">${recordingSourcePicker(m)}</div>
+ <section class="rec-charts" aria-label="本次出图预览"><h4>这次能画哪些图？</h4>
+ <div class="rec-chart-grid">
+ <div><strong>${isFull?'算后数据探索':detailed?'整栋围护结构与房间':'房间室温'}</strong><p>${charts}</p></div>
+ <div><strong>整栋建筑 · 冷热需求</strong><p id="output-resolution-hint">${heat}</p>
+ ${loads&&detailed?'<p class="rec-caution">切换后仅保留自选测点，不再自动记录全楼表面、各热区及冷热需求的逐步曲线。</p>':''}
+ ${loads&&!daily&&!isFull&&!inputFlowWindow?.design?'<button type="button" data-input-flow="choose-daily"'+(noChange?' disabled':'')+'>'+(detailed?'切换至自定义逐天记录':'改为逐天保存')+'</button>':''}</div>
+ </div>
+ ${!isFull&&!detailed&&configuredWalls().length?wallChartPreview(m,step,days):''}</section></section>`;
+}
+document.addEventListener('change',e=>{
+ const el=e.target,m=inputFlowWindow?.model;
+ if(!m||!el.closest('#input-workflow-dialog'))return;
+ if(el.id==='record-batch'||el.id==='record-index'){
+  if(el.id==='record-batch'){m.recordBatch=el.value;m.recordIndex=null;}
+  else m.recordIndex=el.value===''?null:Number(el.value);
+  recordingLoad(m);refreshRecording(m);return;
+ }
+ if(el.hasAttribute('data-rec-rate'))selectRecording(m,'custom',el.value);
+ else if(el.dataset.recordTier)selectRecording(m,el.dataset.recordTier);
+ else return;
+ const d=inputFlowDialog();
+ (d.querySelector(el.hasAttribute('data-rec-rate')?'[data-rec-rate]:checked':'[data-record-tier]:checked'))?.focus({preventScroll:true});
+});
 function outputResolutionSummary(p){
  const d=p?.output_detail;if(!d)return '';
+ if(p.envelope_detail)return `<div class="well"><strong>整栋详细记录 · 每 ${p.cases[0].step_minutes} 分钟</strong><p>全批外墙、屋面、热区和适用的冷热指标共 ${p.envelope_detail.series.toLocaleString()} 条序列，${p.envelope_detail.readings.toLocaleString()} 个读数。另保留月度和时段汇总。</p></div>`;
  const b=p.observation_followup;
  if(b){
    const period=p.cases[0].period,when=switchStamp(period,b.offset).join(' ');
@@ -69,6 +333,5 @@ function outputResolutionSummary(p){
  const loadChart=p.cases?.length?'<p>地点冷热图 · '+(p.cases.some(c=>c.mode==='controlled')?(['daily_sensible_reference_v1','timeseries_daily_v1'].includes(p.output_contract)?'逐日和逐月':'逐月'):'仅自然室温工况，无冷热需求图')+'</p>':'';
  return `<div class="well"><strong>保存频率：${esc(d.label)}</strong>${loadChart}<p>每个主输出项 ${d.points_per_series.toLocaleString()} 个时间点；${esc(d.note)}</p><p class="muted">不同输出频率使用各自的历史空间预算；没有同类样本时不沿用月度结果估算。</p></div>`;
 }
-document.addEventListener('change',e=>{if(e.target.id!=='output-resolution')return;const m=inputFlowWindow?.model;if(!m||m.pending||m.recovering)return;m.outputContract=e.target.value;m.prepared=null;if(m.job?.kind==='prepare')m.job=null;m.message='输出频率已选择。重新准备清单后再提交；旧清单和结果仍保留。';renderInputFlow();});
 
 function outputResolutionLabel(contract){return outputResolutionOptions.find(r=>r[0]===contract)?.[1]||(contract==='daily_sensible_reference_v1'?'逐日参考':'月度');}

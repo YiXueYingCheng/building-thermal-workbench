@@ -110,3 +110,22 @@ new ResizeObserver(()=>{measurePageNavigation();highlightPageSection();}).observ
 new MutationObserver(records=>{if(records.some(r=>!sectionNavigation.contains(r.target)&&[...r.addedNodes,...r.removedNodes].some(n=>n!==sectionNavigation)))schedulePageSections();}).observe(app,{childList:true,subtree:true});
 app.addEventListener('toggle',event=>{if(event.target.tagName==='DETAILS'&&!sectionNavigation.contains(event.target))schedulePageSections();},true);
 schedulePageSections();
+// Reuse the ordinary editor actions so draft checks and planning remain identical.
+app.addEventListener('click',event=>{
+ const jump=event.target.closest('[data-editor-jump]');
+ if(!jump||S.view!=='editor')return;
+ event.preventDefault();event.stopPropagation();
+ if(S.busy)return;
+ const key=jump.dataset.editorJump;
+ const target=app.querySelector('.factor-nav [data-factor="'+key+'"]');
+ if(!target||target.disabled)return;
+ const id=S.id;
+ target.click();
+ requestAnimationFrame(()=>{
+  if(S.view!=='editor'||S.id!==id||S.factor!==key)return;
+  const bar=app.querySelector('.factor-nav');
+  if(!bar)return;
+  bar.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+  bar.scrollIntoView({block:'start',behavior:'instant'});
+ });
+});

@@ -50,7 +50,10 @@ def current(root=ROOT):
     if runtime:value['workspace_runtime']=runtime
     from weather_import import merge
     from source_locations import attach
-    return attach(merge(value,root),root)
+    from legacy_evidence import attach as attach_evidence
+    from calendar_evidence import attach as attach_calendar
+    view = attach_evidence(attach(merge(value,root),root), root, pointer['sha256'])
+    return attach_calendar(view, root, pointer['sha256'])
 
 def persist_building_source(root, catalog):
     bundle = catalog.get('global_bundle') or {}

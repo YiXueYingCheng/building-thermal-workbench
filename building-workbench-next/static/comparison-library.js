@@ -23,10 +23,27 @@ function comparisonSummarySide(c,side){
  const d=c.display?.[side],ref=c[side];
  return `<div><span class="source-role">${side==='left'?'基准':'研究'}</span><p>${esc(d?.name||ref.id)}</p>${versionNoteText(ref)?versionNoteMarkup(ref):''}<small class="muted">${esc(planVersionLabel(ref))}${d&&!d.issue?' · '+esc(periodLabel(d.period))+' · '+d.step_minutes+' min · '+d.site_count+' 地点':''}</small>${d?.issue?'<p class="warning">此绑定版本暂未能读取；请核查原记录。</p>':''}</div>`;
 }
+const pairReads=new Map();
+S.pairStatus='all';
+const pairStatusOptions=[['all','全部读取状态'],['sources','有来源待核对'],['paired','上次已配对'],['missing','缺来源'],['limited','口径受限'],['unread','来源待查']];
+function rememberPairRead(id,d){
+ const m=d.common_months;
+ const kind=!m&&d.paired_sites&&!d.blocked?.length?'paired':'limited';
+ pairReads.set(id,{kind,note:m?'仅共同月份':d.paired_sites+'/'+d.selected_sites+' 个地点配对'});
+}
+function pairReadState(c){
+ const sides=[c.display?.left,c.display?.right];
+ if(sides.some(s=>s?.issue))return {kind:'missing',note:'绑定版本不可读'};
+ const saved=pairReads.get(c.id);
+ if(saved)return saved;
+ if(sides.every(s=>s?.batch_count>0))return {kind:'sources',note:'已登记批次，待核对'};
+ if(sides.some(s=>s?.group==='workspace'&&s.batch_count===0))return {kind:'missing',note:'本地方案缺批次'};
+ return {kind:'unread',note:'需核对历史来源'};
+}
 function comparisonLibraryCard(c){
  const id=esc(c.id);
  return `<article class="comparison-library-card" data-comparison-card="${id}">
- <header class="compare-card-head"><div><small>${esc(comparisonMetricLabels[c.metric]||c.metric)}</small><h3>${esc(savedReadingTitle(c))}</h3></div>
+ <header class="compare-card-head"><div><small>${esc(comparisonMetricLabels[c.metric]||c.metric)} · ${pairReads.has(c.id)?'上次读取 · ':''}${esc(pairReadState(c).note)}</small><h3>${esc(savedReadingTitle(c))}</h3></div>
  <button class="primary" data-comparison-results="${id}">查看结果与地图</button></header>
  <div class="compare-sides">${comparisonSummarySide(c,'left')}${comparisonSummarySide(c,'right')}</div>
  <footer class="compare-card-foot"><small>保存于 ${esc(readableTime(c.created))}</small><div class="actions"><button data-open-comparison="${id}">查看配置差异</button>
@@ -35,6 +52,7 @@ function comparisonLibraryCard(c){
 function comparisonLibraryRows(){
  const query=S.comparisonSearch.trim().toLocaleLowerCase(),filter=S.comparisonLibraryFilter;
  const rows=S.boot.comparisons.filter(c=>{
+  if(S.pairStatus!=='all'&&pairReadState(c).kind!==S.pairStatus)return false;
   if(filter==='selected'&&!sameComparisonPair(c))return false;
   if(filter==='workspace'&&!['left','right'].every(s=>c.display?.[s]?.group==='workspace'))return false;
   if(filter==='sources'&&!['left','right'].some(s=>['sources','archived'].includes(c.display?.[s]?.group)))return false;
@@ -44,7 +62,7 @@ function comparisonLibraryRows(){
  const size=6,pages=Math.max(1,Math.ceil(rows.length/size));S.comparisonLibraryPage=Math.min(S.comparisonLibraryPage||0,pages-1);const start=S.comparisonLibraryPage*size,visible=rows.slice(start,start+size);
  return `<p class="list-count" role="status">显示 ${rows.length} / ${S.boot.comparisons.length} 个比较</p><div class="comparison-library-list">${visible.map(comparisonLibraryCard).join('')||'<p class="empty">没有符合条件的比较。可清空搜索或选择“全部比较”。</p>'}</div>${pages>1?`<div class="actions"><button data-comparison-list-page="${S.comparisonLibraryPage-1}"${S.comparisonLibraryPage===0?' disabled':''}>上一页</button><span>第 ${S.comparisonLibraryPage+1} / ${pages} 页</span><button data-comparison-list-page="${S.comparisonLibraryPage+1}"${S.comparisonLibraryPage+1>=pages?' disabled':''}>下一页</button></div>`:''}`;
 }
-function comparisonLibraryView(){return `<section class="section comparison-library"><details id="comparison-library"${S.comparisonLibraryOpen?' open':''}><summary>已保存的两两比较 · ${S.boot.comparisons.length}</summary><div class="grid2 compare-filters"><label class="field">查找比较<input id="comparison-search" value="${esc(S.comparisonSearch)}" placeholder="比较名称、双方方案或指标"></label><label class="field">显示范围<select id="comparison-library-filter">${options([['all','全部比较'],['workspace','双方均为本工作区方案'],['sources','含原平台或归档来源'],['selected','当前双方保存版本']],S.comparisonLibraryFilter)}</select></label></div><div id="comparison-library-rows">${comparisonLibraryRows()}</div></details></section>`;}
+function comparisonLibraryView(){return `<section class="section comparison-library"><details id="comparison-library"${S.comparisonLibraryOpen?' open':''}><summary>已保存的两两比较 · ${S.boot.comparisons.length}</summary><div class="grid2 compare-filters"><label class="field">查找比较<input id="comparison-search" value="${esc(S.comparisonSearch)}" placeholder="比较名称、双方方案或指标"></label><label class="field">显示范围<select id="comparison-library-filter">${options([['all','全部比较'],['workspace','双方均为本工作区方案'],['sources','含原平台或归档来源'],['selected','当前双方保存版本']],S.comparisonLibraryFilter)}</select></label><label class="field">读取状态<select id="pair-status">${options(pairStatusOptions,S.pairStatus)}</select></label></div><p class="muted">上次读取仅指本页会话内所选的批次。更换来源后需重新核验。</p><div id="comparison-library-rows">${comparisonLibraryRows()}</div></details></section>`;}
 async function openSavedComparison(id,results=false){
  const c=S.boot.comparisons.find(c=>c.id===id);if(!c)throw Error('没有找到该比较，请刷新比较列表。');
  const previous={...S,comparisonSources:{...S.comparisonSources}};
@@ -69,6 +87,7 @@ document.addEventListener('input',event=>{
 });
 document.addEventListener('change',event=>{
  const id=event.target.id;
+ if(id==='pair-status'){S.pairStatus=event.target.value;S.comparisonLibraryPage=0;document.getElementById('comparison-library-rows').innerHTML=comparisonLibraryRows();}
  if(id==='comparison-library-filter'){S.comparisonLibraryFilter=event.target.value;S.comparisonLibraryPage=0;document.getElementById('comparison-library-rows').innerHTML=comparisonLibraryRows();}
  if(id==='comparison-metric'){capturePlanComparisonDraft();updateComparisonMatch();}
 });

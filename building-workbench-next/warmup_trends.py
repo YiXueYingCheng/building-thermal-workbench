@@ -5,11 +5,11 @@ from pathlib import Path
 from statistics import fmean, median
 
 import output_storage
-from foundation import read_json, owned, sha
+from foundation import digest, read_json, owned, sha
+from warmup_coverage import history, coverage
 
 WINDOW = 20
 MIN_DAYS = 10
-TAIL_BYTES = 2 * 1024 * 1024
 MEASURES = {'Min Temp': (0, '最低温'), 'Max Temp': (1, '最高温'),
             'Max Heat Load': (2, '峰值供暖负荷'), 'Max Cool Load': (3, '峰值制冷负荷')}
 
@@ -56,49 +56,37 @@ def classify(values, tolerance, load=False):
 
 
 def tail(path):
-    # Read complete lines only, including while the engine appends today's line.
-    with path.open('rb') as stream:
-        end = stream.seek(0, 2)
-        start = max(0, end - TAIL_BYTES)
-        stream.seek(start)
-        if start:
-            stream.readline(TAIL_BYTES)
-        lines = stream.read(max(0, end-stream.tell())).split(b'\n')[:-1]
-    records = [json.loads(line) for line in lines[-(WINDOW+1):]]
-    ended = bool(records and 'ended' in records[-1])
-    if ended:
-        end_env = records.pop()['ended']
-        if records and records[-1].get('env') != end_env:
-            raise ValueError('预热环境不一致')
-    days = []
-    for row in reversed(records):
-        if 'rooms' not in row:
-            break
-        if days and (row['env'] != days[-1]['env'] or row['day'] != days[-1]['day']-1
-                     or row['steps'] != days[-1]['steps']):
-            break
-        days.append(row)
-        if len(days) == WINDOW:
-            break
-    return days[::-1], ended
+    days, ended, _, reason = history(path, WINDOW)
+    return days, ended and not reason
 
 
-def screen(folder, checks=None):
+def screen(folder, checks=None, *, retained=None, finished=False):
     """With checks, only diagnose the exact failed metric reported by the engine."""
     result = dict(rows=[], note='', live=checks is None)
     missing = '缺少可核对的逐预热日室温记录，无法判断趋势。可用本版按原条件为该地点重新生成输入、计算。'
     try:
-        case = read_json(owned(folder/'launch.json', folder))['case']
+        case = retained or read_json(owned(folder/'launch.json', folder))['case']
         settings = case.get('warmup_observer')
         if not settings:
             return dict(result, note=missing)
-        days, ended = tail(owned(folder/'warmup.jsonl', folder))
-        if len(days) < 2:
-            return dict(result, note='目前不足两个完整预热日，尚不能计算相邻日温差。')
+        days, ended, count, reason = history(owned(folder/'warmup.jsonl', folder), WINDOW)
+        status = coverage(folder, settings, checks, ended, count, reason, finished)
+        result.update(coverage=status, ended=ended)
+        blocked = status['state']=='incomplete'
+        if blocked:
+            detail = status['reason']
+            if (not reason and days and len(days)==count and days[0]['day']==1
+                    and status['engine_days'] and status['engine_days']>count):
+                missing_days = str(count+1) if count+1==status['engine_days'] else f'{count+1}–{status["engine_days"]}'
+                detail = f'附件缺少第 {missing_days} 天的记录。'
+            result['note'] = detail+' 无法据此判断预热末两天的趋势。'
+        if not days or (blocked and checks is not None):
+            return result if blocked else dict(result, note='尚无完整预热日记录。')
         first, last = days[0], days[-1]
         step = 60 / last['steps']
         tolerance = float(settings['tolerance'])
         if not (step == case['step_minutes'] and math.isfinite(tolerance) and tolerance > 0):
+            status['state'] = 'incomplete'
             return dict(result, note='记录的步长或温度限值与算例不符，无法判断趋势。')
         has_loads = settings.get('schema') in (2, 3)
         load_tolerance = float(settings['load_tolerance']) if has_loads else None
@@ -141,6 +129,11 @@ def screen(folder, checks=None):
             if len(values)!=len(days):
                 unavailable += 1
                 continue
+            if len(days)<2 or blocked:
+                if checks is None:
+                    result['series'].append(dict(zone=check['zone'], label=label, values=values,
+                                                 delta=None, tolerance=limit, unit='W' if load else '°C'))
+                continue
             stats = classify(values, limit, load)
             if checks is None:
                 result['series'].append(dict(zone=check['zone'], label=label, values=values,
@@ -156,7 +149,11 @@ def screen(folder, checks=None):
             result['rows'].append(dict(stats, zone=check['zone'], label=label, tolerance=limit,
                                        unit='W' if load else '°C', verified=checks is not None))
         result['rows'].sort(key=lambda r: (('period_two','shrinking','unclear').index(r['kind']), -r['delta']))
-        if legacy_loads or unavailable:
+        if blocked:
+            return result
+        if len(days)<2:
+            result['note'] = '目前不足两个完整预热日，尚不能计算相邻日温差。'
+        elif legacy_loads or unavailable:
             notes = []
             if legacy_loads:
                 notes.append('本次只记录了逐日室温，未保存逐日负荷峰值。原日志可查看末两天的负荷比较值。')
@@ -171,14 +168,41 @@ def screen(folder, checks=None):
     except FileNotFoundError:
         return dict(result, note=missing if checks is not None else '尚无完整预热日记录。')
     except (OSError, ValueError, TypeError, KeyError, IndexError, ArithmeticError):
-        return dict(result, rows=[], note='逐预热日记录无法完整读取，趋势待定。')
+        note = '逐预热日记录无法完整读取，趋势待定。'
+        return dict(rows=[], live=checks is None, note=note)
+
+
+def retained_case(root, batch, job, raw, index, folder):
+    """Retained calibration trials have no launch.json. Only use the bound plan."""
+    if not raw.get('retained_trial'):
+        return None
+    from variable_samples import _path
+    plan = json.loads(batch['plan'])
+    frozen = owned(root/'data/execution/reviews'/batch['review']/'plan.json',root)
+    case = plan['cases'][index]
+    if (sha(frozen)!=batch['checksum'] or read_json(frozen)!=plan or plan['id']!=batch['review']
+            or case['index']!=index or case['identity']!=job['identity'] or raw['identity']!=job['identity']
+            or raw['attempt']!=job['attempt'] or sha(output_storage.checked_path(job['result'],root))!=job['result_sha256']):
+        raise ValueError('留存试跑的预热资料与本次冻结记录不符。')
+    ref = raw['retained_trial']
+    saved = read_json(_path(root,ref['source']))
+    trial = saved['payload']['trial']
+    if (digest(saved['payload'])!=saved['checksum'] or saved['checksum']!=ref['calibration']
+            or saved['payload']['binding']['source']!=ref['source']
+            or 'attempt_'+trial['key']!=job['attempt']):
+        raise ValueError('留存试跑与原校准记录不符。')
+    for name in ('warmup.jsonl','wb_warmup.py','engine.log'):
+        path = owned(folder/name,folder)
+        if (sha(path) if path.is_file() else None)!=trial['files'].get(name):
+            raise ValueError('留存试跑的预热文件与登记不符。')
+    return case
 
 
 def case_view(root, batch, index):
     from warmup_review import source
     from execution_failure_view import describe
     from warmup_scope import summary
-    _, job = source(root, batch, index)
+    record, job = source(root, batch, index)
     status, attempt = job['status'], job.get('attempt')
     if not attempt or status not in ('running', 'passed', 'review', 'failed'):
         return dict(rows=[], note='本次计算已结束，可在结果明细查看核验状态。')
@@ -189,6 +213,7 @@ def case_view(root, batch, index):
     failure = job if status == 'failed' else None
     review = {}
     observed = None
+    retained = None
     info = None
     if status == 'running':
         observed = screen(folder)
@@ -199,13 +224,19 @@ def case_view(root, batch, index):
         # the original diagnostic. Resolve the review against this exact job.
         try:
             raw = read_json(output_storage.checked_path(job['result'], root))
+            if raw.get('retained_trial'):
+                try:
+                    retained = retained_case(root, record, job, raw, index, folder)
+                except (OSError, ValueError, KeyError, TypeError, IndexError):
+                    return dict(rows=[], live=False, attempt=attempt, job_status=status,
+                                note='留存试跑的预热附件或校准记录无法核对，请检查本次试跑的原始文件。')
             if raw.get('warmup_diagnostic'):
                 from result_review import latest
                 review = latest(root, batch, index) or {}
                 original = review.get('original_failure') or {}
                 if original.get('attempt') == attempt and original.get('identity') == job['identity']:
                     failure = original
-        except (OSError, ValueError):
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
             review = {}
     if failure or info:
         info = info or describe(failure, root) or {}
@@ -224,7 +255,7 @@ def case_view(root, batch, index):
                 if observed.get('series'):
                     trend['series'] = observed['series']
     else:
-        trend = observed or screen(folder)
+        trend = observed or screen(folder, retained=retained, finished=status!='running')
     trend.update(live=status=='running', attempt=attempt, job_status=status)
     return trend
 

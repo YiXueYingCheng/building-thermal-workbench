@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>从已有结果提问 · 建筑热环境工作台</title>
+<link rel="stylesheet" href="/agent-tasks.css">
+<script defer src="/agent-tasks.js"></script>
+</head>
+<body>
+<main>
+<header><a href="/?panel=queue">← 计算队列</a><a href="/research-flow.html">研究问题 · 屋面与房间 ↗</a><span id="host"></span></header>
+<div class="bar"><h1>从已有结果提问</h1><button id="refresh">刷新目录</button></div>
+<p class="sub">选取实际保存的读数，复制任务给能访问本机的 Agent。此页只读，不会提交计算或自动发送。</p>
+<div id="warning" role="alert" hidden></div>
+<div class="grid">
+<section id="fields" aria-label="筛选已保存的数据">
+ <h2>结果来源</h2>
+ <label>方案版本与批次<select id="batch" disabled></select></label>
+ <label>地点与算例<select id="case" disabled></select></label>
+ <div class="sub" id="source"></div>
+ <hr>
+ <h2>查哪一项？</h2>
+ <p id="scope" class="sub"></p>
+ <div class="pair"><label>对象类别<select id="category" disabled></select></label>
+ <label>对象与所属房间<select id="object" disabled></select></label></div>
+ <label>已保存的指标<select id="field" disabled></select></label>
+ <p class="sub" id="limits"></p>
+ <div class="pair"><label><span id="dayLabel">模拟日期</span><select id="date" disabled></select></label>
+ <label id="when">当地时刻<input type="time" id="clock" step="60" disabled></label></div>
+ <label id="allDay" hidden><input type="checkbox" id="whole"> 查看全天汇总</label>
+ <p class="sub" id="timing"></p>
+</section>
+<section class="compose" aria-label="核对并复制">
+ <div class="bar"><h2>交给 Agent</h2><span id="status" role="status">正在读取目录</span></div>
+ <div id="empty">核对来源和所选时间范围后，即可复制任务。</div>
+ <div id="ready" hidden>
+  <div class="readout">
+   <div id="measure"></div>
+   <strong id="answer"></strong>
+   <div id="meta"></div>
+   <a id="position" target="_blank" rel="noopener">回到图上核对 ↗</a><a id="agent-probe" target="_blank" rel="noopener" hidden>查看补测范围 ↗</a>
+  </div>
+  <label>补充问题（可选）<textarea id="extra" maxlength="1000" rows="2" placeholder="例如，这个值的正负方向说明什么？"></textarea></label>
+  <p id="question"></p>
+  <div class="actions"><button id="copy" class="primary">复制任务给 Agent</button><button id="link">复制只读地址</button></div>
+  <p class="sub" id="notice" role="status"></p>
+  <textarea id="fallback" readonly aria-label="手动复制任务" rows="5" hidden></textarea>
+  <details id="proof"><summary>查看复制全文和取数依据</summary><pre id="task"></pre>
+  <h3>在 PowerShell 直接核对</h3><pre id="command"></pre><button id="copyCommand">复制只读命令</button></details>
+ </div>
+</section>
+</div>
+<footer>其他任务　<a href="/agent-examples.html">手填示例与方案对照</a>　·　<a href="/api/workspace-docs/ask-results">查询说明</a></footer>
+<noscript>需启用本地脚本才能读取已保存的结果目录。</noscript>
+</main>
+</body>
+</html>

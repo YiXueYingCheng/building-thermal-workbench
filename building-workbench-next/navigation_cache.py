@@ -24,7 +24,7 @@ def cached(root,slot,identity,watch,loader):
     with _locks[str(p)]:
         before=stamps(watch());key=digest([CODE,identity,before])
         try:
-            saved=read_json(p)
+            saved=read_json(owned(p,root))
             if saved['key']==key and digest(saved['value'])==saved['sha256'] and stamps(saved.get('dependencies',[]))==saved.get('dependency_stamps',[]):
                 return saved['value']
         except (OSError,ValueError,KeyError,TypeError):pass
@@ -33,8 +33,10 @@ def cached(root,slot,identity,watch,loader):
         dependencies=list(scope.hashes);after=stamps(watch())
         if before!=after:raise ValueError('查看期间记录有更新，请重新打开。')
         saved=dict(key=key,value=value,sha256=digest(value),created=now(),dependencies=dependencies,dependency_stamps=stamps(dependencies))
+        # Concurrent first writes on Windows can make the cache path fail
+        # containment checks. Skip this snapshot, never retry an unchecked path.
         try:write_json(p,saved,root)
-        except OSError:pass  # Read-only viewing still works when a cache cannot be written.
+        except (OSError,ValueError):pass
         return value
 def activity_watch(root):
     root=Path(root);paths=[root/'data/drafts.sqlite',root/'data/drafts.sqlite-wal']

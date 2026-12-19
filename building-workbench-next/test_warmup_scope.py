@@ -26,7 +26,8 @@ class ScopedReviewTests(unittest.TestCase):
                         'Zone Air System Sensible Cooling Rate':3}[variable]
             def current_environment_num(self, _): return 1
             def num_time_steps_in_hour(self, _): return 2
-            def current_time(self, _): return self.slot/2
+            def hour(self, _): return (self.slot-1)//2
+            def zone_time_step_number(self, _): return 1+(self.slot-1)%2
             def get_variable_value(self, _, handle):
                 return {1:16 if self.slot%2 else 24,2:1000 if self.slot%2 else 0,3:500 if self.slot%2==0 else 0}[handle]
         observer=module.DailyRoomTemperatures()

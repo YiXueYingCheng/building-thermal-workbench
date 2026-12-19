@@ -3,8 +3,63 @@ S.execution=null;S.executionReview=null;S.executionResults=null;S.resourceDraft=
 const resourcePresets={light:{max_parallel:1,reserve_gib:3,disk_reserve_gib:5,priority:'below_normal'},balanced:{max_parallel:4,reserve_gib:2,disk_reserve_gib:5,priority:'below_normal'},high:{max_parallel:8,reserve_gib:2,disk_reserve_gib:5,priority:'normal'}};
 const resourceFields={'resource-parallel':'max_parallel','resource-memory':'reserve_gib','resource-disk':'disk_reserve_gib','resource-cpu-percent':'cpu_limit_percent'};
 const jobLabels={pending:'排队',running:'计算中',passed:'核验通过',reused:'已复用',review:'待复核',failed:'失败',interrupted:'中断',cancelled:'已取消'};
+// Only the last completed pair of reads can advance the displayed timestamp.
+const queueRead={snapshot:null,at:null,failed:false,paused:false,held:false,slow:false};
 let executionFlight=null;
-async function loadExecution(){if(executionFlight)return executionFlight;executionFlight=(async()=>{const [execution,storage]=await Promise.all([api('/api/execution'),api('/api/output-storage')]);S.execution=execution;S.outputStorage=storage;if(!S.resourcesDirty)S.resourceDraft=copy(execution.resources);})();try{await executionFlight;}finally{executionFlight=null;}}
+function queueTime(value){
+ const when=new Date(value);
+ return Number.isNaN(when.getTime())?'未知':when.toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
+}
+function queueReadSummary(){
+ const e=S.execution,w=e?.worker;
+ const known=queueRead.snapshot===e&&queueRead.at;
+ const paused=queueRead.paused||document.hidden||Boolean(S.queueResultWindow);
+ const old=queueRead.failed||queueRead.slow||!known;
+ const status=known?'上次成功读取 '+queueTime(known):'暂未确认读取时间';
+ const backend=e?.dispatch_enabled===false?'派发已关闭':!w?'尚无后台心跳':w.online?'计算后台在线':w.stale?'后台心跳已过期':'计算后台未就绪';
+ const note=queueRead.failed?'刷新失败，保留上次读数。':queueRead.slow?'读取较慢，仍显示上次读数。':'';
+ const heartbeat=w?.heartbeat?' · 心跳 '+queueTime(w.heartbeat):'';
+ const pause=paused?'页面自动刷新已暂停，计算不受影响。':'每 4 秒自动刷新';
+ const held=queueRead.held?'展开或编辑中的区域保留原显示，收起或移开焦点后更新。':'';
+ const budget=S.executionReview?'预算为提交前估算，实际运行数由计算后台报告。':'';
+ return '<span>'+esc(status)+' · '+esc(pause)+'</span> <span class="tag">'+
+  esc((old||paused?'上次读取时 · ':'')+backend+heartbeat)+'</span>'+
+  (note?'<p class="warning">'+esc(note+(paused?'可手动刷新。':'会自动重试。'))+'</p>':'')+
+  (held||budget?'<p>'+esc(held+budget)+'</p>':'');
+}
+function showingPriorQueue(){
+ return queueRead.failed||queueRead.paused||queueRead.slow||queueRead.snapshot!==S.execution||document.hidden||Boolean(S.queueResultWindow);
+}
+function runCountLabel(){
+ if(!S.execution?.worker?.online)return '运行数待确认';
+ return showingPriorQueue()?'上次读取时运行':'当前运行';
+}
+function paintQueueRead(){
+ const node=document.getElementById('queue-read-status');
+ if(!node)return;
+ const html=queueReadSummary();
+ if(node.innerHTML!==html)node.innerHTML=html;
+ const label=document.getElementById('queue-running-label');
+ if(label)label.textContent=runCountLabel();
+ const note=document.getElementById('queue-dispatch-note');
+ if(note)note.hidden=showingPriorQueue();
+}
+async function loadExecution(){
+ if(executionFlight)return executionFlight;
+ let timeout,slow;
+ executionFlight=(async()=>{
+  const limit=new Promise((_,reject)=>{
+   slow=setTimeout(()=>{queueRead.slow=true;paintQueueRead();},8000);
+   timeout=setTimeout(()=>reject(new Error('计算队列读取超时，请稍后重试。')),20000);
+  });
+  const [execution,storage]=await Promise.race([Promise.all([api('/api/execution'),api('/api/output-storage')]),limit]);
+  if(!execution?.machine||!execution.resources||!Array.isArray(execution.batches)||!storage)throw new Error('队列回执不完整。');
+  S.execution=execution;S.outputStorage=storage;if(!S.resourcesDirty)S.resourceDraft=copy(execution.resources);
+  queueRead.snapshot=execution;queueRead.at=S.executionPollAt=Date.now();queueRead.failed=false;S.executionError='';
+ })();
+ try{await executionFlight;}catch(error){queueRead.failed=true;S.executionError=error.message;throw error;}
+ finally{clearTimeout(timeout);clearTimeout(slow);queueRead.slow=false;executionFlight=null;paintQueueRead();}
+}
 function resourceEditStatus(){const p=S.execution.resources;return (S.resourcesDirty?'已修改，尚未应用。':'已应用。')+`当前生效：最多 ${p.max_parallel} 路，保留内存 ${p.reserve_gib} GiB、磁盘 ${p.disk_reserve_gib} GiB；CPU 控制${p.cpu_limit_enabled?'开启，目标 '+p.cpu_limit_percent+'%':'关闭'}。`;}
 function updateResourceEditStatus(){const status=document.getElementById('resource-edit-status');if(status)status.textContent=resourceEditStatus();}
 document.addEventListener('input',event=>{
@@ -77,7 +132,7 @@ function executionStatus(){
  const shared=e.shared_dispatch;
  const occupancy=shared?.enabled&&!shared.unavailable?`<span><strong>${esc(shared.used)} / ${esc(shared.limit)}</strong>同组已占用 / 共享上限</span>`:'';
  const issue=shared?.unavailable?`<p class="warning" role="status">暂时无法核对共享名额。 ${esc(shared.message)}</p>`:'';
- return `${issue}<div class="metrics"><span><strong>${w&&online?w.active:0}</strong>当前运行</span><span><strong>${e.resources.max_parallel}</strong>工作区并行上限</span>${occupancy}<span><strong>${format(m.available_gib,1)}</strong>可用内存 / GiB</span><span><strong>${format(m.disk_free_gib,1)}</strong>工作区磁盘可用 / GiB</span></div><p class="muted">${online?esc(w.reason||'调度正常，按资源余量派发任务。'):w?esc(w.diagnostic||'计算后台未就绪，请查看下方诊断。'):e.dispatch_enabled===false?'当前服务处于预览模式。排队请求可登记；派发算例需启动带计算后台的工作台。':'提交后将启动后台调度。'}${online&&w.foreign_engine_pids?.length?' 其他计算仍在运行，本工作区等待。':''}</p>${budget}${w&&!online&&e.dispatch_enabled!==false?`<section class="well worker-warning" role="alert"><strong>计算后台未就绪</strong><p>${esc(w.diagnostic||'请检查后台启动状态。')}</p><p>已完成结果保留。启动后台后，已暂停批次仍须点击“继续此批次”；中断项需重试。若由 AI 工具启动且报告权限限制，请先正常停止对应服务，再从普通 Windows 窗口启动。</p><button data-action="wake-execution">检查并启动后台</button>${w.log_tail?`<details><summary>查看启动诊断（可选择复制）</summary><pre class="worker-diagnostic">${esc(w.log_tail)}</pre></details>`:''}</section>`:''}`;
+ return `${issue}<div class="metrics"><span><strong>${online&&Number.isInteger(w.active)?w.active:'—'}</strong><div id="queue-running-label">${runCountLabel()}</div></span><span><strong>${e.resources.max_parallel}</strong>工作区并行上限</span>${occupancy}<span><strong>${format(m.available_gib,1)}</strong>可用内存 / GiB</span><span><strong>${format(m.disk_free_gib,1)}</strong>工作区磁盘可用 / GiB</span></div><p class="muted" id="queue-dispatch-note"${showingPriorQueue()?' hidden':''}>${online?esc(w.reason||'调度正常，按资源余量派发任务。'):w?esc(w.diagnostic||'计算后台未就绪，请查看下方诊断。'):e.dispatch_enabled===false?'当前服务处于预览模式。排队请求可登记；派发算例需启动带计算后台的工作台。':'提交后将启动后台调度。'}${online&&w.foreign_engine_pids?.length?' 其他计算仍在运行，本工作区等待。':''}</p>${budget}${w&&!online&&e.dispatch_enabled!==false?`<section class="well worker-warning" role="alert"><strong>计算后台未就绪</strong><p>${esc(w.diagnostic||'请检查后台启动状态。')}</p><p>已完成结果保留。启动后台后，已暂停批次仍须点击“继续此批次”；中断项需重试。若由 AI 工具启动且报告权限限制，请先正常停止对应服务，再从普通 Windows 窗口启动。</p><button data-action="wake-execution">检查并启动后台</button>${w.log_tail?`<details><summary>查看启动诊断（可选择复制）</summary><pre class="worker-diagnostic">${esc(w.log_tail)}</pre></details>`:''}</section>`:''}`;
 }
 const openQueueDetails=new Set();
 function queueDetailAttributes(batch,kind){
@@ -185,10 +240,11 @@ function executionReview(){
  const heading=p.existing_batch?'已提交的计算清单':'计算预算与提交确认';
  const steps=[...new Set(p.cases.map(c=>c.step_minutes))];
  const periods=[...new Set(p.cases.map(c=>resultPeriodTitle(c.period)))];
- const scope=[`v${p.revision}`,`${p.case_count} 个算例`,periods.length===1?periods[0]:`${periods.length} 个时段`,steps.join(' / ')+' min',outputResolutionLabel(p.output_contract)];
+ const scope=[`v${p.revision}`,`${p.case_count} 个算例`,periods.length===1?periods[0]:`${periods.length} 个时段`,steps.join(' / ')+' min',p.probe_derivation?.tier==='variables'?'全变量逐步 · 保留原汇总':outputResolutionLabel(p.output_contract)];
  return `<section class="section budget-page" id="execution-review">
  <header class="budget-reading-bar"><h2>${heading}</h2><div class="actions">${designQueueBack()}<button type="button" data-action="discard-execution-review">收起清单</button></div></header>
  <div class="budget-page-head"><div><h3>${esc(p.record_name)}</h3><p>${esc(scope.join(' · '))}</p></div></div>
+ ${p.probe_derivation?probeBudgetOrigin(p.probe_derivation):''}
  ${calculationBudgetView(p)}
  <details class="budget-fold" ${queueDetailAttributes(p.id,'inputs')}><summary>冻结的算例与输出设置</summary>
  ${caseListView('review')}${outputResolutionSummary(p)}
@@ -200,8 +256,9 @@ function executionResults(){
  return `<section class="section" id="execution-results"><div class="row"><h2>${esc(d.record_name)} · 本批结果</h2><div class="actions"><button data-action="close-execution-results">关闭结果</button><a target="_blank" rel="noopener" href="${'/api/execution/'+d.id+'/results'}">完整汇总与核验 JSON ↗</a></div></div><p class="muted">绑定版本 ${esc(d.revision)}。负荷为所选时段的显热冷热需求，单位 kWh；自然室温不填负荷。待复核结果单独标记。</p>${d.results.length?`<p class="muted scroll-hint">窄屏可左右滑动查看完整结果。</p><div class="table-wrap" tabindex="0" aria-label="计算结果，可横向滚动"><table class="table result-grid"><thead><tr><th>地点 / 模式</th><th>天数 / 核验</th><th>供暖</th><th>制冷</th><th>合计</th><th>室温极值 / °C</th></tr></thead><tbody>${d.results.map(r=>`<tr><td>${esc(r.city)}<small>${modes[r.mode]}</small></td><td>${r.days} 天<small>${r.period.slice(0,2).join('-')} 至 ${r.period.slice(2).join('-')} · ${r.step_minutes} min</small><small>${jobLabels[r.status]}</small></td>${['heating','cooling','total'].map(k=>`<td class="num">${r.loads?format(r.loads[k+'_kWh'],3):'—'}</td>`).join('')}<td>${format(r.temperature_extrema.min_C,2)} ～ ${format(r.temperature_extrema.max_C,2)}</td></tr>`).join('')}</tbody></table></div>${d.results.filter(r=>r.pending_warnings.length).map(r=>`<p class="warning">${esc(r.city)}：${esc(r.pending_warnings.join('；'))}</p>`).join('')}<details><summary>房间温度与分月明细</summary><pre>${esc(JSON.stringify(d.results.map(r=>({city:r.city,mode:r.mode,monthly:r.monthly,temperatures:r.temperatures})),null,2))}</pre></details>`:'<p class="muted">本批尚无已完成结果。失败与中断信息保留在算例列表中。</p>'}</section>`;
 }
 function executionView(){
+ queueRead.held=false;
  const e=S.execution;if(!e)return '<p>正在读取队列…</p>';const p=S.resourceDraft||e.resources;
- return `<section class="section queue-monitor"><div class="row"><h1>计算队列与设备投入</h1><div class="actions">${S.executionReview?'':designQueueBack()}<button data-action="refresh-execution">刷新</button></div></div><div id="execution-status">${executionStatus()}</div><details class="queue-settings" ${queueDetailAttributes('workspace','resources')}><summary>设备投入与结果保存位置</summary><div class="grid2"><label class="field">设备投入<select id="resource-profile">${options([['light','轻量 · 最多 1 路，保留 3 GiB'],['balanced','平衡 · 最多 4 路，保留 2 GiB'],['high','集中计算 · 最多 8 路，保留 2 GiB'],['custom','自定义']],p.profile)}</select></label><label class="field">并行上限<input id="resource-parallel" type="number" min="1" max="8" step="1" value="${p.max_parallel}"></label><label class="field">保留内存 / GiB<input id="resource-memory" type="number" min="1" max="64" value="${p.reserve_gib}" step="0.5"></label><label class="field">保留磁盘 / GiB<input id="resource-disk" type="number" min="2" max="1000" value="${p.disk_reserve_gib}" step="1"></label></div>${resourceCpuSettings(p)}<p id="resource-edit-status" class="muted">${esc(resourceEditStatus())}</p><div class="row"><p class="muted">手动修改数值会自动切换到自定义，点击“应用设备投入”后生效。设置对本工作区所有批次共同生效。提高上限后，有资源余量才新增进程；降低上限会等当前算例完成。${S.execution.shared_dispatch?.enabled?'同组计算共用上限，未登记的引擎仍会阻止新增派发。':'其他平台的计算运行时，本工作区暂停派发。'}</p><button data-action="save-resources" class="primary">应用设备投入</button></div>${sharedLimitSettings(S.execution)}${outputStorageSummary()}</details></section>${executionReview()}${executionResults()}<section class="section queue-list-section"><div class="row"><h2>批次与进度</h2></div><div id="execution-batches">${executionBatches()}</div></section>`;
+ return `<section class="section queue-monitor"><div class="row"><h1>计算队列与设备投入</h1><div class="actions">${S.executionReview?'':designQueueBack()}<button data-action="toggle-queue-refresh">${queueRead.paused?'恢复自动刷新':'暂停自动刷新'}</button><button data-action="refresh-execution">刷新</button></div></div><div class="muted" id="queue-read-status" role="status">${queueReadSummary()}</div><div id="execution-status">${executionStatus()}</div><details class="queue-settings" ${queueDetailAttributes('workspace','resources')}><summary>设备投入与结果保存位置</summary><div class="grid2"><label class="field">设备投入<select id="resource-profile">${options([['light','轻量 · 最多 1 路，保留 3 GiB'],['balanced','平衡 · 最多 4 路，保留 2 GiB'],['high','集中计算 · 最多 8 路，保留 2 GiB'],['custom','自定义']],p.profile)}</select></label><label class="field">并行上限<input id="resource-parallel" type="number" min="1" max="8" step="1" value="${p.max_parallel}"></label><label class="field">保留内存 / GiB<input id="resource-memory" type="number" min="1" max="64" value="${p.reserve_gib}" step="0.5"></label><label class="field">保留磁盘 / GiB<input id="resource-disk" type="number" min="2" max="1000" value="${p.disk_reserve_gib}" step="1"></label></div>${resourceCpuSettings(p)}<p id="resource-edit-status" class="muted">${esc(resourceEditStatus())}</p><div class="row"><p class="muted">手动修改数值会自动切换到自定义，点击“应用设备投入”后生效。设置对本工作区所有批次共同生效。提高上限后，有资源余量才新增进程；降低上限会等当前算例完成。${S.execution.shared_dispatch?.enabled?'同组计算共用上限，未登记的引擎仍会阻止新增派发。':'其他平台的计算运行时，本工作区暂停派发。'}</p><button data-action="save-resources" class="primary">应用设备投入</button></div>${sharedLimitSettings(S.execution)}${outputStorageSummary()}</details></section>${executionReview()}${executionResults()}<section class="section queue-list-section"><div class="row"><h2>批次与进度</h2></div><div id="execution-batches">${executionBatches()}</div></section>`;
 }
 function confirmExclusiveStart(batch,job){
  const dialog=document.createElement('dialog');
@@ -299,17 +356,45 @@ async function executionAction(button){
  case 'save-resources':await api('/api/execution/resources',S.resourceDraft);S.resourcesDirty=false;await loadExecution();notice(resourceEditStatus()+'运行中的算例继续完成。');return true;
  case 'close-execution-results':S.executionResults=null;resetBatchResults();return true;
  case 'wake-execution':{const r=await api('/api/execution/wake',{});await loadExecution();notice(r.ready?'后台已确认运行。已暂停批次请点击“继续此批次”，中断项请重试。':r.error||'后台启动未完成，请查看诊断。',r.ready?'status':'error');return true;}
+ case 'toggle-queue-refresh':
+  queueRead.paused=!queueRead.paused;
+  if(!queueRead.paused){
+   try{await loadExecution();}catch(error){if(!S.execution)throw error;}
+  }
+  return true;
  case 'refresh-execution':await loadExecution();if(S.executionResults)await loadBatchResults(S.executionResults.id);return true;
  }
  return false;
 }
-setInterval(async()=>{
- if(S.view!=='execution'||S.busy||document.hidden||S.queueResultWindow)return;
- S.executionPollAt=Date.now(); // Keep CPU observations visible even before a batch starts.
- try{await loadExecution();if(S.view!=='execution'||S.busy)return;const a=document.getElementById('execution-status'),b=document.getElementById('execution-batches');if(a&&!a.querySelector('details[open]'))a.innerHTML=executionStatus();
- const input=document.getElementById('shared-limit'),shared=S.execution.shared_dispatch;
- if(input&&shared?.enabled&&!shared.unavailable&&document.activeElement!==input&&input.value===input.dataset.expected){
-  input.value=input.dataset.expected=String(shared.limit);
+async function pollQueue(){
+ if(S.view!=='execution'||S.busy||document.hidden||S.queueResultWindow||queueRead.paused||executionFlight)return;
+ try{
+  await loadExecution();
+  if(S.view!=='execution'||S.busy||S.queueResultWindow)return;
+  const a=document.getElementById('execution-status'),b=document.getElementById('execution-batches');
+  if(!a){render();return;}
+  const holdStatus=!!a.querySelector('details[open]'),holdList=b&&(b.contains(document.activeElement)||b.querySelector('details[open]'));
+  queueRead.held=Boolean(holdStatus||holdList);
+  if(!holdStatus)a.innerHTML=executionStatus();
+  else{
+   const count=a.querySelector('.metrics strong');
+   if(count)count.textContent=S.execution.worker?.online&&Number.isInteger(S.execution.worker.active)?S.execution.worker.active:'—';
+  }
+  const input=document.getElementById('shared-limit'),shared=S.execution.shared_dispatch;
+  if(input&&shared?.enabled&&!shared.unavailable&&document.activeElement!==input&&input.value===input.dataset.expected){
+   input.value=input.dataset.expected=String(shared.limit);
+  }
+  updateCpuDetails();updateResourceEditStatus();
+  if(b&&!holdList)b.innerHTML=executionBatches();
+  paintQueueRead();
+ }catch(error){
+  // Persistent inline feedback replaces repeated error toasts on every poll.
+  if(!queueRead.failed)notice(error.message,'error');
  }
- updateCpuDetails();updateResourceEditStatus();if(b&&!b.contains(document.activeElement)&&!b.querySelector('details[open]'))b.innerHTML=executionBatches();}catch(error){notice(error.message,'error');}
-},4000);
+}
+document.addEventListener('visibilitychange',()=>{
+ if(S.view!=='execution')return;
+ paintQueueRead();
+ if(!document.hidden)void pollQueue();
+});
+setInterval(pollQueue,4000);

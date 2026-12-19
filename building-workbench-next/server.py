@@ -103,7 +103,7 @@ def summary(record):
 API_VERSION = 1
 
 
-def make_server(root=ROOT,port=None,start_workers=False):
+def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None,allow_retention=None):
     root=Path(root).resolve()
     recovery_copy=(root/'.recovery-copy.json').exists()
     if recovery_copy and start_workers:raise ValueError('这是隔离恢复副本，禁止启动调度；请先完成路径与外置依赖恢复核对。')
@@ -141,6 +141,7 @@ def make_server(root=ROOT,port=None,start_workers=False):
     bulk_reviews=BulkReviews(root,result_reviews)
     set_runs=SetRuns(root,lambda:catalog,workers=start_workers)
     def cleanup_active():
+        if calibrations.active or retentions.active:return True
         return bool(bulk_reviews.active) or bool(result_reviews.active) or any(j['state'] in ('queued','running') for j in list(input_jobs.jobs.values())) or any(not f.done() for f in list(set_runs.futures.values()))
     storage_requests=result_storage.Requests()
     from daily_inspection import DailyInspections
@@ -154,6 +155,20 @@ def make_server(root=ROOT,port=None,start_workers=False):
     panel=PanelService(root,queue,Observations(root,queue,input_jobs,inspections,daily_inspections,
                        result_reviews,bulk_reviews,set_runs),start_workers,version)
     panel.recover_origins(store)
+    from contextlib import contextmanager
+    from variable_calibration import Calibration
+    @contextmanager
+    def calibration_guard():
+        with panel.request('/api/variable-calibration/start'),storage_requests.enter():
+            yield
+    enabled=start_workers if allow_calibration is None else allow_calibration is True
+    calibrations=Calibration(root,queue,enabled and not recovery_copy,calibration_guard)
+    from retention_checks import RetentionChecks
+    @contextmanager
+    def retention_guard():
+        with panel.request('/api/variable-calibration/decision'),storage_requests.enter():
+            yield
+    retentions=RetentionChecks(root,retention_guard)
 
     def record_revision(ident,value):
         # Query parameters are text. Preserve opaque catalog revisions, including
@@ -236,10 +251,79 @@ def make_server(root=ROOT,port=None,start_workers=False):
                     return self.send(200,(root/'static'/route[1:]).read_bytes(),'text/javascript; charset=utf-8')
                 match=re.fullmatch(r'/api/bulk-result-reviews/(bulk_[a-f0-9]{32})',route)
                 if match:return self.send(200,bulk_reviews.get(match[1]))
+                if route in ('/agent-tasks.html','/agent-tasks.css','/agent-tasks.js'):
+                    ext=route.rsplit('.',1)[1]
+                    mime={'html':'text/html','css':'text/css','js':'text/javascript'}[ext]
+                    return self.send(200,(root/'static'/('agent-catalog.'+ext)).read_bytes(),mime+'; charset=utf-8')
+                if route in ('/agent-examples.html','/agent-examples.css','/agent-examples.js'):
+                    # Keep the installed offline document usable unchanged. Serve its style and
+                    # script as first-party assets in the UI under the existing strict CSP.
+                    doc=root.parent/'docs'/'AGENT_TASKS.html'
+                    if not doc.is_file():doc=root/'docs'/'AGENT_TASKS.html'
+                    if not doc.is_file():return self.error(404,'当前工作区没有安装只读提问指南。','doc_not_found')
+                    html=doc.read_text(encoding='utf-8')
+                    head,css,tail=re.split(r'</?style>',html)
+                    body,js,foot=re.split(r'</?script>',tail)
+                    if route.endswith('.css'):return self.send(200,css.encode(),'text/css; charset=utf-8')
+                    if route.endswith('.js'):
+                        js="document.getElementById('port').value=location.port;\n"+js
+                        return self.send(200,js.encode(),'text/javascript; charset=utf-8')
+                    head=head.replace("'unsafe-inline'","'self'")
+                    body=body.replace('href="ASK_RESULTS.md"','href="/api/workspace-docs/ask-results"').replace(
+                        'href="AGENT_GUIDE.md"','href="/api/workspace-docs/agent-guide"').replace('href="ONEFLOW.md"','href="/api/workspace-docs/oneflow"')
+                    body=body.replace('不连接服务、不执行命令','不读取业务数据、不执行命令')
+                    page=head+'<link rel="stylesheet" href="/agent-examples.css">'+body+'<script src="/agent-examples.js"></script>'+foot
+                    return self.send(200,page.encode(),'text/html; charset=utf-8')
+                if route=='/api/research-flow':
+                    from research_flow import resolve
+                    return self.send(200,resolve(root,store,parse_qs(url.query,keep_blank_values=True)))
+                if route=='/api/research-questions':
+                    from research_questions import handle
+                    return self.send(200, handle(root, parse_qs(url.query,keep_blank_values=True)))
+                if route in ('/research-questions.html','/research-questions.js','/research-questions.css',
+                             '/research-flow.html','/research-flow.js','/research-flow.css'):
+                    mime={'.html':'text/html','.js':'application/javascript','.css':'text/css'}[Path(route).suffix]
+                    return self.send(200,(root/'static'/route[1:]).read_bytes(),mime+'; charset=utf-8')
+                if route=='/api/result-timeline/roof-peaks':
+                    from roof_peaks import compare as roof_comparison
+                    args=parse_qs(url.query,keep_blank_values=True)
+                    required={'batch','index','sha','start','end'}
+                    if (not required.issubset(args) or set(args)-required-{'surface'} or
+                            any(len(v)!=1 for v in args.values())):
+                        raise ValueError('请明确指定批次、算例和日期范围。')
+                    return self.send(200,roof_comparison(root,**{k:v[0] for k,v in args.items()}))
+                if route=='/api/recording-reference':
+                    from recording_reference import reference
+                    args=parse_qs(url.query,keep_blank_values=True)
+                    if set(args)!={'record','revision','batch','index'} or any(len(v)!=1 or not v[0] for v in args.values()):
+                        raise ValueError('请指定唯一的保存版本、批次和算例。')
+                    ident=args['record'][0]
+                    record=store.get(ident,record_revision(ident,args['revision'][0]))
+                    return self.send(200,reference(root,record,args['batch'][0],args['index'][0]))
+                if route=='/api/result-timeline/probe-preview':
+                    from probe_preview import preview
+                    params=parse_qs(url.query,keep_blank_values=True)
+                    if set(params)!={'batch','index','sha'} or any(len(v)!=1 for v in params.values()):
+                        raise ValueError('补测预览需要唯一的批次、算例和原结果标识。')
+                    return self.send(200,preview(root,**{k:v[0] for k,v in params.items()}))
+                if route=='/api/result-timeline/reading':
+                    args=parse_qs(url.query,keep_blank_values=True)
+                    required={'batch','index','variable','start','end','sha'}
+                    if (not required.issubset(args) or set(args)-required-{'time'} or
+                            any(len(values)!=1 or not values[0] for values in args.values())):
+                        raise ValueError('读数地址不完整或重复，请重新复制。')
+                    values={key:items[0] for key,items in args.items()}
+                    return self.send(200,result_timeline.reading(root,**values))
+                if route=='/api/result-timeline/series' and 'variables' in query:
+                    ids=query['variables'][0].split(',')
+                    if len(ids)>4 or not all(re.fullmatch(r'-?[1-9][0-9]{0,8}',v) for v in ids):
+                        raise ValueError('请选择 1—4 个不同的输出项。')
+                    return self.send(200,result_timeline.linked_series(root,query.get('batch',[''])[0],int(query.get('index',['-1'])[0]),
+                        [int(v) for v in ids],query.get('start',[''])[0],query.get('end',[''])[0]))
                 if route=='/api/result-timeline/series':
                     return self.send(200,result_timeline.series(root,query.get('batch',[''])[0],int(query.get('index',['-1'])[0]),int(query.get('variable',['0'])[0]),query.get('start',[''])[0],query.get('end',[''])[0]))
                 if route=='/summary-retention.js':return self.send(200,(root/'static/summary-retention.js').read_bytes(),'text/javascript; charset=utf-8')
-                if route in ('/result-timeline.js','/site-load-chart.js','/result-timeline.css','/stack-response.js','/stack-response.css','/spectral-response.js','/spectral-response.css','/response-tools.js','/wall-observations.js','/wall-switches.js','/probe-transfer.js'):
+                if route in ('/roof-peaks.js','/probe-preview.js','/probe-preview.css','/result-explorer.js','/result-explorer.css','/result-timeline.js','/site-load-chart.js','/result-timeline.css','/stack-response.js','/stack-response.css','/spectral-response.js','/spectral-response.css','/response-tools.js','/wall-observations.js','/wall-switches.js','/probe-transfer.js'):
                     return self.send(200,(root/'static'/route[1:]).read_bytes(),'text/javascript; charset=utf-8' if route.endswith('.js') else 'text/css; charset=utf-8')
                 if route in ('/api/failed-result','/api/failed-result/download'):
                     from failed_result_diagnostics import collect
@@ -483,7 +567,7 @@ def make_server(root=ROOT,port=None,start_workers=False):
                 if route.startswith('/api/workspace-docs/'):
                     docs={'todos':'规划/平台改进回顾与汇总待办_20261106.md','maintenance':'规划/当前能力与维护入口.md','readme':'README.md','recovery':'规划/存储与恢复操作说明.md','weather':'规划/新气象导入与来源更新_20261107.md','component-updates':'规划/建筑配置与材料来源更新_20261107.md','source-recovery':'规划/来源核对与缺失文件恢复_20261107.md','source-locations':'规划/来源位置登记与输入衔接_20261107.md','building-reuse':'../docs/ROOM_CONFIGURATION_REUSE.md','ordinary-materials':'规划/五层建筑ECA固定应用与构造核对_20261107.md'}
                     docs.update({'storage-management':'../docs/STORAGE_MANAGEMENT.md','workflow-management':'../docs/WORKFLOW_MANAGEMENT.md','public-examples':'../examples/README.md','public-install':'../docs/INSTALL.md','public-weather':'../examples/weather/来源说明.md','reference-materials':'../docs/REFERENCE_LIBRARY_AND_MATERIALS.md','material-semantics':'../docs/MATERIAL_INPUTS.md','material-agent':'../docs/MATERIAL_AGENT_API.md'})
-                    docs.update({'result-timeline':'../docs/RESULT_TIMELINE.md','user-guide':'../docs/USER_GUIDE.md','agent-guide':'../docs/AGENT_GUIDE.md'})
+                    docs.update({'result-timeline':'../docs/RESULT_TIMELINE.md','user-guide':'../docs/USER_GUIDE.md','agent-guide':'../docs/AGENT_GUIDE.md','ask-results':'../docs/ASK_RESULTS.md','oneflow':'../docs/ONEFLOW.md'})
                     name=docs.get(route.removeprefix('/api/workspace-docs/'))
                     if not name:return self.error(404,'没有该说明文件。','doc_not_found')
                     if not (root/name).is_file() and name.startswith('../docs/'):
@@ -756,6 +840,35 @@ def make_server(root=ROOT,port=None,start_workers=False):
                 if route=='/api/building-imports/publish':
                     result=accdb_import.publish(root,body['id'],body['expected_sha256']);catalog=current(root);store=Store(catalog,root)
                     return self.send(201,result)
+                if route=='/api/variable-calibration/retention-status':
+                    return self.send(200,retentions.status(body))
+                if route=='/api/variable-calibration/recheck':
+                    return self.send(202,retentions.begin(body,kind='check'))
+                if route in ('/api/variable-calibration/decision','/api/variable-calibration/retain'):
+                    from variable_retention import decide
+                    if not (enabled if allow_retention is None else allow_retention is True):
+                        return self.error(403,'此副本仅供查看。','recovery_readonly')
+                    if route.endswith('/retain'):
+                        return self.send(202,retentions.begin(body,store,kind='keep'))
+                    if body.get('choice')=='keep':
+                        return self.send(200,retentions.begin(body,store,kind='keep',wait=True))
+                    if retentions.active:
+                        return self.error(409,'正在核验，暂时不能清除试跑记录。','request_conflict')
+                    with preparation_slot(root):
+                        return self.send(200,decide(root,store,body))
+                if route in ('/api/variable-calibration/start','/api/variable-calibration/status'):
+                    start=route.endswith('/start')
+                    return self.send(202 if start else 200,calibrations.action(body,start))
+                if route in ('/api/probe-plan', '/api/probe-prepare'):
+                    from probe_planning import resolve
+                    if route == '/api/probe-plan':
+                        if body.pop('calibration_preview',False) is True:
+                            return self.send(200,retentions.preview(body,
+                                lambda:calibrations.plan(body,lambda:resolve(root,store,body))))
+                        return self.send(200, resolve(root, store, body))
+                    with preparation_slot(root):
+                        result = resolve(root, store, body, prepare=True)
+                    return self.send(200, result)
                 if route=='/api/calculation-budget':return self.send(200,calculation_budget.build(root,body['review_id'],body['plan_sha256']))
                 if route=='/api/bulk-result-reviews':return self.send(202,bulk_reviews.start(body.get('batch')))
                 if route=='/api/bulk-result-reviews/accept':return self.send(202,bulk_reviews.accept(body['id'],body['preview_sha256'],body.get('decision'),body.get('confirmed') is True))
@@ -1175,6 +1288,8 @@ def make_server(root=ROOT,port=None,start_workers=False):
     server.disk_observer=observer
     close_server=server.server_close
     def close_with_inspections():
+        retentions.close()
+        calibrations.close()
         try:
             inspections.close();daily_inspections.close();input_jobs.close();bulk_reviews.close();result_reviews.close();set_runs.close();close_server()
         finally:panel.close()

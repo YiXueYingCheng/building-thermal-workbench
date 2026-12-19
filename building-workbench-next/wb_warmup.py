@@ -13,6 +13,11 @@ class DailyRoomTemperatures(EnergyPlusPlugin):
         self.environment = None
         self.day = 0
         self.count = 0
+        self.last_slot = 0
+        self.written = False
+        self.first_gap = None
+        self.steps = None
+        self.complete_days = 0
         self.disabled = False
         self.weather_run = False
         self.reported_day = None
@@ -60,18 +65,36 @@ class DailyRoomTemperatures(EnergyPlusPlugin):
             return
         environment = exchange.current_environment_num(state)
         steps = exchange.num_time_steps_in_hour(state)
-        slot = round(exchange.current_time(state) * steps)
+        # This callback reports a *zone* step. current_time can include the
+        # system substep and rounding it can skip an otherwise valid zone slot.
+        hour = exchange.hour(state)
+        within_hour = exchange.zone_time_step_number(state)
+        if not (steps > 0 and 0 <= hour < 24 and 1 <= within_hour <= steps):
+            raise ValueError('Invalid zone clock')
+        slot = hour * steps + within_hour
         if environment != self.environment:
-            self.environment, self.day, self.count = environment, 0, 0
-        if slot == 1:
+            self.environment, self.day, self.last_slot = environment, 0, 0
+            self.complete_days = 0
+        if slot == self.last_slot:
+            return
+        if not self.day or slot < self.last_slot:
+            if self.day and not self.written:
+                self.finish_day()
             self.day += 1
+            self.steps = steps
+            self.first_gap = None
+            self.written = False
             self.count = 0
             self.extrema = {}
-        if slot != self.count + 1 or not self.day:
-            return
+            self.last_slot = 0
+        if self.steps != steps:
+            raise ValueError('Zone clock changed during warmup')
+        if slot != self.last_slot + 1 and self.first_gap is None:
+            self.first_gap = self.last_slot + 1
+        self.last_slot = slot
         self.count += 1
         for name, handles in self.handles.items():
-            if slot == 1:
+            if self.count == 1:
                 self.extrema[name] = [math.inf, -math.inf, 0., 0., 0., 0., 0.]
             bounds = self.extrema[name]
             for index, handle in enumerate(handles):
@@ -90,22 +113,37 @@ class DailyRoomTemperatures(EnergyPlusPlugin):
                 if bounds[4 + index] is not None:
                     bounds[4 + index] += value
         if slot == 24 * steps:
+            self.finish_day()
+
+    def finish_day(self):
+        expected = 24 * self.steps
+        row = dict(schema=3, env=self.environment, day=self.day, steps=self.steps, slots=self.count)
+        if self.first_gap is not None or self.count != expected:
+            # Keep the missing day visible. Never integrate a partial day.
+            row['missing_slot'] = self.first_gap or (self.last_slot + 1)
+        else:
             # Uniform zone steps: time-weighted mean in °C and integrated rates in kWh.
             for bounds in self.extrema.values():
-                for index, divisor in ((4, slot), (5, steps * 1000), (6, steps * 1000)):
+                for index, divisor in ((4, expected), (5, self.steps * 1000), (6, self.steps * 1000)):
                     if bounds[index] is not None:
                         bounds[index] /= divisor
-            row = dict(schema=3, env=environment, day=self.day, steps=steps, rooms=self.extrema)
-            with Path('warmup.jsonl').open('a', encoding='utf-8') as stream:
-                stream.write(json.dumps(row, allow_nan=False, separators=(',', ':')) + '\n')
+            row['rooms'] = self.extrema
+            if all(v is not None for values in self.extrema.values() for v in values):
+                self.complete_days += 1
+        with Path('warmup.jsonl').open('a', encoding='utf-8') as stream:
+            stream.write(json.dumps(row, allow_nan=False, separators=(',', ':')) + '\n')
+        self.written = True
 
     def on_after_new_environment_warmup_is_complete(self, state):
         self.weather_run = self.api.exchange.kind_of_sim(state) == 3
         if not self.disabled and self.environment == self.api.exchange.current_environment_num(state):
             try:
+                if self.day and not self.written:
+                    self.finish_day()
                 with Path('warmup.jsonl').open('a', encoding='utf-8') as stream:
-                    stream.write(json.dumps(dict(ended=self.environment)) + '\n')
-            except OSError:
+                    stream.write(json.dumps(dict(ended=self.environment, days_seen=self.day,
+                                                 complete_days=self.complete_days)) + '\n')
+            except (OSError, ValueError):
                 pass
             self.disabled = True
         return 0

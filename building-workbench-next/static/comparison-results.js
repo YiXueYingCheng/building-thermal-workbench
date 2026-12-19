@@ -15,7 +15,7 @@ async function showComparisonResults(force=false){
  try{
   const view=await withProgressNotice(force?'正在重新核验双方结果…':'正在检查双方结果与地点选用记录…',()=>readComparisonView(req,force));
   if(epoch!==comparisonReadEpoch||!S.resultComparison||JSON.stringify(comparisonRequest())!==scope)return;
-  S.comparisonData=view.summary;S.comparisonReceipt=view;S.comparisonExport=null;initializeComparisonView(view.summary);
+  S.comparisonData=view.summary;S.comparisonReceipt=view;S.comparisonExport=null;initializeComparisonView(view.summary);rememberPairRead(req.id,view.summary);
   if(comparisonClimateView(view.summary)&&view.summary.normalized&&!S.mapAssets)S.mapAssets=await api('/api/comparison-map');
   if(epoch!==comparisonReadEpoch||!S.resultComparison||JSON.stringify(comparisonRequest())!==scope)return;
   if(S.view==='compare')notice(view.reused?'已复用最近核验的配对结果。':'已读取配对结果。');
@@ -133,6 +133,33 @@ function mapControls(d){
  <div id="regional-map-preview" data-key="${esc(mapPreviewKey(d,view))}"></div>`}
  <div class="actions" id="origin-project" data-key="${esc(mapPreviewKey(d,view))}">${originControls(mapPreviewKey(d,view))}</div></section>`;
 }
+function comparisonFinding(d){
+ if(!d)return '';
+ const scope=d.common_months,match=scope?commonMonthSelection(d):null;
+ const site=scope?match.site:d.sites.find(row=>row.status==='paired');
+ const metric=scope&&site?monthDisplayMetric(d,site):d.metric;
+ const count=scope?match.month?.paired_sites:d.paired_sites;
+ const n=scope?match.month?.sites?.length:d.selected_sites;
+ const blocked=scope?(match.month?'本月没有同口径的配对地点。':'请选择双方完整覆盖的月份。'):
+  (d.blocked?.[0]||d.sites.find(s=>s.reason)?.reason||'请检查来源、地点和计算时段。');
+ const when=scope?(match.month?match.month.month+' 月':'原时段不同'):monthPeriodText(d.period);
+ let value='',note='';
+ if(!site||!count){
+  value=scope?'仅可比较共同月份':'没有有效配对';
+  note=blocked;
+ }else if(metric==='temperature'){
+  value=d.rooms.length+' 个房间可对照';note='自然室温按房间比较，差值按研究减参考计算。';
+ }else if(n===1||scope){
+  const delta=site['left_'+metric+'_kWh']-site['right_'+metric+'_kWh'];
+  value=site.city+' · '+metricNames[metric]+(delta===0?'持平':(delta>0?'减少 ':'增加 ')+(Math.abs(delta)<.005?'不足 0.01':format(Math.abs(delta)))+' kWh');
+  note='参考 '+format(site['left_'+metric+'_kWh'])+' → 研究 '+format(site['right_'+metric+'_kWh'])+' kWh · 整栋显热需求，不代表耗电。';
+ }else{
+  const deltas=d.sites.filter(s=>s.status==='paired').map(s=>s[metric+'_saved_kWh']);
+  value=metricNames[metric]+' · '+deltas.filter(v=>v>0).length+' 地点降低，'+deltas.filter(v=>v<0).length+' 地点增加';
+  note='参考减研究 · 每个地点分别比较显热需求（kWh）。'+(deltas.includes(0)?deltas.filter(v=>v===0).length+' 地点持平。':'');
+ }
+ return `<section class="pair-finding"><small>${scope?'仅共同月份 · ':''}${esc(when)}${n?' · '+count+' / '+n+' 地点配对':''}${!scope&&d.sites.some(s=>s.step_waiver)?' · 含已确认的步长豁免':''}</small><h3>${esc(value)}</h3><div>${esc(note)}</div></section>`;
+}
 function comparisonResultsView(){
  const c=S.resultComparison;if(!c)return '';
  const reading=recentComparisonReads.pending.has(comparisonReadKey(comparisonRequest()));
@@ -144,10 +171,12 @@ function comparisonResultsView(){
   return `<section class="section" id="comparison-results"><div class="row"><h2>${esc(savedReadingTitle(c.comparison))}</h2><div class="actions">${comparisonEstimateShortcut(d)}${canPlotComparisonMap(d)?'<button class="primary" data-action="coverage-charts">查看图表</button>':''}<button data-action="full-coverage-results">结果来源与完整对照</button><button data-action="return-coverage">${S.coverageOrigin==='research-sets'?'返回研究对比集':'返回对照总览'}</button></div></div><p>参考 · ${esc(d.records.left.name)} v${d.records.left.revision}<br>研究 · ${esc(d.records.right.name)} v${d.records.right.revision}</p><p class="muted">已核对独立实算 · ${d.paired_sites} / ${d.selected_sites} 个方案地点有配对结果</p>${sourceComparisonDetail(d,site.site_id)}${estimateSitesView(d)}</section>`;
  }
  return `<section class="section" id="comparison-results"><div class="row"><h2>${esc(savedReadingTitle(c.comparison))} · 结果与图表</h2><div class="actions">${comparisonEstimateShortcut(d)}<button data-action="close-comparison-results">关闭结果</button></div></div>
+ ${comparisonFinding(d)}${d?'<details class="pair-sources"><summary>核对或更换双方来源</summary>':''}
  <p class="muted">选择参考和研究的计算批次，读取已核验的负荷或室温。${c.material_estimate_available&&S.comparisonSources.mode==='controlled'?'有配对显热结果时，可继续估算节电与运行减排。':''}</p>
  <div class="grid2 result-source-cards">${resultSourceCard("left",c)}${resultSourceCard("right",c)}</div>
  ${!c.left.length||!c.right.length?'<p class="warning">至少一侧没有对应版本的计算结果。修改后的方案不会沿用旧版本结果。</p>':''}
  <div class="actions response-read"><label>运行模式 <select id="comparison-operation">${options([['controlled','温控冷热需求'],['natural','自然室温']],S.comparisonSources.mode)}</select></label><button class="primary" data-action="read-comparison-results" ${reading||!S.comparisonSources.left||!S.comparisonSources.right?'disabled':''}>读取配对结果</button>${d&&!reading?'<button data-action="refresh-comparison-results">重新核验</button>':''}</div>
+ ${d?'</details>':''}
  ${reading?'<p role="status">正在核验所选批次。可以关闭结果，重开会接续本次读取。</p>':''}
  ${d&&S.comparisonReceipt?.summary===d?`<p class="muted" role="status">${S.comparisonReceipt.reused?'已复用最近核验的配对结果':'本次已核验并完成配对'} · ${esc(S.comparisonReceipt.verified.replace('T',' '))}</p>`:''}
  ${d?.common_months?commonMonthView(d):d?`${d.pairing_summaries?`<p>严格配对 <strong>${d.pairing_summaries[0].paired_sites}</strong> 个地点 · 含已确认豁免 <strong>${d.pairing_summaries[1].paired_sites}</strong> 个地点。下方图表采用含豁免口径，导出提供两套汇总。</p>`:''}<div class="metrics"><span><strong>${d.paired_sites} / ${d.selected_sites}</strong>有效配对地点</span><span><strong>${d.metric==='temperature'?d.rooms.length:d.selected_sites===1?d.monthly.length:d.classes.filter(c=>c.valid_sites).length+' / '+d.classes.length}</strong>${d.metric==='temperature'?'配对房间':d.selected_sites===1?'有结果月份':'有数据气候类型'}</span><span><strong>${esc(d.step_label)}</strong>求解步长</span></div>

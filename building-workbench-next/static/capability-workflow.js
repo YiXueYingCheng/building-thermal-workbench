@@ -30,7 +30,7 @@ function ordinaryTimeBasis(){
 }
 function planningPanel(){
  if(!S.planningOpen)return '';
- return `<section class="section" id="calculation-arrangement"><div class="row"><h2>计算安排</h2><button data-action="close-planning">收起安排</button></div><div class="grid2">${select('求解步长 / min','numerics.step_minutes',[1,2,5,10,15,30,60].map(x=>[x,String(x)]),S.record.numerics.step_minutes)}<div><p>步长随方案版本保存。控制更新间隔在工况中设置。</p><p class="muted">设备投入在“计算队列”中统一管理。</p></div></div>${S.preview?'':`<p class="muted">${S.dirty?'设置已修改，请重新预览；生成前需保存版本。':'预览地点与算例后，再生成输入。'}</p><button data-action="refresh-planning">更新计算预览</button>`}${ordinaryTimeBasis()}${previewPanel()}${generatedPanel()}</section>`;
+ return `<section class="section" id="calculation-arrangement"><div class="row"><h2>计算安排</h2><button data-action="close-planning">收起安排</button></div><div class="grid2">${select('求解步长 / min','numerics.step_minutes',[1,2,5,10,15,30,60].map(x=>[x,String(x)]),S.record.numerics.step_minutes)}<div><p>求解步长决定计算间隔。保存频率决定能查看的时序粒度。控制更新间隔在工况中设置。</p><p class="muted">设备投入在“计算队列”中统一管理。</p></div></div>${S.preview?'':`<p class="muted">${S.dirty?'设置已修改，请重新预览；生成前需保存版本。':'预览地点与算例后，再生成输入。'}</p><button data-action="refresh-planning">更新计算预览</button>`}${ordinaryTimeBasis()}${previewPanel()}${generatedPanel()}</section>`;
 }
 const guideFactorQuestions = {
  building:'哪栋楼，哪些房间用空调？',
@@ -189,7 +189,7 @@ function guideView(){
   ${guideMaterials(d.material_modes || [],S.boot.material_support)}
   <section class="guide-block guide-manuals"><header class="guide-title"><h2>手册与参考</h2></header>
    <div class="guide-doc-groups"><div><h3>使用工作台</h3><div>${[...(manual ? [manual] : []),...other].map(x => guideDocLink(x)).join('')}</div></div>
-   <div><h3>通过 Agent 操作</h3><div>${agent.map(x => guideDocLink(x)).join('')}</div></div></div>
+   <div><h3>通过 Agent 操作</h3><div><a class="button" href="/research-flow.html">从研究问题查结果</a> <a class="button" href="/agent-tasks.html" target="_blank" rel="noopener">用已有结果提问 ↗</a>${agent.map(x => guideDocLink(x)).join('')}</div></div></div>
    ${examples ? `<details><summary>随包示例</summary>${examples}</details>` : ''}
    ${d.completed ? `<details><summary>历史功能与维护记录</summary><ul>${d.completed.map(t => `<li>${esc(t)}</li>`).join('')}</ul>
    ${d.next.map(x => `<p>${esc(x.name)} · ${esc(x.status)}</p>`).join('')}

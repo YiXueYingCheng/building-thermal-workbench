@@ -70,7 +70,12 @@ function closeInputFlow(returnToOrigin=true){
 }
 function openInputFlow(autoPreview=true,design=null,question=null,regionButton=null){
  const m=inputFlowState();if(!inputFlowWindow)inputFlowWindow={model:m,y:scrollY,detail:!S.dirty&&!!m.showInspection,originView:S.view,design,question,regionButton};else inputFlowWindow.model=m;
- S.planningOpen=true;renderInputFlow();
+ S.planningOpen=true;
+ if(!S.dirty){
+  if(S.planActivity)recordingLoad(m);
+  else void refreshFlowHistory(m);
+ }
+ renderInputFlow();
  if(!m.recovering){
   const priorWork=m.work;
   m.recovering=true;renderInputFlow();
@@ -81,12 +86,18 @@ function openInputFlow(autoPreview=true,design=null,question=null,regionButton=n
  }
  return m;
 }
+async function refreshFlowHistory(m){
+ await loadPlanActivity();
+ if(inputFlowWindow?.model!==m||!inputFlowCurrent(m))return;
+ recordingLoad(m);
+ refreshRecording(m);
+}
 async function inputFlowTask(m,message,work){
  if(m.pending)return;
  m.pending=true;m.error='';m.message=message;renderInputFlow();
  m.work=Promise.resolve().then(work).catch(e=>{m.error=e.message;m.message='操作未完成，可重试；没有提交计算。';});
  try{await m.work;}
- finally{m.work=null;m.pending=false;renderInputFlow();if(inputFlowCurrent(m))void loadPlanActivity();}
+ finally{m.work=null;m.pending=false;renderInputFlow();if(inputFlowCurrent(m))void refreshFlowHistory(m);}
 }
 async function readInputFlowPreview(m){
  const key=capabilityKey(),payload=copy({id:S.id,revision:S.saved.revision,changes:changes()});
@@ -114,6 +125,7 @@ async function inspectInputFlow(m,id){
  });
 }
 async function prepareInputFlow(m,id){
+ if(recordScope(m).active==='full')throw Error('全量记录请通过原批次核对，当前未准备普通清单。');
  if(S.dirty)throw Error('请先保存或撤销未保存修改，再准备计算清单。');
  await inputFlowTask(m,'正在核对输入并准备预算清单…本操作不提交计算。',async()=>{
   const job=await api('/api/input-preparations',{id:m.id,revision:m.revision,kind:'prepare',bundle_id:id,output_contract:m.outputContract||'monthly_period_v1'});
@@ -139,6 +151,9 @@ function rememberInputFlowPlace(d){
  const page=d.querySelector('.input-flow-body'),place=d.flowPlace;
  if(!page||!place)return;
  place.scroll=page.scrollTop;
+ place.advanced=!!page.querySelector('[data-rec-meter][open]');
+ place.history=!!page.querySelector('[data-rec-history][open]');
+ place.clock=!!page.querySelector('.input-flow-settings[open]');
  place.expanded=[...page.querySelectorAll('details[data-stack-plan],details[data-stack-group]')].map(el=>el.open);
 }
 async function inspectFlowCase(m,index){
@@ -173,6 +188,7 @@ function renderInputFlow(){
  const place=m.places.get(placeKey);
  const p=m.previewKey===capabilityKey()?m.preview:null,g=!S.dirty?m.generated:null;
  if(p)S.preview=p;if(g)S.generated=g;
+ const full=!v.detail&&recordScope(m).active==='full';
  let body='';
  if(v.detail&&m.inspection){
   S.inputInspection=m.inspection;S.inputDetail=reading?.visible&&reading.value?reading.index:null;
@@ -180,42 +196,58 @@ function renderInputFlow(){
   body=inputFlowInspectionMarkup().replace('<button data-action="close-input-inspection">收起输入核对</button>','<button data-input-flow="back">← 返回输入摘要</button>');
  }
  else{
-  body=`<details class="input-flow-settings"><summary>计算设置 · ${S.record.numerics.step_minutes} min · ${esc(periodLabel(S.record.factors.scope.period))}</summary>${select('求解步长 / min','numerics.step_minutes',[1,2,5,10,15,30,60].map(x=>[x,String(x)]),S.record.numerics.step_minutes)}<p>修改步长后需返回方案保存版本。设备投入在计算队列中统一管理。</p>${ordinaryTimeBasis()}</details>`;
+  body=`<details class="input-flow-settings"><summary>求解步长 ${S.record.numerics.step_minutes} 分钟 · ${esc(periodLabel(S.record.factors.scope.period))}</summary>${!S.record.factors.condition.controls?.length?materialControlSummary(S.record,S.dirty):''}${select('求解步长 / min','numerics.step_minutes',[1,2,5,10,15,30,60].map(x=>[x,String(x)]),S.record.numerics.step_minutes)}<p>修改步长后需返回方案保存版本。设备投入在计算队列中统一管理。</p>${ordinaryTimeBasis()}</details>`;
   if(v.design)body='<p class="muted">'+esc(v.design.label)+' · '+esc(periodLabel(S.saved.factors.scope.period))+' · '+esc(S.saved.numerics.step_minutes)+' min</p>';
-  body+=outputResolutionMarkup(m);
-  if(!v.design)body+=wallEditor(m);
+  const editor=!v.design&&!full?wallEditor(m):'';
+  body+=outputResolutionMarkup(m,editor);
   if(!S.dirty)body+=stackPlanSummary(S.saved);
   if(S.dirty)body+='<p class="warning">当前有未保存修改，请先返回方案保存版本。已有模型仍属于原保存版本。</p>';
-  if(g){body+=`<section class="input-flow-result"><h3>模型输入已就绪</h3><p>${g.case_count} 个算例 · 已保存 v${m.revision} · 尚未由此操作提交计算。</p><p class="muted">下表为已生成模型；变化数相对源模型，不是相对上一次编辑，也不是错误数量。</p>${caseListView('generated')}<button data-input-flow="inspect"${m.pending?' disabled':''}>查看模型差异与实际参数</button><details><summary>来源与完整记录</summary><a href="/api/model-inputs/${esc(g.id)}/manifest.json" target="_blank" rel="noopener">差异与来源清单 ↗</a> · <a href="/api/model-inputs/${esc(g.id)}/record.json" target="_blank" rel="noopener">绑定方案版本 ↗</a><p><button data-input-flow="generate"${m.pending?' disabled':''}>重新核对并生成输入</button></p></details></section>`;}
-  else if(p){
+  if(!full&&g){body+=`<section class="input-flow-result"><h3>模型输入已就绪</h3><p>${g.case_count} 个算例 · 已保存 v${m.revision} · 尚未由此操作提交计算。</p><p class="muted">下表为已生成模型；变化数相对源模型，不是相对上一次编辑，也不是错误数量。</p>${caseListView('generated')}<button data-input-flow="inspect"${m.pending?' disabled':''}>查看模型差异与实际参数</button><details><summary>来源与完整记录</summary><a href="/api/model-inputs/${esc(g.id)}/manifest.json" target="_blank" rel="noopener">差异与来源清单 ↗</a> · <a href="/api/model-inputs/${esc(g.id)}/record.json" target="_blank" rel="noopener">绑定方案版本 ↗</a><p><button data-input-flow="generate"${m.pending?' disabled':''}>重新核对并生成输入</button></p></details></section>`;}
+  else if(!full&&p){
    const issues=new Set([...(p.errors||[]),...(p.requirements||[]),...(p.generation?.reasons||[])]);
    body+='<h3>待生成的算例</h3>';
    if(p.valid)body+=`<p>${p.selected_sites} 个地点 · ${p.case_count??'待确定'} 个算例。这里只确认将计算什么，尚未生成模型。</p>`;
    body+=[...issues].map(x=>`<p class="warning">${esc(x)}</p>`).join('')+caseListView('preview');
   }
-  else if(!m.pending)body+='<button data-input-flow="preview">核对算例范围</button>';
-  if(!g&&!S.dirty&&S.planActivity?.inputs.length)body+=`<details><summary>本版本已有 ${S.planActivity.inputs.length} 份输入</summary>${S.planActivity.inputs.map(x=>`<button data-inspect-input="${esc(x.id)}"${m.pending?' disabled':''}>读取已有输入 · ${esc(readableTime(x.created))}</button>`).join('')}</details>`;
+  else if(!full&&!m.pending)body+='<button data-input-flow="preview">核对算例范围</button>';
+  if(!full&&!g&&!S.dirty&&S.planActivity?.inputs.length)body+=`<details><summary>本版本已有 ${S.planActivity.inputs.length} 份输入</summary>${S.planActivity.inputs.map(x=>`<button data-inspect-input="${esc(x.id)}"${m.pending?' disabled':''}>读取已有输入 · ${esc(readableTime(x.created))}</button>`).join('')}</details>`;
  }
  const phase=m.prepared||m.job?.kind==='prepare'?3:g||m.job?.kind==='generate'?2:1;
  const next=m.prepared?'budget':g?'prepare':'generate',label={budget:m.prepared?.existing_batch?'查看已有计算批次':'前往预算与提交',prepare:'准备计算清单（不计算）',generate:'生成模型输入（不计算）'}[next];
- d.innerHTML=`<header class="viewer-head"><div><p class="muted">${esc(m.name)} · 已保存 v${m.revision}</p><h2 id="input-workflow-title">计算安排与输入核对</h2></div><button data-input-flow="close">返回方案</button></header><div class="input-flow-steps" aria-label="输入准备进度"><span class="${phase===1?'current':''}">1 核对算例</span><span class="${phase===2?'current':''}">2 生成与检查输入</span><span class="${phase===3?'current':''}">3 预算与提交</span></div><div class="input-flow-body">${v.detail&&m.inspection?(m.inspection.record.id===S.saved.id&&m.inspection.record.revision===S.saved.revision?materialControlSummary(S.saved):''):materialControlSummary(S.record,S.dirty)}${body}</div><footer class="viewer-foot input-flow-footer"><div id="input-flow-status" role="status" aria-live="polite" class="${m.error?'warning':m.pending?'input-flow-pending':''}"><strong>${esc(m.error||m.message||'生成输入与准备清单均不启动计算。')}</strong><div id="input-flow-progress">${inputProgressMarkup(m)}</div>${m.pending?'<p>可翻页、关闭后返回；生成完成后仍需明确提交计算。</p>':''}</div><div class="actions">${v.detail?'<button data-input-flow="back">返回输入摘要</button>':`<button class="primary" data-input-flow="${next}"${m.pending||m.recovering||S.dirty||(!g&&!p?.generation?.supported)?' disabled':''}>${label}</button>`}<button data-input-flow="close">返回方案</button></div></footer>`;
+ d.innerHTML=`<header class="viewer-head"><div><p class="muted">${esc(m.name)} · 已保存 v${m.revision}</p><h2 id="input-workflow-title">计算安排与输入核对</h2></div><button data-input-flow="close">返回方案</button></header><div class="input-flow-steps" aria-label="输入准备进度"><span class="${phase===1?'current':''}">1 核对算例</span><span class="${phase===2?'current':''}">2 生成与检查输入</span><span class="${phase===3?'current':''}">3 预算与提交</span></div><div class="input-flow-body">${v.detail&&m.inspection?(m.inspection.record.id===S.saved.id&&m.inspection.record.revision===S.saved.revision?materialControlSummary(S.saved):''):S.record.factors.condition.controls?.length||v.design?materialControlSummary(S.record,S.dirty):''}${body}</div><footer class="viewer-foot input-flow-footer"><div id="input-flow-status" role="status" aria-live="polite" class="${m.error?'warning':m.pending?'input-flow-pending':''}"><strong>${esc(!v.detail&&S.dirty?'修改尚未保存。请先返回方案保存，再核对输入和预算。':full?'核对原件不会启动计算。':m.error||m.message||'生成输入与准备清单均不启动计算。')}</strong><div id="input-flow-progress">${full?'':inputProgressMarkup(m)}</div>${m.pending?'<p>可翻页、关闭后返回；生成完成后仍需明确提交计算。</p>':''}</div><div class="actions">${full?recordingAction(m):v.detail?'<button data-input-flow="back">返回输入摘要</button>':`<button class="primary" data-input-flow="${next}"${m.pending||m.recovering||S.dirty||(!g&&!p?.generation?.supported)?' disabled':''}>${S.dirty?'保存后可继续':label}</button>`}<button data-input-flow="close">返回方案</button></div></footer>`;
+ if(full){
+  const steps=d.querySelector('.input-flow-steps');
+  steps.setAttribute('aria-label','全量记录核对流程');
+  steps.innerHTML='<span class="current">1 选择原例</span><span>2 核对已有记录</span><span>3 查看结果或确认校准</span>';
+ }
  if(v.design)d.querySelectorAll('[data-input-flow="close"]').forEach(button=>button.textContent=v.question?'返回原追问':'返回对照设计');
  if(v.regionButton)d.querySelectorAll('[data-input-flow="close"]').forEach(button=>button.textContent='返回地区组方案');
  if(!d.open)d.showModal();d.flowPlace=place;
  const page=d.querySelector('.input-flow-body');
  page.querySelectorAll('details[data-stack-plan],details[data-stack-group]').forEach((el,i)=>{el.open=place.expanded?.[i]||false;});
+ if(place.advanced)page.querySelector('[data-rec-meter]')?.setAttribute('open','');
+ if(place.history)page.querySelector('[data-rec-history]')?.setAttribute('open','');
+ if(place.clock)page.querySelector('.input-flow-settings')?.setAttribute('open','');
  page.scrollTop=place.scroll||0;
  focusChartProbe(d,m.wallEditor);
 }
 async function inputFlowButton(b){
  const m=inputFlowWindow?.model;if(!m)return;
  const op=b.dataset.inputFlow;if(op==='close'){closeInputFlow();return;}
+ if(op==='choose-daily'){selectRecording(m,'custom','timeseries_daily_v1');inputFlowDialog().querySelector('[data-rec-rate]:checked')?.focus();return;}
+ if(op==='use-compact'){selectRecording(m,'compact');inputFlowDialog().querySelector('[data-record-tier]:checked')?.focus();return;}
+ if(op==='reload-scope'){
+  if(!S.planActivity)return refreshFlowHistory(m);
+  if(inputFlowWindow?.model===m){recordingLoad(m,true);refreshRecording(m);}
+  return;
+ }
  if(op==='retry'){if(!m.recovering)openInputFlow();return;}
  if(b.dataset.casePage){await inputReviewAction(b);return;}
  if(m.pending||m.recovering)return;
  if(op==='back'){m.showInspection=false;inputFlowWindow.detail=false;renderInputFlow();return;}
  if(b.dataset.inputDetail!==undefined)return inspectFlowCase(m,Number(b.dataset.inputDetail));
  if(b.dataset.action==='close-input-detail'&&m.caseReading){m.caseReading.visible=false;renderInputFlow();return;}
+ if(recordScope(m).active==='full'&&!inputFlowWindow.detail)return;
  if(op==='preview')return readInputFlowPreview(m);
  if(op==='generate')return generateInputFlow(m);
  if(op==='inspect'||b.dataset.inspectInput)return inspectInputFlow(m,b.dataset.inspectInput||m.generated.id);
@@ -233,7 +265,7 @@ action=async function(b){
    // Carry only the output choice across this save. Prepared inputs and budgets belong to their original version.
    if(probesChanged&&previous?.outputContract&&S.saved.id===previous.id&&S.saved.revision===previous.revision+1){
      const next=inputFlowState();
-     if(previous.outputContract!=='timeseries_timestep_v1'||stackDates(S.saved.factors.scope.period).length<=31)next.outputContract=previous.outputContract;
+     if(!['timeseries_timestep_v1','envelope_probes_v1'].includes(previous.outputContract)||stackDates(S.saved.factors.scope.period).length<=31){next.outputContract=previous.outputContract;next.recordingTier=previous.recordingTier;next.customRate=previous.customRate;}
    }
    return result;
  }
@@ -244,6 +276,7 @@ action=async function(b){
   if(m.recovering&&await m.recovery)return;
   if(inputFlowWindow?.model!==m||m.pending)return;
   if(b.dataset.inspectInput){if(!m.pending)void inspectInputFlow(m,b.dataset.inspectInput);else m.message='正在核对算例，完成后可读取已有输入。';}
+  else if(recordScope(m).active==='full')return;
   else if(b.dataset.prepareInput){if(!m.pending)void prepareInputFlow(m,b.dataset.prepareInput);}
   else if(op==='generate'&&!m.pending)void generateInputFlow(m);
   else if(op==='prepare-execution'&&!m.pending&&m.generated)void prepareInputFlow(m,m.generated.id);

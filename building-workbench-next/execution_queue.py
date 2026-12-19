@@ -65,6 +65,11 @@ class Queue:
             if existing:return dict(id=existing[0],reused_submission=True)
             destination=storage or output_storage.capture(root=self.root)
             output_storage.verify(destination,self.root,probe=True)
+            if plan['cases'] and 'variable_profile' in plan['cases'][0]:
+                from variable_outputs import preflight
+                policy=json.loads(c.execute("SELECT value FROM settings WHERE key='resources'").fetchone()[0])
+                gate=preflight(self.root,plan['cases'][0]['variable_profile'],destination=destination,policy=policy)
+                if not gate['allowed']:raise ValueError(gate['reason'])
             ident='batch_'+uuid.uuid4().hex
             c.execute('INSERT INTO batches VALUES(?,?,?,?,?,?)',(ident,review,canonical(plan),checksum,'run',now()))
             if 'site_recalculation' in plan:
@@ -134,7 +139,10 @@ class Queue:
         with self.db() as c:
             row=self._pending(c)
         if not row:return None
-        plan=json.loads(row['plan']);return dict(batch=row['batch'],idx=row['idx'],mode=plan['cases'][row['idx']]['mode'],exclusive=row['manual_start']=='exclusive')
+        case=json.loads(row['plan'])['cases'][row['idx']]
+        result=dict(batch=row['batch'],idx=row['idx'],mode=case['mode'],exclusive=row['manual_start']=='exclusive')
+        if 'variable_profile' in case:result['variable_profile']=case['variable_profile']
+        return result
 
     def claim(self,expected=None):
         with self.db() as c:
