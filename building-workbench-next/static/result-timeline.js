@@ -7,10 +7,12 @@ function rtDetail(kind,params){
  return rtReadDetail(rtState.batch,rtState.index,rtState.inventory.view_token,kind,params);
 }
 function rtReadDetail(batch,index,token,kind,params){
+ // The location chart, timeline and comparison share this exact building read.
+ if(kind==='daily'&&params.scope==='building')params={scope:'building',start:params.start,end:params.end};
  const url=rtCaseUrl(kind,batch,index,params);
  return rtDetails.read(JSON.stringify([url,token]),async()=>{
   const result=await api(url);
-  if(result.view_token!==token)throw Error('结果资料已更新，请重新打开。');
+  if(result.view_token!==token||(kind==='daily'&&(result.batch!==batch||result.index!==index)))throw Error('结果资料已更新，请重新打开。');
   return result;
  });
 }
@@ -26,7 +28,7 @@ function rtClose(){
  if(trigger?.isConnected)trigger.focus({preventScroll:true});
 }
 function rtShell(body){
- const d=rtDialog(), back=rtState.context?'返回月度差异':'返回结果';
+ const d=rtDialog(), back=rtState.context?'返回月度差异':rtState.fromChart?'返回冷热图':'返回结果';
  const sub=rtState.inventory?.city || rtState.context?.city || '';
  d.innerHTML=`<header class="viewer-head"><div><h2 id="rt-title">${sub?`<span class="rt-city">${esc(sub)}</span> · `:''}<span id="rt-view-title">计算结果概览</span></h2>${sub?`<p class="muted">算例 ${rtState.index+1}${rtState.inventory?.period?' · '+monthPeriodText(rtState.inventory.period):''}</p>`:''}</div><button data-rt-close autofocus>${back}</button></header>${rtState.inventory?rtFrequencyBanner(rtState.inventory):''}<div class="focused-body">${body}</div>`;
  if(d.open)d.querySelector('[data-rt-close]').focus({preventScroll:true});
@@ -59,15 +61,32 @@ function rtFrequencyBanner(d){
  const note=finest?.IntervalType===3?'可查看每月统计，月内具体时刻未记录。':finest?.IntervalType===4?'本次仅保存整个计算时段的汇总。':entries.length?'各指标可查的频率取决于其实际记录。':'';
  return `<section class="rt-frequency-banner" aria-label="算例实际输出频率"><div><strong>最细输出 · ${esc(label||'无时间记录')}</strong><span>模型求解步长 ${esc(d.step_minutes)} min</span></div><p>${counts?'时间记录：'+counts+'。 ':''}${note}</p></section>`;
 }
+function rtHasDays(d){return d.systems.length>0||d.building_daily_candidate===true;}
+function rtDaySource(d){
+ const src=d.daily_source;
+ if(!src)return '原生逐日记录';
+ return src.kind==='derived'?`${src.label} · ${src.system_count} 个系统 · 每天 ${src.intervals_per_day} 个区间`:src.label;
+}
+function rtDayPanel(d){
+ if(!rtHasDays(d))return '';
+ const canBuild=!d.building_daily_issue||d.building_daily_candidate;
+ const building=canBuild?'<option value="">整栋建筑（全部系统）</option>':'';
+ const note=d.building_daily_candidate?'先核对全期逐步记录，再按天汇总整栋显热。单个系统的原读数可在「数据探索」查看。':d.building_daily_issue;
+ return `<section data-rt-panel="daily" hidden><h3>逐日显热需求</h3>
+  <div class="rt-fields"><label>查看范围<select id="rt-system">${building}${rtOptions(d.systems)}</select></label>${rtDateFields('rt')}</div>
+  ${note?`<p class="muted">${esc(note)}</p>`:''}
+  ${canBuild?'<button data-rt-period>选择整个计算时段</button>':''}
+  <button class="primary" data-rt-load>读取所选范围</button><div id="rt-daily" aria-live="polite"></div></section>`;
+}
 function rtInventory(d){
  const [start,,end]=d.period, monthChoices=Array.from({length:end-start+1},(_,i)=>[start+i,(start+i)+' 月']);
- const tabs=[['month','月度概览'],...(d.systems.length?[['daily','逐日冷热需求']]:[]),['source','输出清单与来源']];
+ const tabs=[['month','月度概览'],...(rtHasDays(d)?[['daily','逐日冷热需求']]:[]),['source','输出清单与来源']];
  const sides=rtState.context?.sides;
  const context=sides?`<label>对照工况<select id="rt-side">${options(sides.map((s,i)=>[i,s.name]),rtState.context.side)}</select></label>`:'';
  return `${d.registered_status==='review'?'<p class="warning" role="status">此结果仍待复核。可在「输出清单与来源」查看接受说明。</p>':''}<div class="rt-navigation"><div class="rt-toolbar">${context}<label>查看月份<select id="rt-month">${options(monthChoices,rtState.month)}</select></label></div>
- <div class="rt-tabs" role="group" aria-label="查看内容">${tabs.map(([k,v])=>`<button data-rt-tab="${k}" aria-pressed="false">${v}</button>`).join('')}${explorerEntry(rtReference(d))}${d.stack_selections?.length?'<button data-stack-open data-batch="'+esc(d.batch)+'" data-index="'+d.index+'">材料响应</button>':''}</div></div>
+ <div class="rt-tabs" role="group" aria-label="查看内容">${tabs.map(([k,v])=>`<button data-rt-tab="${k}" aria-pressed="false">${v}</button>`).join('')}${explorerEntry(rtReference(d,rtState))}${d.stack_selections?.length?'<button data-stack-open data-batch="'+esc(d.batch)+'" data-index="'+d.index+'">材料响应</button>':''}</div></div>
  <section data-rt-panel="month"></section>
- ${d.systems.length?`<section data-rt-panel="daily" hidden><h3>逐日显热需求</h3><div class="rt-fields"><label>查看范围<select id="rt-system">${d.building_daily_issue?'':'<option value="">整栋建筑（全部系统）</option>'}${rtOptions(d.systems)}</select></label>${rtDateFields('rt')}</div>${d.building_daily_issue?`<p class="muted">${esc(d.building_daily_issue)}</p>`:'<button data-rt-period>选择整个计算时段</button>'}<button class="primary" data-rt-load>读取所选范围</button><div id="rt-daily" aria-live="polite"></div></section>`:''}
+ ${rtDayPanel(d)}
  <section data-rt-panel="source" hidden><h3>实际输出频率</h3><p>${esc(d.acceptance_note||'沿用已登记接受范围')}</p><div class="viewer-table"><table class="table"><thead><tr><th>频率</th><th>时间记录数</th></tr></thead><tbody>${d.frequencies.map(f=>`<tr><td>${esc(f.label)}</td><td>${f.records}</td></tr>`).join('')}</tbody></table></div>
  <details><summary>按变量类别查看输出数量</summary><div class="viewer-table"><table class="table"><thead><tr><th>变量类别</th><th>频率</th><th>登记项数</th></tr></thead><tbody>${d.coverage.map(x=>`<tr><td>${esc(x.signal)}</td><td>${esc(rtFreq[x.frequency]||x.frequency)}</td><td>${x.items}</td></tr>`).join('')}</tbody></table></div></details>
  <details><summary>原始变量与对象（${d.dictionary.length} 项）</summary><label>查找原始输出<input type="search" id="rt-dictionary-search" placeholder="输入中文指标、原变量、对象或 #编号"></label><div id="rt-dictionary"></div></details>
@@ -90,10 +109,10 @@ function rtMonthView(){
  const signals=[...new Set(d.dictionary.filter(r=>r.KeyValue==='EMS' && rtControlName(r.Name) && rtQueryable.includes(r.ReportingFrequency)).map(r=>r.Name))];
  const shortcuts=signals.length>4?`<label>材料控制指标<select id="rt-material-signal">${options(signals.map(n=>[n,rtControlName(n)]),signals[0])}</select></label><button data-rt-explore data-rt-control-picker>查看材料时序</button>`:signals.map(name=>`<button data-rt-explore data-rt-control="${esc(name)}">查看${esc(rtControlName(name))}</button>`).join('');
  const note=signals.length?'按指标查看实际保存的材料状态。区间占比无法还原区间内的具体切换时刻。':'本结果未登记可识别的材料控制时序。';
- const daily=d.systems.length?(d.building_daily_issue?'本月可查看各系统的逐日供暖、制冷需求。':'可查看整栋建筑或单个系统的逐日供暖、制冷需求。'):finer?'可按指标查看已记录的细时段。':'本结果的房间或系统需求明细请按实际输出频率查看。';
+ const daily=d.building_daily_candidate?'可以核对逐步记录，汇总整栋建筑的每日显热需求。':d.systems.length?(d.building_daily_issue?'本月可查看各系统的逐日供暖、制冷需求。':'可查看整栋建筑或单个系统的逐日供暖、制冷需求。'):finer?'可按指标查看已记录的细时段。':'本结果的房间或系统需求明细请按实际输出频率查看。';
  return `${row?sensibleLoadSummary(row,`${m} 月建筑显热需求`):'<p>本结果没有建筑月度冷热需求汇总。</p>'}
  ${controls.length?`<h3>材料控制的月度记录</h3><div class="rt-cards rt-controls">${controls.join('')}</div>`:''}
- <p class="muted">${note} ${daily}</p><div class="actions">${shortcuts}${d.systems.length?'<button data-rt-tab-jump="daily">查看逐日冷热需求</button>':''}</div>
+ <p class="muted">${note} ${daily}</p><div class="actions">${shortcuts}${rtHasDays(d)?'<button data-rt-tab-jump="daily">查看逐日冷热需求</button>':''}</div>
  ${!finer?`<details class="rt-estimate"><summary>如需补算 · 估算新计算的短时段记录量</summary><div class="rt-toolbar"><label>起始日<select id="rt-est-start">${rtOptions(Array.from({length:rtMonthRange().last-rtMonthRange().first+1},(_,i)=>String(rtMonthRange().first+i)))}</select></label>
  <label>天数<input id="rt-est-days" type="number" min="1" max="31" value="${Math.min(7,rtMonthRange().last-rtMonthRange().first+1)}"></label>
  <label>计划输出<select id="rt-est-frequency"><option value="step">逐步</option><option value="hour">逐时</option><option value="day">逐日</option></select></label></div><p id="rt-est-output" aria-live="polite"></p>
@@ -109,35 +128,38 @@ function rtEstimate(){
  const freq=d.querySelector('#rt-est-frequency').value,n=freq==='day'?1:freq==='hour'?24:1440/rtState.inventory.step_minutes;
  out.textContent=`${rtMD(rtState.month,day)} 至 ${rtMD(rtState.month,day+days-1)}，每个变量、每个对象预计 ${format(days*n,0)} 个读数。实际文件大小还取决于输出对象数量。`;
 }
-function rtReference(d){
- return {batch_id:d.batch,index:d.index,result_sha256:d.summary_sha256};
+function rtReference(d,state){
+ const ref={batch_id:d.batch,index:d.index,result_sha256:d.summary_sha256};
+ if(state?.selectedBatch&&(state.selectedBatch!==d.batch||state.selectedIndex!==d.index))
+  ref.original_failure={batch_id:state.selectedBatch,index:state.selectedIndex};
+ return ref;
 }
 function rtResultEntries(ref){
- const button=(view,title)=>`<button class="batch-timeline-entry" data-rt-batch="${esc(ref.batch_id)}" data-rt-index="${Number(ref.index)}" data-rt-view="${view}">${title}</button>`;
+ const button=(view,title)=>`<button class="batch-timeline-entry" data-rt-batch="${esc(ref.batch_id)}" data-rt-index="${Number(ref.index)}" data-rt-sha="${esc(ref.result_sha256||'')}" data-rt-parent="${esc(ref.original_failure?.batch_id||'')}" data-rt-parent-index="${ref.original_failure?.index??''}" data-rt-view="${view}">${title}</button>`;
  return [explorerEntry(ref),button('month','计算结果概览'),button('source','输出清单与来源')].join(' ');
 }
 function rtDictionary(){
  const target=rtDialog().querySelector('#rt-dictionary');if(!target)return;
  const q=rtDialog().querySelector('#rt-dictionary-search').value.normalize('NFKC').trim().toLowerCase();
  const rows=rtState.inventory.dictionary.filter(r=>{
-   if(/^#-?[0-9]+$/.test(q))return q==='#'+r.ReportDataDictionaryIndex;
+   if(/^#-?[0-9]+$/.test(q))return rtSqlIds(r).includes(Number(q.slice(1)));
    const fields=[r.display?.label,...(r.display?.aliases||[]),rtVariableName(r.Name),r.Name,r.KeyValue,r.ReportingFrequency,rtFreq[r.ReportingFrequency]];
    return fields.join(' ').normalize('NFKC').toLowerCase().includes(q);
  });
  const line=r=>{
    const id=r.ReportDataDictionaryIndex,name=rtControlName(r.Name)||r.display?.label||rtVariableName(r.Name);
    const action=!r.IsMeter&&rtQueryable.includes(r.ReportingFrequency)?`<button data-rt-variable="${id}">查看数据</button>`:'仅列示';
-   return `<tr><td>#${id} · ${esc(name)}${r.Name!==name?`<br><small>${esc(r.Name)}</small>`:''}</td>
+   return `<tr><td>${esc(rtSqlLabel(r))} · ${esc(name)}${r.Name!==name?`<br><small>${esc(r.Name)}</small>`:''}</td>
      <td>${esc(r.KeyValue)}</td><td>${esc(rtFreq[r.ReportingFrequency]||r.ReportingFrequency)}</td>
      <td>${esc(r.Units||'无量纲')} · ${esc(r.Type)}</td><td>${action}</td></tr>`;
  };
  target.innerHTML=`<p>匹配 ${rows.length} 项，显示前 ${Math.min(rows.length,100)} 项。</p><div class="viewer-table"><table class="table"><thead><tr><th>原变量</th><th>原对象</th><th>频率</th><th>单位／统计</th><th>数据探索</th></tr></thead><tbody>${rows.slice(0,100).map(line).join('')}</tbody></table></div>`;
 }
 function rtExploreFromTimeline(b){
- const d=rtState.inventory,ref=rtReference(d);
+ const d=rtState.inventory,ref=rtReference(d,rtState);
  const name=b.dataset.rtControl||rtDialog().querySelector('#rt-material-signal')?.value;
  const match=d.dictionary.filter(r=>!r.IsMeter&&(b.hasAttribute('data-rt-variable')?
-  r.ReportDataDictionaryIndex===Number(b.dataset.rtVariable):r.KeyValue==='EMS'&&r.Name===name));
+  rtSqlIds(r).includes(Number(b.dataset.rtVariable)):r.KeyValue==='EMS'&&r.Name===name));
  const f=rtQueryable.find(freq=>match.some(r=>r.ReportingFrequency===freq));
  const rows=match.filter(r=>r.ReportingFrequency===f);
  if(!f||rows.length!==1){
@@ -148,8 +170,15 @@ function rtExploreFromTimeline(b){
  const [sm,sd,em,ed]=d.period;
  let {start,end,first,last}=rtMonthRange();
  if(f==='Run Period'){start=rtMD(sm,sd);end=rtMD(em,ed);}
- if(f==='Zone Timestep'&&(last-first+1)*1440/d.step_minutes>12000)end=rtMD(rtState.month,first+6);
- void openExplorer(ref,b,{sha:d.summary_sha256,ids:[rows[0].ReportDataDictionaryIndex],start,end,bin:'raw',point:0,mode:'metric'});
+ const maxDays=Math.floor(12000*d.step_minutes/1440);
+ const clipped=f==='Zone Timestep'&&last-first+1>maxDays;
+ if(clipped){
+  const wanted=Number(rtState.daily?.rows[rtState.dayIndex]?.date.slice(3)||rtState.fromChart?.slice(3)||first);
+  const begin=Math.min(last-maxDays+1,Math.max(first,wanted));
+  start=rtMD(rtState.month,begin);end=rtMD(rtState.month,begin+maxDays-1);
+ }
+ void openExplorer(ref,b,{sha:d.summary_sha256,ids:[rows[0].ReportDataDictionaryIndex],start,end,bin:'raw',point:0,mode:'metric',
+   rangeNote:clipped?`本月超过单次读取量，先看 ${start} 至 ${end} 共 ${maxDays} 天。可调整起止日期分段导出。`:''});
 }
 function rtShowTab(tab){
  const d=rtDialog(),panel=d.querySelector(`[data-rt-panel="${tab}"]`);if(!panel)return;
@@ -169,9 +198,15 @@ function rtShowTab(tab){
 }
 async function rtOpen(batch,index,context=null,trigger=document.activeElement){
  const view=trigger?.dataset?.rtView;
- const key=JSON.stringify([batch,index,context]),dialog=rtDialog();
+ const expected=context?.sides[context.side];
+ const sha=expected?.sha||trigger?.dataset?.rtSha;
+ const selectedBatch=expected?.selectedBatch||trigger?.dataset?.rtParent||batch;
+ const selectedIndex=expected?.selectedIndex??(trigger?.dataset?.rtParentIndex?Number(trigger.dataset.rtParentIndex):index);
+ const fromChart=trigger?.dataset?.rtDate;
+ const key=JSON.stringify([batch,index,context,sha,selectedBatch,selectedIndex,fromChart,fromChart?view:'']),dialog=rtDialog();
  const same=rtState?.key===key;
- const state=same?rtState:{key,batch,index,context,month:context?.month};
+ const state=same?rtState:{key,batch,index,context,selectedBatch,selectedIndex,fromChart,
+   month:context?.month??(fromChart?Number(fromChart.slice(0,2)):undefined)};
  rtState=state;state.trigger=trigger;
  if(!same)rtSequence++;
  if(!state.inventory)rtShell('<p role="status">正在读取当前算例实际保存的频率与时段…</p>');
@@ -183,8 +218,9 @@ async function rtOpen(batch,index,context=null,trigger=document.activeElement){
  try{
    const receipt=await rtReadInventory(batch,index);
    if(rtState!==state||request!==state.openRequest)return;
-   const d=receipt.summary,expected=context?.sides[context.side];
-   if(expected && (expected.sha!==d.summary_sha256 || !['passed','reused'].includes(d.registered_status)))throw Error('已有结果登记发生变化，请返回对比集重新读取。');
+   const d=receipt.summary;
+   if(d.batch!==batch||d.index!==index||(sha&&sha!==d.summary_sha256)||
+      (expected&&!['passed','reused'].includes(d.registered_status)))throw Error('已有结果登记发生变化，请返回来源页重新读取。');
    if(state.inventory===d){
      if(view&&view!==state.tab&&!(view==='month'&&state.tab==='daily'))rtShowTab(view);
      return;
@@ -283,16 +319,21 @@ function rtChart(data){
 }
 
 function rtDaily(d){
- const rooms=d.scope==='building'&&['passed','reused'].includes(d.registered_status);
+ const rooms=d.scope==='building'&&d.daily_source?.kind!=='derived'&&['passed','reused'].includes(d.registered_status);
  return `<header class="rt-day-title"><h4>${esc(d.system)} · 每日显热需求</h4><span>${esc(d.start)} — ${esc(d.end)} · ${d.rows.length} 天</span></header>
+ <p class="muted" data-rt-day-source>${esc(rtDaySource(d))}</p>
+ ${d.daily_source?.warning?`<p class="warning" role="alert">${esc(d.daily_source.warning)}</p>`:''}
  <div class="rt-day-controls"><label>日期 <select id="rt-day">${d.rows.map(r=>{const [m,day]=r.date.split("-").map(Number);return `<option value="${esc(r.date)}">${m} 月 ${day} 日</option>`;}).join("")}</select></label>
  <label class="rt-follow"><input type="checkbox" id="rt-follow" role="switch" aria-label="跟随鼠标"><span>跟随鼠标</span></label></div>
  <dl id="rt-selected" class="rt-day-values" aria-live="polite">${[['heating','供暖'],['cooling','制冷'],['total','当日合计']].map(([key,label])=>`<div><dt class="load-key ${key}">${label}</dt><dd><b data-day-value="${key}"></b> <small>kWh</small></dd></div>`).join('')}</dl>
  ${rtChart(d)}
  <p class="rt-range-sums">所选时段累计　供暖 ${format(d.sums.heating_kWh,3)} · 制冷 ${format(d.sums.cooling_kWh,3)} · 合计 ${format(d.sums.total_kWh,3)} kWh</p>
- <div class="rt-day-actions">${rooms?'<button data-rt-rooms aria-expanded="false" aria-controls="rt-room-readout">按房间展开</button>':''}<button data-rt-export>导出当前范围 CSV</button></div>
+ ${rooms?'<div class="rt-day-actions"><button data-rt-rooms aria-expanded="false" aria-controls="rt-room-readout">按房间展开</button></div>':''}
+ <div class="load-export"><div><strong>${esc(d.system)} · ${esc(d.start)} 至 ${esc(d.end)} · ${d.rows.length} 行</strong>
+ <span>逐日供暖、制冷、合计（kWh）及来源。标出所选日期${rooms?'，不含房间分项':''}。</span></div>
+ <button data-rt-export>导出逐日 CSV</button></div>
  ${rooms?'<section id="rt-room-readout" hidden></section>':''}
- <details><summary>逐日原始数值 · ${d.rows.length} 天</summary><p>${esc(d.meaning)}</p><p>${esc(d.acceptance_note||'')}</p><div class="viewer-table"><table class="table"><thead><tr><th>月-日</th><th>供暖 / kWh</th><th>制冷 / kWh</th><th>合计 / kWh</th></tr></thead><tbody>${d.rows.map((r,i)=>`<tr data-rt-row="${i}"><td><button data-rt-day="${i}">${esc(r.date)}</button></td><td>${format(r.heating_kWh,6)}</td><td>${format(r.cooling_kWh,6)}</td><td>${format(r.total_kWh,6)}</td></tr>`).join('')}</tbody></table></div><p class="muted">SQL 原始年字段：${[...new Set(d.rows.map(r=>r.time.Year))].join('、')}；按原模拟日历展示。完整数值及来源校验值随 CSV 保留。</p></details>`;
+ <details><summary>逐日数值 · ${d.rows.length} 天</summary><p>${esc(d.meaning)}</p><p>${esc(d.acceptance_note||'')}</p><div class="viewer-table"><table class="table"><thead><tr><th>月-日</th><th>供暖 / kWh</th><th>制冷 / kWh</th><th>合计 / kWh</th></tr></thead><tbody>${d.rows.map((r,i)=>`<tr data-rt-row="${i}"><td><button data-rt-day="${i}">${esc(r.date)}</button></td><td>${format(r.heating_kWh,6)}</td><td>${format(r.cooling_kWh,6)}</td><td>${format(r.total_kWh,6)}</td></tr>`).join('')}</tbody></table></div><p class="muted">SQL 原始年字段：${[...new Set(d.rows.map(r=>r.time.Year))].join('、')}；按原模拟日历展示。完整数值及来源校验值随 CSV 保留。</p></details>`;
 }
 
 function rtSelectDay(i){
@@ -370,11 +411,29 @@ async function rtShowRooms(){
  const sorted=[...row.rooms].sort((a,b)=>b.total_kWh-a.total_kWh||a.room.localeCompare(b.room));
  target.innerHTML=`<h4>${esc(row.date)} · ${sorted.length} 个房间</h4><div class="viewer-table rt-room-table" tabindex="0"><table class="table"><thead><tr><th>房间</th><th>供暖 / kWh</th><th>制冷 / kWh</th><th>合计 / kWh</th></tr></thead><tbody>${sorted.map(r=>`<tr><th scope="row">${esc(r.room)}</th><td>${format(r.heating_kWh,3)}</td><td>${format(r.cooling_kWh,3)}</td><td>${format(r.total_kWh,3)}</td></tr>`).join('')}</tbody></table></div>`;
 }
-async function rtLoad(){const seq=++rtSequence,target=rtDialog().querySelector('#rt-daily'),button=rtDialog().querySelector('[data-rt-load]');const system=rtDialog().querySelector('#rt-system').value;const params={system,scope:system?'system':'building',start:rtDialog().querySelector('#rt-start').value.trim(),end:rtDialog().querySelector('#rt-end').value.trim()};rtState.daily=null;button.disabled=true;target.innerHTML='<p role="status">正在读取所选范围…</p>';try{const d=await rtDetail('daily',params);if(seq!==rtSequence)return;if(d.summary_sha256!==rtState.inventory.summary_sha256||d.sql_sha256!==rtState.inventory.sql_sha256)throw Error('结果资料已更新，请重新打开。');const same=rtState.daySource===d;
-   if(!same){rtState.pinned=false;rtState.dayIndex=0;rtState.roomMonth=null;}
+async function rtLoad(){const seq=++rtSequence,target=rtDialog().querySelector('#rt-daily'),button=rtDialog().querySelector('[data-rt-load]');const system=rtDialog().querySelector('#rt-system').value;const params={system,scope:system?'system':'building',start:rtDialog().querySelector('#rt-start').value.trim(),end:rtDialog().querySelector('#rt-end').value.trim()};rtState.daily=null;button.disabled=true;target.innerHTML='<p role="status">正在读取所选范围…</p>';try{const d=await rtDetail('daily',params);if(seq!==rtSequence)return;if(d.summary_sha256!==rtState.inventory.summary_sha256||d.sql_sha256!==rtState.inventory.sql_sha256||
+     d.identity!==rtState.inventory.identity||d.scope!==params.scope||d.start!==params.start||d.end!==params.end||(system&&system!==d.system))throw Error('结果资料已更新，请重新打开。');const same=rtState.daySource===d;
+   if(!same){
+    const match=d.rows.findIndex(r=>r.date===rtState.fromChart);
+    rtState.pinned=match>=0;rtState.dayIndex=Math.max(0,match);rtState.roomMonth=null;
+   }
    rtState.roomsOpen=false;rtState.daySource=d;rtState.daily=d;
    target.innerHTML=rtDaily(d);rtWireChart();rtSelectDay(rtState.dayIndex||0);}catch(e){if(seq===rtSequence)target.innerHTML=`<p class="warning" role="alert">${esc(e.message)}</p>`;}finally{if(seq===rtSequence)button.disabled=false;}}
-function rtExport(){const d=rtState?.daily;if(!d)return;const cell=v=>'"'+String(typeof v==='string'&&/^[=+@-]/.test(v)?"'"+v:v??'').replaceAll('"','""')+'"';const lines=[['batch','case_index','identity','summary_sha256','sql_sha256','registered_status','acceptance_note','system','frequency','aggregation','source_units','display_units','month_day','sql_year','time_index','interval_minutes','heating_kWh','cooling_kWh','total_kWh'],...d.rows.map(r=>[d.batch,d.index,d.identity,d.summary_sha256,d.sql_sha256,d.registered_status,d.acceptance_note,/^[=+@-]/.test(d.system)?"'"+d.system:d.system,d.frequency,d.aggregation,d.source_units,d.units,r.date,r.time.Year,r.time.TimeIndex,r.time.Interval,r.heating_kWh,r.cooling_kWh,r.total_kWh])];const url=URL.createObjectURL(new Blob(['\uFEFF'+lines.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=`daily-loads-${d.index+1}-${d.start}-${d.end}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+function rtExport(){
+ const d=rtState?.daily;
+ if(!d)return;
+ const src=d.daily_source,derived=src?.kind==='derived';
+ const headings=['batch','case_index','identity','summary_sha256','sql_sha256','registered_status','acceptance_note',
+  'system','frequency','aggregation','source_units','display_units','month_day','sql_year','time_index','interval_minutes',
+  'heating_kWh','cooling_kWh','total_kWh','selected','city','scope','source_kind','source_frequency','source_minutes',
+  'source_intervals_per_day','system_count','source_warning','model_sha256','source_dictionary_ids','selected_batch','selected_case_index'];
+ const rows=d.rows.map((r,i)=>[d.batch,d.index,d.identity,d.summary_sha256,d.sql_sha256,d.registered_status,d.acceptance_note,
+  d.system,d.frequency,d.aggregation,d.source_units,d.units,r.date,derived?'':r.time.Year,derived?'':r.time.TimeIndex,r.time.Interval,
+  r.heating_kWh,r.cooling_kWh,r.total_kWh,Number(i===rtState.dayIndex),d.city,d.scope,src?.kind||'native',
+  src?.source_frequency||d.frequency,src?.step_minutes??1440,src?.intervals_per_day??1,d.system_count,src?.warning||'',
+  src?.model_sha256||rtState.inventory.model_sha256||'',src?.dictionary_ids?.join(' ')||'',rtState.selectedBatch,rtState.selectedIndex]);
+ downloadResultCsv(`daily-loads-${d.index+1}-${d.start}-${d.end}.csv`,[headings,...rows]);
+}
 
 const rtPriorView=resultViewContent;
 resultViewContent=function(v){

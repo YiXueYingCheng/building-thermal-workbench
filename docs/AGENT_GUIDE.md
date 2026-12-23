@@ -98,3 +98,13 @@ controlled 是温控需求，其他模式从来源的 modes 读取。先看 bloc
 遇到新版本返回的未知错误码时，保留原响应，先核对实际状态。
 
 **提交回执与启动状态分开读取。** 唤醒后台的 200 响应可在顶层返回启动状态；提交批次的 201 响应将它放在 startup 中。 已获授权调用 `POST /api/execution/submit` 后，201 的 id 是已登记的批次。即使 startup.ready 为 false，也请保留这个 id。预览服务会给出 startup.error_code=execution_disabled；计算后台暂未就绪会给出 startup_unavailable。用 `GET /api/execution` 查阅队列。后者可在核对后通过已授权的 `POST /api/execution/wake` 重试后台启动。两种情况都沿用已登记的批次。reused_submission=true 表示找到此前的提交；此时可能没有 startup 字段，可从队列查询实际状态。
+
+### 确认前核对结果来源与启动余量
+
+重新读取同一份预算时，先按算例序号查看 `cases[].reuse_source`。只查原件可直接按来源批次、算例序号和 `result_sha256` 打开原结果。复用附说明采用的结果时，保留原签收用途。已保留的全量试跑只用于原批次已核实的观测，不能代替独立重跑。
+
+用户确认登记后，向 `POST /api/execution/submit` 提交同一份 `review_id`、`plan_sha256` 与预算的 `storage.destination`。要绑定核验过的结果，另传 `reuse_sources`，按冻结算例顺序逐项原样复制 `reuse_source`，需算项填 `null`。原件或签收依据不一致时重新读取，给用户看变化，不可清空来源改投实算。未传该字段的旧客户端沿用普通入队路径，派发前会另行核对。
+
+- `storage.reference_only` 为真时，确认仅登记引用。新建回执中的 `referenced` 是已复用数，`pending` 是待算数。全部复用时无需唤醒后台。同一预算重复提交仍按原批次查询。
+- `storage.startup.checks` 逐盘给出下一项的余量和缺口，含本端在算任务的增长留量。同盘合并，用户预留只扣一次。普通批次可以排队等待。全量记录还要满足 `storage.variables.preflight` 的单项要求。
+- 余量是读取时的快照。实际启动会复查磁盘、内存和并发等条件。不要仅凭预算推断已经开算。

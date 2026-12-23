@@ -187,7 +187,7 @@ class AgentContractTests(unittest.TestCase):
     def assert_registered_once(self, workers, code):
         self.start(workers)
         request = dict(review_id='fixture-review', plan_sha256='fixture-hash')
-        plan = {'cases': [dict(index=0, identity='fixture', mode='controlled')]}
+        plan = {'case_count': 1, 'cases': [dict(index=0, identity='fixture', mode='controlled')]}
         with patch('execution_queue.load_review', return_value=plan), patch('server.ensure_worker',
                    return_value={'ready': False, 'error': '后台未就绪'}) as worker:
             status, first = self.call('execution/submit', request)

@@ -8,10 +8,11 @@ from pathlib import Path
 import subprocess
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from collections import defaultdict
 from foundation import ROOT,owned,sha,now,write_json,read_json
 import output_storage
-from execution_queue import Queue
+from execution_queue import Queue, CACHE_ERRORS, CacheMiss
 from execution_inputs import load_review,execution_revision
 from execution_results import verify
 import resources
@@ -138,6 +139,41 @@ def complete_attempt(q,r,rc):
         fail_attempt(q,job,'completion',error)
 
 
+class ReuseScan:
+    """One reader per worker. A large result must not stall monitoring or take an engine slot."""
+    def __init__(self,q):
+        self.q=q
+        self.pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='reuse')
+        self.future=None
+        self.misses={}
+
+    def poll(self):
+        if self.future and self.future.done():
+            try:
+                self.future.result()
+            except CacheMiss as miss:
+                miss.__traceback__=miss.__cause__=miss.__context__=None
+                self.misses[self.key]=(time.monotonic()+30,miss)
+            except CACHE_ERRORS:
+                # Superseded while verifying. Never treat a pause, cancellation
+                # or changed binding as permission to launch a new engine.
+                pass
+            finally:self.future=None
+        matches=self.q.matching_pending()
+        self.misses={key:(until,miss) for key,(until,miss) in self.misses.items()
+                     if until>time.monotonic() and key in matches and not miss.changed()}
+        if not self.future:
+            self.key=next((m for m in matches if m not in self.misses),None)
+            if self.key:self.future=self.pool.submit(self.q.reuse_pending,self.key)
+        candidate=self.q.next_pending()
+        if candidate and candidate['match'] in self.misses:
+            candidate['miss']=self.misses[candidate['match']][1]
+        checking=bool(candidate and not candidate['independent'] and candidate['match'] and 'miss' not in candidate)
+        return (None if checking else candidate),checking
+
+    def close(self):
+        self.pool.shutdown(wait=True,cancel_futures=True)
+
 def run(root,idle_exit=False):
     q=Queue(root);lock=(q.folder/'worker.lock').open('a+b')
     # Do not read a byte another worker may have locked on Windows.
@@ -148,6 +184,7 @@ def run(root,idle_exit=False):
         lock.close()
         raise OSError('无法取得后台独占锁：可能已有后台运行或文件权限受限。不会删除锁文件。原始错误：'+str(error)) from error
     active={};group=None;shared=None;last_status=0;history_status=[0.]
+    reuse=ReuseScan(q)
     def history_progress(completed,total):
         if time.monotonic()-history_status[0]<2:return
         policy=q.policy()
@@ -195,9 +232,9 @@ def run(root,idle_exit=False):
                         break
             policy=q.policy();machine=None;reason=None;foreign=[];budget=None;estimate=.75
             try:
+                candidate,checking=reuse.poll()
                 machine=resources.snapshot(root);local_pids={r['proc'].pid for r in active.values()}
                 foreign=sorted(set(engine_pids())-local_pids)
-                candidate=q.next_pending()
                 location=shared_dispatch.directory(root)
                 if location!=(shared.folder if shared else None):
                     if active:
@@ -225,20 +262,16 @@ def run(root,idle_exit=False):
                         for key in ('reserved_gib','reserved_commit_gib'):
                             resource_estimate[key]=max(resource_estimate.get(key) or 0,minimum)
                     estimate=resource_estimate['reserved_gib']
-                    budget=resources.dispatch_budget(policy,machine,[r['memory'] for r in active.values()],estimate,
+                    disk_budget=output_storage.dispatch_capacity(root,candidate['batch'],policy,list(active.values()),profile=profile)
+                    budget=resources.dispatch_budget(policy,machine,[r['memory'] for r in active.values()],estimate,storage=disk_budget,
                         per_job_commit_gib=resource_estimate.get('reserved_commit_gib'),exclusive=candidate.get('exclusive',False))
                     budget.update(completed_samples=resource_estimate['configuration_samples'],family_samples=resource_estimate['family_samples'],basis=resource_estimate['basis'],observed_family_peak_gib=resource_estimate['observed_family_peak_gib'])
                     budget.update({k:resource_estimate.get(k) for k in ('reference_peak_gib','reference_commit_gib','used_samples','legacy_peak','reserved_commit_gib','budget_note')})
                     budget.update(batch=candidate['batch'],index=candidate['idx'])
-                    disk_budget=output_storage.dispatch_capacity(root,candidate['batch'],policy,list(active.values()))
-                    if profile or any(r['job']['case'].get('variable_profile') for r in active.values()):
-                        from variable_outputs import dispatch_disk
-                        disk_budget=dispatch_disk(root,disk_budget,profile,list(active.values()),policy)
                     if profile and not budget['reason'] and (machine['available_gib']<budget['required_available_gib']
                             or machine['commit_available_gib']<budget['required_commit_gib']):
                         budget.update(reason='等待全量记录所需内存和提交额度',allowed=False)
                     budget['storage']=disk_budget
-                    if budget['reason'] is None and disk_budget['reason']:budget.update(reason=disk_budget['reason'],allowed=False)
                     settling=startup_wait_seconds([dict(started_seconds=r['started'],unseen_configuration=r['resource_estimate']['unseen_configuration']) for r in active.values()],time.monotonic())
                     budget['startup_wait_seconds']=settling
                     reason='检测到其他 EnergyPlus 计算，等待其完成' if foreign and not shared else budget['reason']
@@ -247,6 +280,7 @@ def run(root,idle_exit=False):
                         token,reason,foreign=shared.acquire(candidate['exclusive'],engine_pids,local_pids,budget,disk_budget,policy,
                             unseen=resource_estimate['unseen_configuration'])
                     if reason is not None:budget.update(allowed=False,reason=reason)
+                elif checking:reason='正在核对可复用的原件，不占新计算名额'
                 elif not candidate and active:reason='当前算例继续运行，没有可派发的排队项'
                 elif not candidate:
                     with q.db() as c:waiting=c.execute("SELECT COUNT(*) FROM jobs WHERE status IN ('pending','interrupted')").fetchone()[0]
@@ -272,32 +306,29 @@ def run(root,idle_exit=False):
                             folder=output_storage.attempt_folder(root,job['attempt'])
                             folder.mkdir(parents=True,exist_ok=False)
                             if len(str(folder))+35>=260:raise ValueError('工作区路径过长，请将工作区放在更短的目录后运行。')
-                            cached=q.cached(job['identity'])
-                            if cached:q.finish(job,'reused',cached)
-                            else:
-                                c=job['case'];source=owned(q.folder/'reviews'/plan['id']/c['model_file'],root)
-                                (folder/'model.epJSON').write_bytes(source.read_bytes())
-                                if sha(folder/'model.epJSON')!=c['model_sha256']:
-                                    raise CaseInputError('输入需核查：准备启动时模型内容发生变化。')
-                                (folder/'run').mkdir()
-                                if c.get('warmup_observer'):
-                                    from execution_inputs import stage_observer
-                                    stage_observer(folder,plan['code_hashes'],frozen_folder=q.folder/'reviews'/plan['id'])
-                                log=(folder/'engine.log').open('ab')
-                                try:
-                                    flags=subprocess.CREATE_NO_WINDOW | (subprocess.BELOW_NORMAL_PRIORITY_CLASS if policy['priority']=='below_normal' else subprocess.NORMAL_PRIORITY_CLASS)
-                                    proc=subprocess.Popen([plan['engine'],'-w',c['weather'],'-d','run','model.epJSON'],cwd=folder,
-                                        stdout=log,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,creationflags=flags,env=dict(os.environ,OMP_NUM_THREADS='1'))
-                                    group.add(proc)
-                                except Exception:log.close();raise
-                                active[job['attempt']]=dict(proc=proc,log=log,folder=folder,job=job,started=time.monotonic(),memory={'working_gib':0,'commit_gib':0,'reserved_gib':estimate},peak=0,policy=policy,resource_estimate=resource_estimate,cpu=cpu_budget.ProcessSamples())
-                                if profile:
-                                    active[job['attempt']].update(month_limits=month_limits(profile),
-                                        result_volume=disk_budget['destination']['volume'])
-                                if token:
-                                    active[job['attempt']]['shared_token']=token
-                                    shared.bind(token,proc.pid)
-                                q.set_pid(job,proc.pid);output_storage.write_run(folder/'launch.json',dict(pid=proc.pid,started=now(),batch=job['batch'],case=c,resources=policy,resource_estimate=resource_estimate,execution_revision=execution_revision(plan['code_hashes'],root)),root)
+                            c=job['case'];source=owned(q.folder/'reviews'/plan['id']/c['model_file'],root)
+                            (folder/'model.epJSON').write_bytes(source.read_bytes())
+                            if sha(folder/'model.epJSON')!=c['model_sha256']:
+                                raise CaseInputError('输入需核查：准备启动时模型内容发生变化。')
+                            (folder/'run').mkdir()
+                            if c.get('warmup_observer'):
+                                from execution_inputs import stage_observer
+                                stage_observer(folder,plan['code_hashes'],frozen_folder=q.folder/'reviews'/plan['id'])
+                            log=(folder/'engine.log').open('ab')
+                            try:
+                                flags=subprocess.CREATE_NO_WINDOW | (subprocess.BELOW_NORMAL_PRIORITY_CLASS if policy['priority']=='below_normal' else subprocess.NORMAL_PRIORITY_CLASS)
+                                proc=subprocess.Popen([plan['engine'],'-w',c['weather'],'-d','run','model.epJSON'],cwd=folder,
+                                    stdout=log,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,creationflags=flags,env=dict(os.environ,OMP_NUM_THREADS='1'))
+                                group.add(proc)
+                            except Exception:log.close();raise
+                            active[job['attempt']]=dict(proc=proc,log=log,folder=folder,job=job,started=time.monotonic(),memory={'working_gib':0,'commit_gib':0,'reserved_gib':estimate},peak=0,policy=policy,resource_estimate=resource_estimate,cpu=cpu_budget.ProcessSamples())
+                            active[job['attempt']]['result_volume']=disk_budget.get('destination',{}).get('volume')
+                            if profile:
+                                active[job['attempt']]['month_limits']=month_limits(profile)
+                            if token:
+                                active[job['attempt']]['shared_token']=token
+                                shared.bind(token,proc.pid)
+                            q.set_pid(job,proc.pid);output_storage.write_run(folder/'launch.json',dict(pid=proc.pid,started=now(),batch=job['batch'],case=c,resources=policy,resource_estimate=resource_estimate,execution_revision=execution_revision(plan['code_hashes'],root)),root)
                         except Exception as error:
                             run=active.pop(job['attempt'],None)
                             if run:
@@ -320,6 +351,7 @@ def run(root,idle_exit=False):
                     any(j['status']=='pending' and j.get('manual_start') for j in b.get('jobs',[]))) for b in q.state()['batches']):break
             time.sleep(1)
     finally:
+        reuse.close()
         if group is not None:group.close()
         for r in active.values():
             r['proc'].wait(timeout=30);r['log'].close()

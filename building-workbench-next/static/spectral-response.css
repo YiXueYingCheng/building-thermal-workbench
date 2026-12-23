@@ -10,9 +10,15 @@
 .spectral-time output{font-weight:650;margin-left:.6rem}
 .spectral-time input{display:block;width:100%;accent-color:#216452}
 .spectral-time-head{display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap}
+.response-source{margin:.45rem 0;overflow-wrap:anywhere;color:var(--muted,#465b54);font-size:.94rem}
+.response-source summary{cursor:pointer;line-height:1.55}
+.response-source.response-limited{padding:.5rem .75rem;border-left:3px solid #bc944d;background:#faf3e5;color:#765526}
+.response-source summary span{display:block;margin-left:1.1em}
+.response-source dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.3rem .75rem;margin:.5rem 0;color:var(--text,#204c46)}
+.response-source dd{margin:0;white-space:pre-wrap;user-select:text}
 .spectral-question{width:min(46rem,94vw);max-height:90vh;padding:0}
 .spectral-question-body{display:grid;gap:.85rem;padding:1rem 1.25rem}
-.spectral-question-body label{display:grid;gap:.35rem}
+.spectral-question-body label{display:grid;min-width:0;gap:.35rem}
 .spectral-question-body textarea{box-sizing:border-box;width:100%;resize:vertical;font:inherit;line-height:1.45}
 .spectral-time{position:sticky;top:0;z-index:1;background:var(--panel,#fff);padding:.25rem 0}
 [data-spectral-location]{color:#405d55;font-size:.94rem}
@@ -94,6 +100,9 @@
 [data-observation-coverage] tbody tr+tr{border-top:1px solid #e0e8e3}
 [data-observation-coverage] tr>:not(:first-child){border-left:1px solid #e5ece7}
 .coverage-value{display:block;font-weight:650}
+.wall-frequency-note{display:flex;flex-wrap:wrap;gap:.45rem .9rem;justify-content:space-between;align-items:center;padding:.6rem .85rem;margin:.55rem 0;background:#eef5f1;color:#295542;border-radius:.5rem}
+.wall-frequency-note span{flex:1 1 18rem}
+#spectral-response .spectral-controls label:has([data-observed-field]){white-space:normal;overflow-wrap:anywhere}
 .coverage-detail{color:#16604a}
 .coverage-aggregate{color:#765322}
 .coverage-empty,[data-observation-coverage] td small{color:#617169}

@@ -260,7 +260,7 @@ class ControlPanelTests(unittest.TestCase):
         obs = panel.observations
         manager = obs.preparations[0][0]
         q = panel.queue
-        plan = dict(cases=[dict(mode='control',city='北京')],record_name='北京 W00')
+        plan = dict(case_count=1,cases=[dict(index=0,identity='test',mode='controlled',city='北京')],record_name='北京 W00')
         with q.db() as db:
             db.execute('INSERT INTO batches VALUES (?,?,?,?,?,?)',('b','r',json.dumps(plan),'h','run',now()))
             db.execute("INSERT INTO jobs(batch,idx,status,identity,updated) VALUES ('b',0,'pending','test',?)",(now(),))

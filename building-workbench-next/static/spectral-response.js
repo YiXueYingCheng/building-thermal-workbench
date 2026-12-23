@@ -51,8 +51,8 @@ async function openSpectral(refs,general=false,role=''){
       (general?meta.frequencies.includes(scope.frequency):scope.frequency===v.frequency)){
      v.wall=scope.wall;v.date=scope.date;v.frequency=scope.frequency;
    }
-   dialog.querySelector('[data-spectral-context]').textContent=(role?'仅'+role+'有此类逐墙材料响应 · ':'')+meta.sides.map(s=>s.name+(s.status==='review'?'（待复核）':'')).join('　／　');
-   body.innerHTML=(general&&!meta.frequencies.length?'<p>这份结果没有保存表面或热区的逐时、逐步测点数据。选择表面可查看各项实际登记的频率。</p>':'')+'<div class="spectral-controls"><label>'+(general?'观测表面':'墙面')+' <select data-spectral-wall>'+spectralSurfaceOptions(meta,v.wall)+'</select></label><strong data-spectral-location></strong><button data-spectral-floor>从平面图选墙</button>'+
+   dialog.querySelector('[data-spectral-context]').textContent=(role?'仅'+role+'有此类逐墙材料响应 · ':'')+meta.sides.map(s=>s.name).join('　／　');
+   body.innerHTML=responseProvenance(meta.sides)+(general&&!meta.frequencies.length?'<p>这份结果没有保存表面或热区的逐时、逐步测点数据。选择表面可查看各项实际登记的频率。</p>':'')+'<div class="spectral-controls"><label>'+(general?'观测表面':'墙面')+' <select data-spectral-wall>'+spectralSurfaceOptions(meta,v.wall)+'</select></label><strong data-spectral-location></strong><button data-spectral-floor>从平面图选墙</button>'+
      '<label>时段 <select data-spectral-date>'+options(ranges,v.date)+'</select></label><span>'+esc(meta.city)+'</span>'+
      (general?(meta.frequencies.length?'<label>已存频率 <select data-observed-frequency>'+options(meta.frequencies.map(f=>[f,f==='Hourly'?'逐时':'每 '+meta.step_minutes+' 分钟']),v.frequency)+'</select></label>':''):'<span>每 '+meta.step_minutes+' 分钟</span>')+'</div><div data-spectral-detail></div>';
    if(meta.bookmark_issue){
@@ -189,6 +189,36 @@ async function showRoomControls(v,box){
    slot.querySelector('button').onclick=()=>showRoomControls(v,box);
  }finally{if(v.roomPending===wallData)v.roomPending=null;}
 }
+function wallOtherFrequency(v){
+ return v.frequency==='Hourly'?'Zone Timestep':'Hourly';
+}
+function wallOtherLabel(v){
+ return wallOtherFrequency(v)==='Hourly'?'逐时':'每 '+v.meta.step_minutes+' 分钟';
+}
+function wallFieldState(v,field){
+ const sides=v.data.sides;
+ const absent=sides.filter(s=>!s.values[field]);
+ if(!absent.length)return '';
+ const label=absent.length===1&&sides.length===2?(absent[0]===sides[0]?'基准侧':'研究侧'):'';
+ const labels=absent.map(s=>{
+   const f=s.saved_frequencies[field];
+   if(f===null)return '房间待核实';
+   if(!f?.length)return '未记录';
+   if(f.includes(wallOtherFrequency(v)))return '有'+wallOtherLabel(v)+'记录';
+   return f.every(k=>['Daily','Monthly','Run Period'].includes(k))?'仅有汇总':'见保存明细';
+ });
+ return '（'+label+[...new Set(labels)].join(' / ')+'）';
+}
+function wallFrequencyHint(v){
+ const other=wallOtherFrequency(v);
+ if(!v.meta.frequencies?.includes(other))return '';
+ const fields=Object.keys(wallMetrics).filter(field=>v.data.sides.some(s=>
+   !s.values[field]&&s.saved_frequencies[field]?.includes(other)));
+ if(!fields.length)return '';
+ return '<div class="wall-frequency-note"><span>'+esc(fields.map(f=>wallMetrics[f]).join('、'))+
+  '另有'+esc(wallOtherLabel(v))+'记录。切换后只显示所选频率。</span>'+
+  '<button type="button" data-use-frequency="'+other+'">查看'+esc(wallOtherLabel(v))+'记录</button></div>';
+}
 function wallOutputCoverage(v,hasCurves){
  const sides=v.data.sides,step=v.meta.step_minutes;
  const labels={'Zone Timestep':'每 '+step+' 分钟',Hourly:'逐时',Daily:'逐日',Monthly:'逐月','Run Period':'时段汇总'};
@@ -207,11 +237,9 @@ function wallOutputCoverage(v,hasCurves){
    });
    return '<tr><th scope="row">'+esc(name)+'</th>'+columns.join('')+'</tr>';
  }).join('');
- const needsStep=sides.some(s=>Object.values(s.saved_frequencies).some(f=>f && !f.includes('Zone Timestep') && !(step===60&&f.includes('Hourly'))));
  return '<details data-observation-coverage'+((v.showCoverage??!hasCurves)?' open':'')+'><summary>测点保存明细<span class="coverage-wall">'+esc(v.wall)+'</span></summary>'+
    '<table aria-label="'+esc(v.wall)+' 的测点保存频率"><thead><tr><th scope="col">观测量</th>'+sides.map((s,i)=>'<th scope="col">'+sideName(i)+'</th>').join('')+'</tr></thead><tbody>'+cells+'</tbody></table>'+
-   '<div class="coverage-foot"><p>本次每 '+step+' 分钟求解一次。已保存的逐步数据可直接导出，汇总值无法还原逐步曲线。</p>'+
-   (needsStep?'<p><strong>需要补齐曲线？</strong> 在缺项一侧的「计算安排 → 外墙、屋面与材料层测点」选择表面和观测量，按求解步保存并补算。</p>':'')+'</div></details>';
+   '<div class="coverage-foot"><p>本次每 '+step+' 分钟求解一次。可切换实际保存的频率，逐时均值和汇总值无法还原更细的曲线。</p></div></details>';
 }
 function spectralInterval(data,index){
  const minute=index*data.step_minutes,day=data.dates[Math.floor(minute/1440)],start=minute%1440;
@@ -229,7 +257,7 @@ function spectralQuestion(v){
  const value=(n,unit)=>Number.isFinite(n)?n.toFixed(2)+' '+unit:'缺少读数';
  data.sides.forEach((s,i)=>{
    const role=data.sides.length===2?(i?'研究侧':'基准侧'):(v.role||'本批次');
-   text.push('',role+' · '+s.name+(s.status==='review'?'（待复核）':'')+' · '+roomLabel(s.room));
+   text.push('',role+' · '+s.name+' · '+roomLabel(s.room),responseOrigin(s).notice);
    const fields=v.general?v.fields:['cover','surface','sky','inward'];
    const names=v.general?wallMetrics:{
      cover:'PE 覆盖层温度',surface:s.variant==='covered'?'下层发射层温度':'外露表面温度',
@@ -258,28 +286,16 @@ function spectralQuestion(v){
    }
  }
  text.push('','计算结果来源');
- for(const s of data.sides)text.push(s.name+' · '+s.batch+' · 算例索引 '+s.index);
+ data.sides.forEach((s,i)=>text.push((data.sides.length===1?'':i?'研究侧 · ':'基准侧 · ')+s.name,responseQuestionSource(s)));
  return text.join('\n');
 }
+function spectralSourceCurrent(v,data){
+ return api(spectralEndpoint,{results:v.refs,general:v.general,known:data.view_token})
+   .then(r=>r.unchanged&&v.data===data&&v===spectralView);
+}
 function openSpectralQuestion(v){
- const dialog=document.createElement('dialog');
- dialog.className='spectral-question';dialog.setAttribute('aria-labelledby','spectral-question-title');
- dialog.innerHTML='<header class="viewer-head"><h2 id="spectral-question-title">带着这张图问 AI</h2><button type="button" data-back>返回曲线</button></header>'+
-   '<div class="spectral-question-body"><label>当前读数与来源<textarea readonly rows="13"></textarea></label>'+
-   '<label>你想问什么？<textarea data-question rows="2" placeholder="例如：为什么这面墙夜间的热流会改变方向？"></textarea></label>'+
-   '<div class="actions"><button type="button" class="primary" data-copy>复制提问资料</button><span role="status"></span></div></div>';
- const readings=dialog.querySelector('[readonly]'),question=dialog.querySelector('[data-question]'),status=dialog.querySelector('[role=status]');
- const snapshot=spectralQuestion(v);
- readings.value=snapshot;
- dialog.querySelector('[data-copy]').onclick=async()=>{
-   const note=question.value.trim(),content=note?snapshot+'\n\n我的问题\n'+note:snapshot;
-   try{await navigator.clipboard.writeText(content);status.textContent='已复制，可以粘贴给 AI。';}
-   catch{readings.value=content;readings.focus();readings.select();status.textContent='请按 Ctrl+C 或使用系统复制。';}
- };
- question.oninput=()=>{readings.value=snapshot;status.textContent='';};
- dialog.querySelector('[data-back]').onclick=()=>dialog.close();
- dialog.addEventListener('close',()=>dialog.remove(),{once:true});
- document.body.append(dialog);dialog.showModal();question.focus();
+ const data=v.data;
+ openResponseQuestion(spectralQuestion(v),()=>spectralSourceCurrent(v,data),'例如：为什么这面墙夜间的热流会改变方向？');
 }
 function drawSpectral(v,box){
  const data=v.data;
@@ -290,8 +306,8 @@ function drawSpectral(v,box){
  const opts=v.general?'<div class="spectral-controls">'+Object.entries(wallMetrics).map(([f,label])=>{
    const n=data.sides.filter(s=>s.values[f]).length;
    return '<label><input type="checkbox" data-observed-field="'+f+'"'+(n&&v.fields.includes(f)?' checked':'')+(n?'':' disabled')+'> '+label+
-     (n===0?'（未保存）':n!==data.sides.length?'（仅'+(data.sides[0].values[f]?'基准':'研究')+'侧）':'')+'</label>';
- }).join('')+'</div>':'';
+     esc(wallFieldState(v,f))+'</label>';
+ }).join('')+'</div>'+wallFrequencyHint(v):'';
  const missing=v.general&&data.sides.length===2?data.sides.flatMap((s,i)=>Object.keys(s.values).length?[]:[(i?'研究侧':'基准侧')+'在当前保存频率下缺少所选表面和所属热区的测点记录。']).join(''):'';
  const hasCurves=data.sides.some(s=>Object.keys(s.values).length);
  box.innerHTML=(missing?'<p data-observation-gap>'+esc(missing)+'</p>':'')+(v.general?wallOutputCoverage(v,hasCurves)+'<div data-switch-host></div>':'')+opts+(v.general&&!hasCurves?'':'<div class="spectral-time"><div class="spectral-time-head"><label for="spectral-time-slider">查看时刻 <output data-spectral-clock></output></label>'+(v.lines.some(lines=>lines.length)?'<button type="button" data-spectral-question>带着这张图问 AI</button>':'')+'</div><input id="spectral-time-slider" aria-label="联动时间游标" data-spectral-slider type="range" min="0" max="'+(data.points-1)+'" step="1"></div>'+
@@ -300,9 +316,16 @@ function drawSpectral(v,box){
       '<div><dt><i class="'+line.style+'"></i>'+esc(line.label)+'</dt><dd><b data-sp-value="'+i+'-'+j+'"></b></dd></div>').join('')+
       (panel.fields.includes('inward')&&data.sides.length===2&&data.sides.every(s=>s.values.inward)?'<div><dt>差值（基准 − 研究）</dt><dd><b data-inward-difference></b></dd></div>':'')+
       '</dl>'+spectralGraph(v.lines[i],data,panel)+'</section>').join('')+
-   (!v.lines.some(ls=>ls.length)?'<p>没有可绘制的已选量。可更换表面、切换已存频率，或在下次计算前增设测点。</p>':'')+
+   (!v.lines.some(ls=>ls.length)?'<p>当前没有可绘制的已选量。请勾选指标或切换已存频率。</p>':'')+
    (v.general?'':'<details data-spectral-room'+(v.showRoom?' open':'')+'><summary>查看房间温控</summary><div data-room-content></div></details>')+responseExportBar(data.step_minutes,v.exportStep));
  const coverage=box.querySelector('[data-observation-coverage]');
+ const other=box.querySelector('[data-use-frequency]');
+ if(other)other.onclick=()=>{
+   const select=spectralDialog().querySelector('[data-observed-frequency]');
+   if(!select||v!==spectralView||v.data!==data)return;
+   select.value=other.dataset.useFrequency;
+   select.dispatchEvent(new Event('change',{bubbles:true}));
+ };
  const ask=box.querySelector('[data-spectral-question]');
  if(ask){
    ask.insertAdjacentHTML('beforebegin',responseTrackingControl());
@@ -345,7 +368,7 @@ function drawSpectral(v,box){
    const step=Number(box.querySelector('[data-response-step]').value);
    const room=details?.open?v.roomData:null;
    if(details?.open && !room)return;
-   void verifiedResponseDownload(e.currentTarget,async()=>(await api(spectralEndpoint,{results:v.refs,general:v.general,known:v.token})).unchanged && v.data===data && !!room===!!details?.open,
+   void verifiedResponseDownload(e.currentTarget,async()=>await spectralSourceCurrent(v,data) && !!room===!!details?.open,
      ()=>exportSpectral(data,step,room,btn.dataset.responseFile,v.general?v.fields:null));
  });
  v.tracking=null;
@@ -398,7 +421,7 @@ function exportSpectral(data,step,room=null,format='full',selected=null){
    rows.push([data.city,data.wall,data.dates[Math.floor(i*native/1440)],responseClock(m),responseClock(m+step),
      native,step,count,...series.map(s=>responseMean(s[1],i,count)),...roomCells,...sourceValues]);
  }
- return responseFile(format,[data.city,data.wall,data.dates[0],data.dates.at(-1),step+'min',room?'墙面与房间响应':selected?'表面测点':'逐墙响应'].join('_'),rows,cols,[2,3,4],sources);
+ return responseFile(format,[data.city,data.wall,data.dates[0],data.dates.at(-1),step+'min',room?'墙面与房间响应':selected?'表面测点':'逐墙响应'].join('_'),rows,cols,[2,3,4],sources,data.sides);
 }
 function moveSpectral(v,index){
  if(!v?.data)return;

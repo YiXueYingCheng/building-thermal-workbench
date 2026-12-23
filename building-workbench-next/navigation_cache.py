@@ -43,6 +43,28 @@ def activity_watch(root):
     for pattern in ('data/model-inputs/inputs_*/record.json','data/model-inputs/inputs_*/manifest.json','data/execution/reviews/review_*/plan.json','data/execution/reviews/review_*/record.json'):
         paths.extend(root.glob(pattern))
     return paths
+def reference_labels(db,jobs,batches):
+    """Link the recorded source, without treating a navigation label as a new approval."""
+    reused={(j['batch'],j['attempt']):j for j in jobs if j['status']=='reused'}
+    if not reused or not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").fetchone():return
+    originals={(j['batch'],j['idx']):j for j in jobs if j['status']=='passed'}
+    plans={b['id']:b['checksum'] for b in batches}
+    for batch,details in db.execute("SELECT batch,details FROM events WHERE action='reused'"):
+        try:
+            event=json.loads(details)
+            job=reused.get((batch,event['attempt']))
+            src=event.get('source')
+            if not src or not job or event['index']!=job['idx']:continue
+            parent=originals.get((src['batch'],src['index']))
+            if (not parent or plans.get(src['batch'])!=src['plan_sha256'] or parent['attempt']!=src['attempt']
+                    or src['result_sha256']!=job['result_sha256']
+                    or any(job[k]!=parent[k] for k in ('identity','result','result_sha256'))):
+                job['reference_changed']=True
+                continue
+            job['reuse_source']={k:src[k] for k in ('batch','index','result_sha256','display_scope')}
+        except (ValueError,KeyError,TypeError,AttributeError):
+            continue
+
 def live_queue(root, *, with_recalculations=False):
     path=Path(root)/'data/execution/queue.sqlite'
     if not path.exists():return [],[],[]
@@ -53,6 +75,7 @@ def live_queue(root, *, with_recalculations=False):
         if with_recalculations:columns+=',manual_start,identity,result,result_sha256'
         jobs=[dict(r) for r in db.execute('SELECT '+columns+' FROM jobs ORDER BY idx')]
         if with_recalculations:
+            reference_labels(db,jobs,batches)
             from step_followups import verified_links
             followups=verified_links(db,Path(root))
             history=defaultdict(list)
@@ -72,12 +95,16 @@ def live_queue(root, *, with_recalculations=False):
 def queue_identity(rows,storage):return [[{k:v for k,v in b.items() if k!='mode'} for b in rows],storage]
 def refresh_batches(value,rows,jobs):
     from plan_activity import STATUSES
-    modes={b['id']:b['mode'] for b in rows};live={(j['batch'],j['idx']):j for j in jobs};out=copy.deepcopy(value)
+    from execution_queue import queue_case_view
+    modes={b['id']:b['mode'] for b in rows};out=copy.deepcopy(value)
     for b in out['batches']:
         b['mode']=modes[b['id']];current=[j for j in jobs if j['batch']==b['id']]
         b['counts']={s:sum(j['status']==s for j in current) for s in STATUSES}
         if sum(b['counts'].values())!=b['case_count']:raise ValueError('批次状态有变化，请刷新任务摘要。')
-        for j in b.get('jobs',[]):j.update({k:v for k,v in live[(b['id'],j['idx'])].items() if k!='batch'})
+        if '_cases' in b:
+            plan = dict(cases=b.pop('_cases'), case_count=b['case_count'])
+            b['jobs'] = [queue_case_view(plan,j) | {k:v for k,v in j.items() if k not in
+                         ('batch','identity','result','result_sha256')} for j in current]
     return out
 def activity(record,catalog,store,root):
     import plan_activity
@@ -104,12 +131,12 @@ def queue_state(queue,root):
                 saved=db.execute('SELECT plan FROM batches WHERE id=? AND checksum=?',(row['id'],row['checksum'])).fetchone()
                 if saved is None:raise ValueError('批次清单已变化，请刷新任务摘要。')
                 plan=json.loads(saved[0])
-                cases=[dict(idx=i,**{k:case[k] for k in ('city','mode','site_id','period','step_minutes')})
-                       for i,case in enumerate(plan['cases'])]
+                cases=[{k:case.get(k) for k in ('index','identity','city','mode','site_id','period','step_minutes')}
+                       for case in plan['cases']]
                 batches.append(dict(id=row['id'],review=row['review'],created=row['created'],revision=plan['revision'],
                                     record_id=plan.get('record_id'),record_name=plan['record_name'],case_count=plan['case_count'],
                                     output_contract=plan.get('output_contract','monthly_period_v1'),
-                                    jobs=cases))
+                                    _cases=cases))
                 source=plan.get('independent_rerun')
                 if source and source.get('parent'):
                     rerun_parents.add(source['parent'])
@@ -139,7 +166,6 @@ def queue_state(queue,root):
     for job in jobs:
         adoption=label(root,job)
         if adoption:job['calendar_adoption']=adoption
-        for key in ('identity','result','result_sha256'):job.pop(key,None)
     value=refresh_batches(value,rows,jobs)
     from execution_failure_view import explain_old_step_error
     for batch in value['batches']:

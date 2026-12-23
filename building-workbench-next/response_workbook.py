@@ -51,10 +51,26 @@ def workbook(payload):
     table(data, headers, rows)
     table(meta, ['项目','内容'], sources)
     meta.column_dimensions['B'].width = 94
+    for cell in meta['B'][1:]:
+        cell.alignment = Alignment(vertical='center', wrap_text=True)
+        # Excel does not auto-fit long Chinese text reliably in generated sheets.
+        lines = sum(1 + len(line)//40 for line in str(cell.value).split('\n'))
+        meta.row_dimensions[cell.row].height = min(400, 18 * lines + 6)
     view.sheet_view.showGridLines = False
     view['A1'] = '测点响应'
     view['A1'].font = Font(size=19,bold=True,color='204C46')
     view['A2'] = '修改「时序数据」中的数值，对应曲线会随之更新。'
+    notices = payload.get('notices', [])
+    if not isinstance(notices, list) or len(notices)>2:
+        raise ValueError('材料响应来源数量无效。')
+    for i, notice in enumerate(notices, 3):
+        if not isinstance(notice, str):
+            raise ValueError('材料响应核验说明无效。')
+        view.merge_cells(start_row=i, start_column=1, end_row=i, end_column=14)
+        # Keep a short notice above the charts. Full scopes are on the source sheet.
+        write(view, i, [notice if len(notice)<=100 else notice[:96]+'… 详见「测点与来源」'])
+        view.cell(i, 1).alignment = Alignment(vertical='center', wrap_text=True)
+        view.row_dimensions[i].height = 48
     for i, group in enumerate(groups):
         chart = LineChart()
         chart.title = str(group['title'])[:100]
@@ -76,7 +92,7 @@ def workbook(payload):
             curve.graphicalProperties.line.width=21000
             curve.smooth=False
             curve.cat=AxDataSource(strRef=StrRef(f=str(Reference(data,min_col=1,min_row=2,max_row=len(rows)+1))))
-        view.add_chart(chart,'A'+str(4+i*21))
+        view.add_chart(chart,'A'+str(4+len(notices)+i*21))
     stream=BytesIO()
     wb.save(stream)
     return stream.getvalue()

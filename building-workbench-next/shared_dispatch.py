@@ -190,15 +190,37 @@ class Admission:
             target = storage['destination']['path']
             disks = {}
             floor = max([policy['disk_reserve_gib']]+[r['floor_disk'] for r in peers])
-            for path,amount,required in ((self.root,.02,storage['workspace_required_bytes']),
-                                         (target,.1,storage['target_required_bytes'])):
-                key = json.dumps(output_storage.identity(output_storage.volume(path)),sort_keys=True)
+            checks = {}
+            for path,amount,role in ((self.root,output_storage.WORK_START_GIB,'workspace'),
+                                     (target,output_storage.RESULT_START_GIB,'target')):
+                volume = output_storage.volume(path)
+                identity = output_storage.identity(volume)
+                expected = storage.get('workspace_volume') if role=='workspace' else storage['destination'].get('volume')
+                if expected and identity!=expected:
+                    return None,'启动前磁盘身份已变化，请核对原工作盘与结果盘',[]
+                key = json.dumps(identity,sort_keys=True)
                 growth = sum(json.loads(r['disks']).get(key,0) for r in peers)
-                if shutil.disk_usage(path).free < required+(floor-policy['disk_reserve_gib']+growth)*2**30:
-                    return None,'等待共享磁盘满足各端启动预算',[]
-                if extra:
-                    amount=max(amount,extra['workspace_bytes' if path==self.root else 'target_bytes']/2**30)
+                free = shutil.disk_usage(path).free
+                if key in checks:
+                    free = min(free,checks[key]['free_bytes'])
+                if 'target_extra_bytes' in storage:
+                    local=(storage['target_extra_bytes']+storage['workspace_extra_bytes']
+                           if storage['same_volume'] else storage[role+'_extra_bytes'])
+                else:
+                    local = storage[role+'_required_bytes']-policy['disk_reserve_gib']*2**30
+                checks[key] = output_storage.drive_check('both' if key in checks else role,volume['root'],
+                    free,floor*2**30,max(0,local),peers=growth*2**30)
+                if extra:amount=extra[role+'_bytes']/2**30
                 disks[key] = disks.get(key,0)+amount
+            storage['checks']=list(checks.values())
+            storage['reserve_bytes']=floor*2**30
+            for role,check in (('workspace',storage['checks'][0]),('target',storage['checks'][-1])):
+                storage[role+'_free_bytes']=check['free_bytes']
+                storage[role+'_required_bytes']=check['required_bytes']
+            storage['reason']=output_storage.disk_reason(storage['checks'])
+            storage['fits']=not storage['reason']
+            if storage['reason']:
+                return None,'等待共享磁盘 · '+storage['reason'],[]
             token = uuid.uuid4().hex
             db.execute('INSERT INTO leases VALUES(?,?,?,NULL,NULL,?,?,?,?,?,?,?,NULL)',
                        (token,self.pid,self.birth,exclusive,budget['next_job_gib'],budget.get('reserved_commit_gib') or budget['next_job_gib'],

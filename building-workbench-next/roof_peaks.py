@@ -92,7 +92,7 @@ def compare(root, batch, index, sha, start, end, surface=''):
             roofs = {surface:roofs[surface]}
         require(len(roofs)<=64 and len(roofs)*count*1440//step<=80000, '屋面或区间过多，请选单面或缩短时段。')
         lookup = defaultdict(list)
-        for row in rt.dictionary(db):
+        for row in rt.dictionary(db, raw):
             if not row['IsMeter'] and row['ReportingFrequency']=='Zone Timestep':
                 lookup[row['KeyValue'].casefold(),row['Name']].append(row)
         ids, missing = {}, []

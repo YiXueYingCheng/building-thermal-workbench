@@ -228,6 +228,12 @@ def capture(ident=None,root=ROOT,probe=False):
     r=inspect(entry(ident,root),root,probe)
     return dict(id=r['id'],label=r['label'],path=r['path'],marker=r.get('marker'),volume=identity(r['current_volume']))
 
+def reference_destination(root,ident=None):
+    """Keep the registered destination for provenance without touching an unused drive."""
+    item=entry(ident,root)
+    if item['id']=='local':return capture('local',root)
+    return {k:item[k] for k in ('id','label','path','marker','volume')}
+
 def verify(snapshot,root=ROOT,probe=False):
     if not isinstance(snapshot,dict):raise ValueError('缺少保存位置快照，请重新核对预算。')
     item=entry(snapshot.get('id'),root)
@@ -241,18 +247,49 @@ def select(ident,root=ROOT):
         snap=capture(ident,root,True);cfg=config(root);cfg['default']=ident;write_json(Path(root)/'data/output-storage.json',cfg,root)
     return snap
 
+GIB = 2**30
+RESULT_START_GIB = .1
+WORK_START_GIB = .02
+
+def drive_check(role, drive, free, reserve, extra, *, peers=0):
+    """A volume has one floor, even when workspace and results share it."""
+    amounts=(free,reserve,extra,peers)
+    if not all(type(v) in (int,float) and math.isfinite(v) and v>=0 for v in amounts):
+        raise ValueError('磁盘余量或启动预算无效，请重新核对。')
+    required=math.ceil(reserve+extra+peers)
+    return dict(role=role,drive=drive,free_bytes=int(free),reserve_bytes=math.ceil(reserve),
+                extra_bytes=math.ceil(extra),peer_bytes=math.ceil(peers),
+                available_bytes=max(0,int(free-reserve)),required_bytes=required,
+                shortage_bytes=max(0,required-int(free)))
+
+def disk_reason(checks):
+    names={'workspace':'工作盘','target':'结果盘','both':'工作与结果同盘'}
+    def amount(n):
+        if n<1024:return f'{n:,} B'
+        if n<1024**2:return f'{n/1024:,.2f} KiB'
+        return f'{n/1024**2:,.2f} MiB'
+    return '；'.join(f"{names[d['role']]} {d['drive']} 还差 {amount(d['shortage_bytes'])}，"
+                    f"可用 {amount(d['free_bytes'])}，含预留需 {amount(d['required_bytes'])}"
+                    for d in checks if d['shortage_bytes']) or None
+
 def capacity(snapshot,target_extra_bytes,workspace_extra_bytes,reserve_gib,root=ROOT):
     r=verify(snapshot,root);workspace=volume(root);same=identity(workspace)==identity(r['current_volume'])
     for number in (target_extra_bytes,workspace_extra_bytes,reserve_gib):
         if type(number) not in (int,float) or not math.isfinite(number) or number<0:raise ValueError('磁盘预算数值无效。')
-    reserve=reserve_gib*2**30
-    target_required=reserve+target_extra_bytes+(workspace_extra_bytes if same else 0)
-    workspace_required=target_required if same else reserve+workspace_extra_bytes
-    return dict(destination=snapshot,same_volume=same,workspace_path=str(Path(root).resolve()),
-        target_free_bytes=int(r['current_volume']['free_gib']*2**30),workspace_free_bytes=int(workspace['free_gib']*2**30),
-        target_required_bytes=target_required,workspace_required_bytes=workspace_required,
+    reserve=reserve_gib*GIB
+    target=r['current_volume']
+    target_free,work_free=target['free_gib']*GIB,workspace['free_gib']*GIB
+    if same:
+        checks=[drive_check('both',workspace['root'],min(target_free,work_free),reserve,
+                            target_extra_bytes+workspace_extra_bytes)]
+    else:
+        checks=[drive_check('workspace',workspace['root'],work_free,reserve,workspace_extra_bytes),
+                drive_check('target',target['root'],target_free,reserve,target_extra_bytes)]
+    return dict(destination=snapshot,same_volume=same,workspace_path=str(Path(root).resolve()),workspace_volume=identity(workspace),
+        target_free_bytes=checks[-1]['free_bytes'],workspace_free_bytes=checks[0]['free_bytes'],
+        target_required_bytes=checks[-1]['required_bytes'],workspace_required_bytes=checks[0]['required_bytes'],
         target_extra_bytes=target_extra_bytes,workspace_extra_bytes=workspace_extra_bytes,reserve_bytes=reserve,
-        fits=r['current_volume']['free_gib']*2**30>=target_required and workspace['free_gib']*2**30>=workspace_required)
+        checks=checks,fits=not any(d['shortage_bytes'] for d in checks))
 
 def schema(db):
     db.execute('CREATE TABLE IF NOT EXISTS batch_storage(batch TEXT PRIMARY KEY,snapshot TEXT NOT NULL,sha256 TEXT NOT NULL)')
@@ -322,12 +359,37 @@ def write_run(path,value,root=ROOT):
     path=checked_path(path,root)
     write_json(path,value,path.parent)
 
-def dispatch_capacity(root,batch,policy,running):
-    snapshot=batch_destination(root,batch);verify(snapshot,root)
-    active=sum(identity(volume(r['folder']))==snapshot['volume'] for r in running)
-    out=capacity(snapshot,(active+1)*.1*2**30,(len(running)+1)*.02*2**30,policy['disk_reserve_gib'],root)
-    out['reason']=None if out['fits'] else '等待磁盘：结果位置或工作区的剩余空间低于保留线及启动留量'
+def start_capacity(root,snapshot,policy,running=(),*,allowance=None):
+    """Single source for the next launch. Exclude results growing on unrelated volumes."""
+    ordinary=dict(target_bytes=RESULT_START_GIB*GIB,workspace_bytes=WORK_START_GIB*GIB)
+    new=allowance or ordinary
+    work=new['workspace_bytes']
+    target=new['target_bytes']
+    if running:
+        from variable_outputs import profile_allowance
+        work_id=identity(volume(root))
+        for run in running:
+            profile=run['job']['case'].get('variable_profile')
+            usage=profile_allowance(profile) if profile else ordinary
+            work+=usage['workspace_bytes']
+            disk=identity(volume(run['folder']))
+            if run.get('result_volume') and run['result_volume']!=disk:
+                raise ValueError('在算任务的结果盘已变化，请核对原磁盘。')
+            if disk==snapshot['volume']:
+                target+=usage['target_bytes']
+            elif disk==work_id:
+                work+=usage['target_bytes']
+    out=capacity(snapshot,target,work,policy['disk_reserve_gib'],root)
+    out.update(active_jobs=len(running),next_target_bytes=new['target_bytes'],next_workspace_bytes=new['workspace_bytes'])
+    if allowance:
+        out['variable_allowance']=allowance
+    out['reason']=None if out['fits'] else disk_reason(out.get('checks',[])) or '工作盘或结果盘未达到启动所需余量'
     return out
+
+def dispatch_capacity(root,batch,policy,running,*,profile=None):
+    from variable_outputs import profile_allowance
+    return start_capacity(root,batch_destination(root,batch),policy,running,
+                          allowance=profile_allowance(profile) if profile else None)
 
 def bind_attempt(db,batch,attempt,root):
     row=db.execute('SELECT snapshot,sha256 FROM batch_storage WHERE batch=?',(batch,)).fetchone()

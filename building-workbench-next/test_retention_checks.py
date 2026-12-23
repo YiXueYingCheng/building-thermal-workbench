@@ -193,8 +193,48 @@ class SparseReadTests(unittest.TestCase):
                 self.assertFalse(self.keys)
                 self.db.rollback()
 
+    def test_timestep_single_profile_before_either_code_path(self):
+        from copy import deepcopy
+        from variable_samples import trial_observer
+        contract=read_json(ROOT.parent/'EXECUTOR_COMPATIBILITY.json')
+        for version in ('0.73.14','0.73.18'):
+            old=contract['historical_baselines'][version]
+            self.assertEqual(trial_observer(old['wb_warmup.py'],old),contract['to_code_hashes']['wb_warmup.py'])
+            if version=='0.73.14':
+                with self.assertRaises(ValueError):
+                    trial_observer(old['wb_warmup.py'],dict(old,**{'execution_inputs.py':'0'*64}))
+            a=dict(code_hashes=old,output_contract='timeseries_timestep_v1')
+            cal='2'*64
+            profile=dict(schema=2,calibration=cal,original=dict(step=[['Zone Timestep','A','Z','C','Avg','Zone']]))
+            b=dict(code_hashes=ex.code_hashes(),output_contract=a['output_contract'],case_count=1,
+                   cases=[dict(index=0,variable_profile=profile)],
+                   probe_derivation=dict(source=REF,tier='variables',calibration=cal))
+            self.assertTrue(_compatible_codes(a,b,REF))
+            self.assertFalse(_compatible_codes(a,b,dict(REF,index=4)))
+            for extra in (True,False):
+                bad=deepcopy(b)
+                if extra:
+                    bad['case_count']=2
+                    bad['cases'].append(dict(index=1,variable_profile=profile))
+                    self.assertFalse(_compatible_codes(a,bad,REF))
+                for tier in (None,'selected'):
+                    disguised=deepcopy(bad)
+                    if tier is None:
+                        disguised['probe_derivation'].pop('tier')
+                    else:
+                        disguised['probe_derivation']['tier']=tier
+                    self.assertFalse(_compatible_codes(a,disguised,REF))
+                    disguised['probe_derivation']['calibration']='3'*64
+                    self.assertFalse(_compatible_codes(a,disguised,REF))
+                bad['probe_derivation']['calibration']='3'*64
+                self.assertFalse(_compatible_codes(a,bad,REF))
+
     def test_compatibility_is_exact_directional_and_source_bound(self):
-        edge=read_json(ROOT.parent/'EXECUTOR_COMPATIBILITY.json')['variable_verification_update']
+        contract=read_json(ROOT.parent/'EXECUTOR_COMPATIBILITY.json')
+        edge=contract['dispatch_capacity_update']
+        self.assertEqual(edge['from'],contract['ordinary_timestep_update']['to'])
+        self.assertEqual(contract['ordinary_timestep_update']['from'],contract['variable_timestep_update']['to'])
+        self.assertEqual(contract['variable_timestep_update']['from'],contract['variable_verification_update']['to'])
         old={str(ROOT/k):h for k,h in edge['from'].items()}
         current=ex.code_hashes()
         self.assertEqual(edge['to'],{Path(k).name:h for k,h in current.items()})

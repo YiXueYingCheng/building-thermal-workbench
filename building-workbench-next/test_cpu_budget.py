@@ -102,20 +102,27 @@ class CpuTests(unittest.TestCase):
             q = MagicMock(folder=root)
             q.db.return_value.__enter__.return_value.execute.return_value.fetchone.return_value = None
             q.policy.return_value = policy()
-            q.next_pending.return_value = {'batch':'test', 'idx':0}
+            candidate = dict(batch='test',idx=0,mode='controlled',exclusive=False,match=None,independent=False)
+            q.matching_pending.return_value = []
+            q.next_pending.return_value = candidate
             q.claim.return_value = None  # Assert claim timing without starting a simulation.
             q.state.side_effect = [dict(batches=[dict(mode='run',counts={'pending':1})]), dict(batches=[])]
             history = MagicMock()
             history.estimate.return_value = dict(reserved_gib=.75,configuration_samples=0,family_samples=0,basis='test',observed_family_peak_gib=0)
+            observed=[]
+            def observe(_root):
+                observed.append(q.claim.call_count)
+                return machine(99 if len(observed)==1 else 5)
             with patch.object(worker,'Queue',return_value=q), patch.object(worker,'ProcessGroup'), \
                  patch.object(worker,'ResourceHistory',return_value=history), \
-                 patch.object(worker.resources,'snapshot',side_effect=[machine(99),machine(5)]), \
+                 patch.object(worker.resources,'snapshot',side_effect=observe), \
                  patch.object(worker,'engine_pids',return_value=[]), \
                  patch.object(worker.output_storage,'dispatch_capacity',return_value={'reason':None}), \
                  patch.object(worker,'publish_status'), patch.object(worker.time,'sleep'):
                 worker.run(root,idle_exit=True)
             self.assertEqual(q.next_pending.call_count,2)
-            q.claim.assert_called_once_with(expected={'batch':'test','idx':0})
+            self.assertEqual(observed,[0,0])  # no claim before the second, idle snapshot
+            q.claim.assert_called_once_with(expected=candidate)
 
 
 if __name__ == '__main__':

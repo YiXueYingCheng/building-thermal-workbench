@@ -11,7 +11,7 @@ import coverage_results
 from foundation import ROOT, read_json, sha, digest, owned, loads, now
 from model_adapter import VerifiedReader
 from record_store import Store
-from execution_queue import Queue
+from execution_queue import Queue, completion_verified
 from review_evidence import reviewed
 
 NOTE = '逐地点配对后，按气候类型对有效代表点等权平均；范围为地点最小/最大值，非置信区间。地图将类型均值映射到同类气候区域，不表示逐像元模拟，也不代表全球建筑总量。'
@@ -159,6 +159,11 @@ def execution(record, ident, mode, root, *, weather_paths=None):
         if status in ('passed','reused') and (not r or r['status'] != 'passed'):
             raise ValueError('任务状态与结果核验状态不一致。')
         review = reviewed(r, root) if r else None
+        # Keep a readable historical summary, but do not count it as verified for a new comparison.
+        if status in ('passed','reused') and not completion_verified(r, reviewed_warmup=bool(review)):
+            status = 'review'
+            warning = '计算完成、覆盖或预热依据待核，原件保留，暂不用于比较。'
+            r = dict(r, pending_warnings=[*(r.get('pending_warnings') or []), warning])
         values[sid] = dict(r or {}, status=status, mode=mode, period=c['period'],step_minutes=c['step_minutes'],
             weather_sha256=c['dependencies'][c['weather']],
             evidence=dict(kind='execution',batch_id=ident,index=c['index'],attempt=j['attempt'],identity=c['identity'],

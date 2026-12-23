@@ -37,8 +37,10 @@ class IndependentRerunTests(unittest.TestCase):
         self.assertEqual({one['reused_submission'], two['reused_submission']}, {False, True})
         job = self.q.claim()
         self.assertNotEqual(self.job['attempt'], job['attempt'])
-        self.assertIsNone(self.q.cached(job['identity']))
-        self.assertEqual(Path(self.q.cached(self.job['identity'])), self.result)
+        with self.q.read_db() as db:
+            cached=dict(db.execute('SELECT identity,path FROM cache'))
+        self.assertNotIn(job['identity'],cached)
+        self.assertEqual(Path(cached[self.job['identity']]), self.result)
         self.assertEqual(job['case']['model_sha256'], self.job['case']['model_sha256'])
         self.assertEqual(submit(*args), dict(id=job['batch'], reused_submission=True))
         self.assertIsNone(self.q.claim())

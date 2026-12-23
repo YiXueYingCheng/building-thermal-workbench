@@ -161,24 +161,34 @@ def parse(question):
     check(len(walls) == 1, '一次请指定一个表面编号，例如 S_2052。')
     layers = re.findall(r'第\s*(\d+)\s*层', q)
     check(len(layers) <= 1, '请一次选择一层。')
-    q = re.sub(r'(?:查询?|看)|S_\d+|\d{1,2}(?:月|-)\d{1,2}日?|\d{1,2}:\d{2}|第\s*\d+\s*层|[\s的在,]', '', q, flags=re.I)
+    q = re.sub(r'(?:查询?|看)|S_\d+|\d{1,2}(?:月|-)\d{1,2}日?|\d{1,2}:\d{2}|第\s*\d+\s*层', '', q, flags=re.I)
+    check('节点' not in q or not re.search(r'\d[\s的在,]+\d', q), '一次请指定一个节点编号，或用“节点温度”查同频节点。')
+    q = re.sub(r'[\s的在,]', '', q)
     q = q.replace('内表面导热', '入室热流').replace('热流密度', '热流')
     surface = '屋面' if q.startswith('屋面') else '外墙' if q.startswith(('外墙', '墙')) else None
     q = re.sub(r'^(?:屋面|墙面|外墙|墙)', '', q)
     q = q.replace('室外侧温度', '外表面温度').replace('室内侧温度', '内表面温度')
-    if q in ('两侧温度', '层两侧温度', '材料层温度') or (layers and q == '温度'):
+    number = None
+    node = re.fullmatch(r'(?:原始)?(?:节点([1-9]\d*)?|第([1-9]\d*)个?节点)温度', q)
+    if node:
+        check(not layers, '请分别查询原始节点温度或某层两侧温度。')
+        if node.group(1) or node.group(2):
+            number = int(node.group(1) or node.group(2))
+        field = '节点温度'
+    elif q in ('两侧温度', '层两侧温度', '材料层温度') or (layers and q == '温度'):
         field = '两侧温度'
     elif q in ('温度', '表面温度'):
-        raise Stop('请区分内外侧或材料层。', 'ambiguous', choices=['外表面温度', '内表面温度', '第2层两侧温度'])
+        raise Stop('请指定表面、原始节点或材料层。', 'ambiguous',
+                   choices=['外表面温度', '内表面温度', '节点温度', '第2层两侧温度'])
     elif q in ('热流', '入室热流'):
         field = '入室热流'
     else:
         field = q
-    check(field == '两侧温度' or (not layers and field in FIELDS),
-          '请选择外表面温度、内表面温度、入室热流或第 N 层两侧温度。')
+    check(node or field == '两侧温度' or (not layers and field in FIELDS),
+          '请选择外表面温度、内表面温度、入室热流、节点温度、节点 N 温度或第 N 层两侧温度。')
     return 'case', names, dict(wall=walls[0].upper(), layer=int(layers[0]) if layers else None,
                                requested_minutes=int(steps[0]) if steps else None, kind=surface,
-                               field=field, date=date, minute=minute)
+                               field=field, date=date, minute=minute, node=number)
 
 
 def valid_sha(s):
@@ -190,6 +200,82 @@ def check_read(data, inv):
                                          'period', 'step_minutes', 'city')))
 
 
+def layer_gap(point):
+    name = f"第{point['layer']}层" if point['layer'] is not None else '材料层'
+    return f"{point['wall']} 未登记{name}的两侧映射。"
+
+
+def node_data(api, inv, case, point, source, variable, *, missing_layer=''):
+    """Read actual CondFD points of a single surface, never infer layer boundaries."""
+    wall = point['wall']
+    candidates = []
+    for field in inv['dictionary']:
+        if field['KeyValue'].upper() != wall:
+            continue
+        match = re.fullmatch(r'CondFD Surface Temperature Node ([1-9]\d*)', field['Name'], re.I)
+        if match:
+            candidates.append((int(match[1]), field))
+    if not candidates:
+        raise Stop(missing_layer+f'本批字典未登记 {wall} 的原始节点温度。请核对表面编号与输出项。',
+                   source=source)
+
+    minutes = {'Zone Timestep': inv['step_minutes'], 'Hourly': 60}
+    if point['minute'] is None:
+        minutes['Daily'] = 1440
+    fields, choices = [], []
+    for number, field in sorted(candidates, key=lambda pair: pair[0]):
+        code = field['ReportDataDictionaryIndex']
+        freq = field['ReportingFrequency']
+        check(type(code) is int and 0 < code <= 999999999 and field.get('SourceDictionaryIndex', code) == code,
+              '原节点字典编号无效或属于派生变量。')
+        if (field['Units'] != 'C' or field['Type'] != 'Avg' or field.get('IsMeter') != 0
+                or field.get('ScheduleName')):
+            continue
+        if freq in minutes:
+            choices.append(f"节点 {number} · {FREQ[freq]} · 每 {minutes[freq]} 分钟 · --variable {code}")
+            if (point.get('node') in (None, number) and variable in (None, code)
+                    and point['requested_minutes'] in (None, minutes[freq])):
+                fields.append((number, field))
+    if not fields:
+        frequencies = '、'.join(sorted({FREQ.get(f['ReportingFrequency'], f['ReportingFrequency']) for _, f in candidates}))
+        raise Stop(missing_layer+f'{wall} 的节点记录有{frequencies}。没有匹配该编号、频率和时刻的可核验温度。'
+                   '不插值或用汇总还原。', source=source, choices=choices)
+
+    numbers = [n for n, _ in fields]
+    codes = [f['ReportDataDictionaryIndex'] for _, f in fields]
+    freqs = {f['ReportingFrequency'] for _, f in fields}
+    check(len(set(codes)) == len(codes), '原节点字典编号重复。')
+    if len(freqs) != 1 or len(set(numbers)) != len(fields) or len(fields) > 4:
+        raise Stop(missing_layer+'一次可联动 1 至 4 个同频节点。请查“节点温度”并指定保存频率或用 --variable 选择一条原记录。',
+                   'ambiguous', source=source, choices=choices)
+    freq = next(iter(freqs))
+    step, day = minutes[freq], point['date']
+    data = api.read('/api/result-timeline/series',
+                    dict(case, variables=','.join(map(str, codes)), start=day, end=day))
+    check_read(data, inv)
+    check(inv['city'] == source['city'] and data['start'] == data['end'] == day
+          and len(data['series']) == len(fields) and not data.get('review_info')
+          and inv['registered_status'] in ('passed', 'reused')
+          and all(data[k] == inv[k] for k in ('identity', 'view_token', 'registered_status')))
+    columns = []
+    for (_, field), curve in zip(fields, data['series']):
+        # Only the inventory is enriched with translated labels.
+        check({k:v for k,v in field.items() if k != 'display'} ==
+              {k:v for k,v in curve['variable'].items() if k != 'display'})
+        values = []
+        for i, row in enumerate(curve['rows']):
+            check(f"{row['Month']:02d}-{row['Day']:02d}" == day and row['Interval'] == step
+                  and (step == 1440 or row['Hour']*60+row['Minute'] == (i+1)*step)
+                  and type(row['Value']) in (int, float) and math.isfinite(row['Value']),
+                  '节点日期、时间轴或数值未通过核对。')
+            values.append(row['Value'])
+        check(len(values)*step == 1440, '节点时间轴不完整。未插值或补零。')
+        columns.append(values)
+    source.update(frequency=freq, nodes=numbers)
+    rows = [(i*step, values) for i, values in enumerate(zip(*columns))]
+    return rows, step, codes, [f'原始节点 {n}' for n in numbers], '°C'
+
+
 def layer_data(api, inv, case, point, source):
     wall = point['wall']
     items = [x for x in inv['stack_selections'] if x['wall'].upper() == wall
@@ -197,8 +283,7 @@ def layer_data(api, inv, case, point, source):
     def label(x):
         return f"{x['wall']} 第{x['layer']}层 · {x['name']}"
     if not items:
-        raise Stop('本算例未保存所选表面和层的逐步两侧温度。', source=source,
-                   choices=[label(x) for x in inv['stack_selections']])
+        return node_data(api, inv, case, point, source, None, missing_layer=layer_gap(point))
     layer = choose(items, '材料层', label, '', source=source)
     if point['requested_minutes'] not in (None, inv['step_minutes']):
         raise Stop(f"本层仅按 {inv['step_minutes']} 分钟求解步保存。未做插值或重采样。", source=source)
@@ -302,6 +387,8 @@ def one_case(api, idx, args, names, point):
     if point['field'] == '两侧温度':
         check(args.variable is None, '材料层由原模型确定两侧节点，无需指定单个变量。')
         series = layer_data(api, inv, case, point, src)
+    elif point['field'] == '节点温度':
+        series = node_data(api, inv, case, point, src, args.variable)
     else:
         series = surface_data(api, inv, case, point, src, args.variable)
     rows, step, codes, labels, unit = series
@@ -323,8 +410,14 @@ def one_case(api, idx, args, names, point):
     note = f"原模拟当地时间，按每 {step} 分钟保存的 {len(selected)} 条记录统计。"
     if unit == 'W/m²':
         note += '内表面导热以向室内为正、向墙内为负。'
-    return dict(status='ok', message=msg, interval=interval, values=averages, unit=unit,
-                samples=len(selected), source=src, limits=note)
+    if 'nodes' in src:
+        note += '仅为原始节点温度，不能据此认定材料层界、液相率或潜热。'
+        note += ' 数据探索编号 ' + '、'.join(f'节点 {n} → #{v}' for n, v in zip(src['nodes'], codes)) + '。'
+    answer = dict(status='ok', message=msg, interval=interval, values=averages, unit=unit,
+                  samples=len(selected), source=src, limits=note)
+    if point['field'] == '两侧温度' and 'nodes' in src:
+        raise Stop(layer_gap(point)+'以下另列本批原始节点温度。', alternative=answer)
+    return answer
 
 
 def compare(api, idx, args, names):
@@ -438,6 +531,8 @@ def ask(api, args):
 
 def render(answer):
     lines = [answer['message']]
+    if 'alternative' in answer:
+        return answer['message']+'\n'+render(answer['alternative'])
     src = answer.get('source', {})
     if 'batch' in src:
         lines.append(f"{src['name']} v{src['revision']} · {src['city']} · {period(src['period'])} · "

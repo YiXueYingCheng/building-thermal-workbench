@@ -78,7 +78,7 @@ test('closing or reopening the timeline during a read keeps one request and rest
   const body = {};
   const dialog = {open:false, querySelector:() => body, close(){this.open=false;}, showModal(){this.open=true;}};
   let finish, calls = 0;
-  const receipt = {view_token:'saved', period:[1,1,12,31], monthly_loads:[{}]};
+  const receipt = {batch:'batch',index:0,summary_sha256:'original',view_token:'saved', period:[1,1,12,31], monthly_loads:[{}]};
   const context = vm.createContext({
     document:{activeElement:null, addEventListener(){}}, URLSearchParams, resultViewContent(){}, raReport(){},
     async api(url) {
@@ -113,7 +113,7 @@ test('closing or reopening the timeline during a read keeps one request and rest
 test('common-month daily reads pin the adopted case, reconcile totals, and identify the side without records', async () => {
   const month = {month:1, days:31};
   const evidence = {kind:'execution', batch_id:'adopted', index:2, identity:'case', result_sha256:'result'};
-  const inventory = {view_token:'token', registered_status:'passed', identity:'case', summary_sha256:'result',
+  const inventory = {batch:'adopted',index:2,sql_sha256:'day-table',view_token:'token', registered_status:'passed', identity:'case', summary_sha256:'result',
     step_minutes:1, coverage:[{signal:'显热需求',frequency:'Daily'}]};
   const rows = Array.from({length:31}, (_,i) => ({date:'01-'+String(i+1).padStart(2,'0'),
     heating_kWh:0, cooling_kWh:2, total_kWh:2}));
@@ -125,16 +125,24 @@ test('common-month daily reads pin the adopted case, reconcile totals, and ident
   load(context,'recent-views.js');
   load(context,'result-timeline.js');
   load(context,'comparison-months.js');
+  const adopted={...evidence,original_failure:{batch_id:'parent',index:6}};
+  assert.deepEqual([...context.monthSelectedIndices({left_evidence:adopted,right_evidence:{index:0}})],[6,0]);
+  assert.deepEqual([...context.monthSelectedIndices(null)],['','']);
+  const parentRef=context.rtReference(inventory,{selectedBatch:'parent',selectedIndex:6});
+  assert.equal(parentRef.batch_id,'adopted');assert.equal(parentRef.index,2);
+  assert.equal(parentRef.original_failure.batch_id,'parent');assert.equal(parentRef.original_failure.index,6);
+  assert.equal(context.rtReference(inventory,{selectedBatch:'adopted',selectedIndex:2}).original_failure,undefined);
   context.rtReadInventory = async(batch,index) => {
     assert.equal(index,2);
-    return {summary:batch==='monthly'?{...inventory,coverage:[{signal:'显热需求',frequency:'Monthly'}]}:inventory};
+    return {summary:batch==='monthly'?{...inventory,batch,coverage:[{signal:'显热需求',frequency:'Monthly'}]}:inventory};
   };
-  let reads = 0;
+  let reads = 0, replacedSql = false;
   context.rtReadDetail = async(batch,index,token,kind,range) => {
     assert.equal(batch,'adopted');assert.equal(index,2);assert.equal(token,'token');assert.equal(kind,'daily');
     assert.deepEqual({...range},{system:'',scope:'building',start:'01-01',end:'01-31'});
     reads++;
-    return {rows, sums:{heating_kWh:0,cooling_kWh:62,total_kWh:62}};
+    return {batch,index,...range,identity:'case',summary_sha256:'result',sql_sha256:replacedSql?'changed':'day-table',rows,
+      daily_source:{kind:inventory.building_daily_candidate?'derived':'native'},sums:{heating_kWh:0,cooling_kWh:62,total_kWh:62}};
   };
   const d={sites:[{site_id:'city',left_evidence:evidence,right_evidence:{...evidence,batch_id:'monthly'}}]};
   const state={};
@@ -145,6 +153,17 @@ test('common-month daily reads pin the adopted case, reconcile totals, and ident
   assert.equal(state.rows.length,31);
   await assert.rejects(context.monthDailySide({...evidence,identity:'replaced'},month,site,'left'),/当前登记/);
   await assert.rejects(context.monthDailySide(evidence,month,{...site,left_cooling_kWh:61},'left'),/月度值不符/);
+  assert.equal(state.wholeOnly,false);
+  replacedSql=true;
+  await assert.rejects(context.monthDailySide(evidence,month,site,'left'),/所选算例或月份/);
+  replacedSql=false;
+  inventory.coverage=[{signal:'显热需求',frequency:'Zone Timestep'}];
+  inventory.building_daily_candidate=true;
+  await context.loadMonthDaily(d,month,site,state);
+  assert.equal(state.rows.length,31);assert.equal(state.wholeOnly,true);
+  inventory.building_daily_issue='登记的原生逐日记录缺失';
+  await assert.rejects(context.monthDailySide(evidence,month,site,'left'),/原生逐日记录缺失/);
+  inventory.building_daily_issue='';
   rows[1]={...rows[0]};
   await assert.rejects(context.monthDailySide(evidence,month,site,'left'),/完整自然月/);
 });
@@ -204,6 +223,23 @@ function panelFixture(batches, read) {
   load(context,'navigation-experience.js');
   return {context,scrolled,reviews};
 }
+
+test('adopted result links retain both case indices and stop on superseded evidence',()=>{
+  const {context:c}=panelFixture([],()=>assert.fail('checking a source must not submit an action'));
+  const job={idx:6,site_id:'site-a',attempt:'previous',recalculations:[{adopted:true}]};
+  const pin=c.adoptedResultPin(job,'sha',{batch_id:'child',index:0});
+  const original={batch_id:'parent',index:6,attempt:'previous',adopted:true};
+  const ref={batch_id:'child',index:0,result_sha256:'sha',original_failure:original};
+  const row={site_id:'site-a',index:6,accepted:true,evidence:ref};
+  const matches=r=>c.matchesAdoptedResult({id:'parent',results:[r]},'parent',pin);
+  assert.equal(matches(row),true);
+  assert.equal(c.adoptedResultPin({...job,recalculations:[{adopted:false}]}),null);
+  for(const edit of [{index:0},{accepted:false},{site_id:'site-b'}])
+    assert.equal(matches({...row,...edit}),false);
+  for(const edit of [{index:6},{batch_id:'another'},{result_sha256:'changed'},
+    ...[{index:0},{adopted:false},{batch_id:'other'},{attempt:'new'}].map(v=>({original_failure:{...original,...v}}))])
+    assert.equal(matches({...row,evidence:{...ref,...edit}}),false);
+});
 
 test('desktop budgets keep their saved revision and stop on the confirmation page',async()=>{
   for (const daily of [false,true]) {

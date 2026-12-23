@@ -136,8 +136,53 @@ function showBudgetPage(plan,budget=null,dailyRecordSha=null){
   else section.scrollIntoView({block:'start',behavior:'instant'});
  });
 }
+function launchAmount(bytes){
+ const n=Math.max(0,Math.round(bytes));
+ if(n<1024)return n.toLocaleString('zh-CN')+' B';
+ const unit=n<1048576?1024:n>=1073741824&&n%1073741824===0?1073741824:1048576;
+ return (n/unit).toLocaleString('zh-CN',{maximumFractionDigits:2})+' '+({1024:'KiB',1048576:'MiB',1073741824:'GiB'})[unit];
+}
+function launchSpaceView(s,live=false){
+ if(!s)return '';
+ const rows=s.checks||[],names={workspace:'工作盘',target:'结果盘',both:'工作与结果同盘'};
+ if(!rows.length)return s.reason?'<p class="warning">'+esc(s.reason)+'</p>':'';
+ const tight=rows.some(r=>r.shortage_bytes>0);
+ const title=live?'派发时核对':'下一项启动';
+ const scope=s.active_jobs?'已计入本端 '+s.active_jobs+' 项在算任务的增长余量。':'';
+ const peers=rows.some(r=>r.peer_bytes>0)?'已计入其他工作台的启动留量。':'';
+ const extra=(r)=>Math.max(0,r.required_bytes-r.reserve_bytes);
+ const cards=rows.map(r=>{
+  const name=names[r.role],drive=String(r.drive||'').replace(/[\\/]+$/,'');
+  const short=r.shortage_bytes>0;
+  const ratio=short?Math.min(99,Math.floor(100*r.available_bytes/Math.max(1,extra(r)))):100;
+  const exact='可用 '+r.free_bytes.toLocaleString('zh-CN')+' B，含预留共需 '+r.required_bytes.toLocaleString('zh-CN')+' B';
+  return `<div class="launch-drive${short?' short':''}" title="${esc(exact)}">
+   <div><strong>${name} ${esc(drive)}</strong><b>${short?'还差 '+launchAmount(r.shortage_bytes):'够用'}</b></div>
+   <p>扣除预留后 <strong>${launchAmount(r.available_bytes)}</strong> · 需 ${launchAmount(extra(r))}</p>
+   <span class="launch-line" aria-hidden="true"><i style="width:${ratio}%"></i></span>
+   ${r.free_bytes<r.reserve_bytes?'<small>还差 '+launchAmount(r.reserve_bytes-r.free_bytes)+' 才达到预留线</small>':''}
+   ${r.peer_bytes?'<small>其中其他工作台占用 '+launchAmount(r.peer_bytes)+'</small>':''}
+  </div>`;
+ }).join('');
+ const next=tight?'等空间释放后'+(live?'后台会自动复查。':'刷新预算。'):'';
+ return `<section class="launch-space${tight?' tight':''}" aria-label="${title}的磁盘余量">
+  <header><h4>${title} · ${tight?'磁盘空间不足':'磁盘余量够用'}</h4><span>${rows.length>1?'每盘':'同盘只'}预留 ${launchAmount(rows[0].reserve_bytes)}</span></header>
+  <div class="launch-drives">${cards}</div>
+  <small>${next}${scope}${peers}${live?'':'只核对下一项的本机磁盘。实际启动还要检查内存、并发名额和其他工作台的占用。'}</small>
+ </section>`;
+}
+function budgetSourceLink(c){
+ const source=c?.reuse_source;
+ if(!source)return '';
+ const query=new URLSearchParams({panel:'case',section:'result',batch:source.batch,index:source.index,sha:source.result_sha256,fromBudget:1});
+ return `<div class="budget-source"><a href="?${esc(query)}" target="_blank" rel="noopener">只读查看原结果 ↗</a>
+  <small>批次尾号 ${esc(source.batch.slice(-8))} · 算例 ${Number(source.index)+1}</small>
+  ${source.display_scope?'<small class="source-scope">仅限原用途 · '+esc(source.display_scope)+'</small>':''}</div>`;
+}
 function storageBudgetView(d){
  const s=d.storage;if(!s)return '';
+ if(s.reference_only)return `<p>已准备的输入占 ${budgetBytes(s.prepared_bytes)}。按当前原件核对，无需另存结果副本。</p>
+ ${(s.observations||[]).map(x=>`<p>${esc(x.city)} · 本清单原运行采样最大 ${budgetBytes(x.peak_bytes)}，最近一次 ${budgetBytes(x.last_bytes)}。${x.finalized?'采样已结束':'观测中'}${x.adequate?'':'，覆盖情况待核对'}。</p>`).join('')}`;
  return `<section class="well" id="storage-budget"><h3>磁盘空间预算</h3>${outputStorageBudget(s)}<div class="metrics"><span><strong>${budgetBytes(s.capacity?.target_free_bytes??d.machine.disk_free_gib*2**30)}</strong>结果位置可用</span><span><strong>${budgetBytes(d.policy.disk_reserve_gib*2**30)}</strong>保留空间</span><span><strong>${budgetBytes(s.available_after_reserve_bytes)}</strong>扣除保留后的余量</span></div>
  <p>本清单已准备输入占用：${budgetBytes(s.prepared_bytes)}，已包含在当前磁盘占用中。</p><p>新增执行模型副本：${budgetBytes(s.execution_model_copy_bytes)}。这里只计模型文件，输出与日志另计。</p>
  <p><strong>预计新增成果保留量：</strong>${budgetRange(d.additional_retained_bytes,budgetBytes)}。</p><p><strong>历史采样空间参考：</strong>${budgetRange(s.historical_peak_allocation_bytes,budgetBytes)}。</p>
@@ -155,17 +200,20 @@ function budgetCaseGroup(p,d,reuse){
  const names=[...new Set(cases.map(c=>c.city))];
  return `<details class="budget-group ${reuse?'reusable':'compute'}" ${queueDetailAttributes(p.id,reuse?'reuse':'compute')}>
  <summary>${count}<span class="budget-cities">${esc(resultSitePreview(names))} <span aria-hidden="true">⌄</span></span></summary>
- <ul>${cases.map(c=>`<li><strong>${esc(c.city)}</strong><small>${esc(modes[c.mode]||c.mode)} · ${esc(c.reason)}</small></li>`).join('')}</ul></details>`;
+ <ul>${cases.map(c=>`<li><strong>${esc(c.city)}</strong><small>${esc(modes[c.mode]||c.mode)} · ${esc(c.reason)}</small>${reuse&&cases.length>1?budgetSourceLink(c):''}</li>`).join('')}</ul></details>`;
 }
 function budgetDiskWarning(d){
+ if(d.storage?.reference_only)return '';
  const free=d.storage?.available_after_reserve_bytes??(d.machine.disk_free_gib-d.policy.disk_reserve_gib)*2**30;
- if(d.storage?.capacity?.fits===false)return '剩余空间不足以覆盖已知输入和磁盘预留。';
+ if(d.storage?.capacity?.fits===false)return d.storage?.variables?'':'整批模型副本和预留空间已超过当前余量。';
  if(d.additional_retained_bytes?.max>free)return '按历史保留量上沿估算，整批可能超过剩余空间。';
  if(d.storage?.historical_peak_allocation_bytes?.max>free)return '历史采样空间上沿超过扣除预留后的余量。';
  return '';
 }
 function budgetDecisionKey(d){
- return JSON.stringify([d.cases.map(c=>[c.index,c.reusable,c.cache_invalid]),d.storage.destination,budgetDiskWarning(d),d.policy]);
+ const disk=d.storage.startup;
+ return JSON.stringify([d.cases.map(c=>[c.index,c.reusable,c.cache_invalid,c.reuse_source]),d.storage.destination,
+  budgetDiskWarning(d),disk?.fits,disk?.checks?.map(c=>[c.role,c.shortage_bytes>0]),d.storage.variables?.preflight?.allowed,d.policy]);
 }
 function budgetAction(p,d,standalone){
  if(p.historical)return '';
@@ -173,12 +221,15 @@ function budgetAction(p,d,standalone){
  if(p.existing_batch)return `<aside class="budget-decision"><h4>已提交</h4><p>本次核对显示相同输入当前可复用的结果。</p>
  <button class="primary" data-prepared-batch="${esc(p.existing_batch.id)}">查看原批次</button>
  <button data-action="prepare-independent">另备独立清单（不计算）</button></aside>`;
- if(d?.needs_compute&&d.storage?.variables?.preflight?.allowed===false)return '<aside class="budget-decision"><h4>资源预检未通过</h4><p>'+esc(d.storage.variables.preflight.reason)+' 请刷新预算。</p></aside>';
+ if(d?.needs_compute&&d.storage?.variables?.preflight?.allowed===false)return '<aside class="budget-decision"><h4>全量记录暂不能提交</h4><p>'+esc(d.storage.variables.preflight.reason)+' 余量满足后请刷新预算。</p></aside>';
  const button=standalone?'data-question-submit':'data-action="submit-execution"';
- return `<aside class="budget-decision"><h4>${standalone?'已有预算':'提交到计算队列'}</h4>
- ${dest?`<p>结果保存到 <strong>${esc(dest.label)}</strong></p><small class="budget-path">${esc(dest.path)}</small>`:'<p>核对预算与结果保存位置后可以提交。</p>'}
- ${d&&S.changedSubmitBudget===d?'<p class="warning" role="status">提交前复核发现预算已变化。请查看最新分组与保存位置，再次确认。</p>':''}
- <button type="button" class="primary" ${button}${dest?'':' disabled'}>${standalone?'前往确认提交':'确认提交到队列'}</button>
+ const only=d?.storage?.reference_only,waiting=d?.storage?.startup&&d.storage.startup.fits!==true;
+ return `<aside class="budget-decision"><h4>${only?'全部可复用':standalone?'已有预算':'提交到计算队列'}</h4>
+ ${only?'<p>只登记原结果的引用，不启动计算，不另存副本。原件或用途有变化时，先请你重新确认。</p>':dest?`<p>结果保存到 <strong>${esc(dest.label)}</strong></p><small class="budget-path">${esc(dest.path)}</small>`:'<p>核对预算与结果保存位置后可以提交。</p>'}
+ ${!only&&d?.reusable?`<small>先登记 ${d.reusable} 项复用，另有 ${d.needs_compute} 项进入队列。</small>`:''}
+ ${waiting?'<strong class="budget-wait">可以排队，当前需等待</strong>':''}
+ ${d&&S.changedSubmitBudget===d?'<p class="warning" role="status">提交前发现复用来源、资源状态或保存位置发生变化。请查看最新预算，再次确认。</p>':''}
+ <button type="button" class="primary" ${button}${dest?'':' disabled'}>${standalone?'前往确认提交':only?'确认登记复用':waiting?'确认排队等待':'确认提交到队列'}</button>
  ${standalone?'<small role="status" data-submit-status></small>':''}
  ${dest&&!standalone?`<small>${d.needs_compute===0?'全部可复用；提交时再次核验。':`整份清单共 ${p.case_count} 项，其中 ${d.needs_compute} 项需要计算。`}</small>`:''}</aside>`;
 }
@@ -193,8 +244,10 @@ function calculationBudgetView(p=S.executionReview,d=S.calculationBudget,standal
  const policyChanged=!standalone&&S.execution&&JSON.stringify(S.execution.resources)!==JSON.stringify(d.policy);
  const diskWarning=budgetDiskWarning(d);
  return start+`<div class="budget-groups">${budgetCaseGroup(p,d,true)}${budgetCaseGroup(p,d,false)}</div>
+ ${d.reusable===1?budgetSourceLink(d.cases.find(c=>c.reusable)):d.reusable>1?'<small class="budget-stamp">展开「可复用」查看每项原件和采用范围。</small>':''}
  ${d.invalid_cache?`<p class="warning">其中 ${d.invalid_cache} 项缓存未通过核验，已计入「还要算」。</p>`:''}
  <small class="budget-stamp">核对于 ${esc(readableTime(d.created))}</small></section>${budgetAction(p,d,standalone)}</div>
+ ${p.existing_batch?'':launchSpaceView(d.storage?.startup)}
  ${d.storage?.variables?variableBudget(d.storage.variables.cost,d.storage.variables.preflight,d.storage.variables.estimate):''}
  ${diskWarning?`<p class="warning">${diskWarning} 请核对下方磁盘预算。</p>`:''}
  ${policyChanged?'<p class="warning">设备投入已变化，请刷新预算。</p>':''}
@@ -206,6 +259,7 @@ function calculationBudgetView(p=S.executionReview,d=S.calculationBudget,standal
  ${storageBudgetView(d)||`<p>预计新增保留量：${budgetRange(d.additional_retained_bytes,budgetBytes)}；新增磁盘峰值：${budgetBytes(d.peak_extra_bytes)}。</p>`}
  </details><details class="budget-fold" ${queueDetailAttributes(p.id,'basis')}><summary>估算依据与同类样本</summary>
  <p>${esc(d.basis)}</p>${d.limits.map(x=>`<p class="muted">${esc(x)}</p>`).join('')}
+ ${d.excluded_history?'<p class="muted">有 '+esc(d.excluded_history)+' 条历史记录缺少可核验的来源、耗时或占用数据，已排除在本次估算之外。</p>':''}
  <p>核对时队列运行 ${d.queue_running} 项，等待 ${d.queue_pending} 项。</p>
  ${d.groups.map(g=>`<p>${esc(modes[g.mode])} · ${g.step_minutes} min · ${esc(resultPeriodTitle(g.period))}：${g.total} 个算例，同类实测 ${g.sample_count} 个。</p>`).join('')}</details></div>`;
 }

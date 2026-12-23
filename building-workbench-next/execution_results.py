@@ -29,8 +29,9 @@ def close(a,b):
 
 def verify(folder,case,returncode,elapsed,*,progress=None,before_index=None,compare_index=False):
     if compare_index or before_index:
+        from variable_outputs import SOURCE_CONTRACTS
         require('variable_profile' in case and case.get('output_contract','monthly_period_v1')
-                in ('monthly_period_v1','envelope_probes_v1')
+                in SOURCE_CONTRACTS
                 and not (compare_index and before_index), '只支持核对全量结果的输出目录。')
     return _read(folder,case,returncode,elapsed,inspect_warmup=False,progress=progress,
                  before_index=before_index,compare_index=compare_index)
@@ -125,7 +126,10 @@ def _read(folder,case,returncode,elapsed,*,inspect_warmup,progress=None,before_i
         if contract in output_resolution.CONTRACTS:
             it=output_resolution.CONTRACTS[contract][1]
             require(all(t['IntervalType'] in (3,4,it) or t['IntervalType'] in extra_intervals for t in ts),'明细包含非预期频率。')
-            time_detail=output_resolution.verify(db,case,model)
+            if variable_report and contract=='timeseries_timestep_v1':
+                time_detail=variable_report.pop('time_detail')
+            else:
+                time_detail=output_resolution.verify(db,case,model)
         elif case.get('validation_trace'):
             require(len(trace)==days*24*60//case['step_minutes'] and all(t['Interval']==case['step_minutes'] for t in trace),'验证轨迹的求解步数不符。')
         else:require(all(t['IntervalType'] in extra_intervals for t in trace),'存在非预期的详细时序输出。')

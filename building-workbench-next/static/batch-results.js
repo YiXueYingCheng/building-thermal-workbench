@@ -268,14 +268,18 @@ function siteRecalculationView(d,r){
   const button=!alternative&&!adopted&&ready?`<button class="primary" data-site-recalc="adopt" data-child="${esc(s.child)}" data-checksum="${esc(s.result_sha256)}">确认并入原批汇总…</button>`:'';
   return `<p><strong>${s.step} min · ${esc(status)}</strong> <button data-site-recalc="open" data-child="${esc(s.child)}">查看补算记录</button> ${button}</p>`;
  }).join('');
- const steps=r.available_steps||[];
+ const bound=r.step_calibration_bound;
+ const steps=(r.available_steps||[]).filter(s=>!bound||s===r.original_step_minutes);
  const footer=`${attempts&&!adopted?'<button data-site-recalc="refresh">刷新补算状态</button>':''}<p role="status" data-site-message></p>`;
  if(r.failure_info?.kind==='warmup_convergence'&&r.original_step_minutes===1){
   return attempts?`<section class="well"><h3>已有补算记录</h3>${attempts}${footer}</section>`:'';
  }
  const originalDownload=r.failure_info?.kind==='warmup_convergence'?'':`<a download href="/api/failed-result/download?batch=${esc(d.id)}&index=${r.index}">下载原失败诊断</a>`;
- return `<section class="well"><h3>${alternative?'为工况对照加算本地点':'仅补算本地点'}</h3>${alternative?`<p>原算例 ${r.original_step_minutes} min 已通过。加算结果供对照单独选用。</p>`:`<p>原算例 ${r.original_step_minutes} min · 失败。${originalDownload}</p>`}${adopted?.error?`<details><summary>原失败原因</summary><p>${esc(adopted.error)}</p></details>`:''}
- ${r.step_note?'<p class="review-note">'+esc(r.step_note)+'</p>':''}${attempts}${!adopted&&steps.length?`<label>补算步长 <select data-site-step>${steps.map(s=>`<option value="${s}">${s} min</option>`).join('')}</select></label> <button class="primary" data-site-recalc="submit">仅提交${esc(r.city)}${alternative?'加算':'补算'}</button><p>沿用本地点原模型、气象和时段。${alternative?'核验通过后，在对应工况对照的地点明细里选用。':'核验通过后，由你确认并入。'}</p>`:!adopted?'<p>此工况没有其他兼容的求解步长。</p>':''}
+ const title=bound&&!adopted&&!steps.length?'全量记录的求解步长':alternative?'为工况对照加算本地点':'仅补算本地点';
+ const stepHelp=bound&&!adopted?`<p>原校准仅适用于 ${esc(r.original_step_minutes)} 分钟求解步长。更改保存频率不会改变求解步长。</p>
+ <p>${r.step_note?'':'换步长时，请在「计算安排 → 全量记录」选择按新步长核验通过的原算例。'}原校准记录保留，切回原条件可重新核对。</p>`:'';
+ return `<section class="well"><h3>${title}</h3>${alternative?`<p>原算例 ${r.original_step_minutes} min 已通过。${bound&&!steps.length?'':'加算结果供对照单独选用。'}</p>`:`<p>原算例 ${r.original_step_minutes} min · 失败。${originalDownload}</p>`}${adopted?.error?`<details><summary>原失败原因</summary><p>${esc(adopted.error)}</p></details>`:''}
+ ${r.step_note?'<p class="review-note">'+esc(r.step_note)+'</p>':''}${stepHelp}${attempts}${!adopted&&steps.length?`<label>补算步长 <select data-site-step>${steps.map(s=>`<option value="${s}">${s} min</option>`).join('')}</select></label> <button class="primary" data-site-recalc="submit">仅提交${esc(r.city)}${alternative?'加算':'补算'}</button><p>沿用本地点原模型、气象和时段。${alternative?'核验通过后，在对应工况对照的地点明细里选用。':'核验通过后，由你确认并入。'}</p>`:!adopted&&!bound?'<p>此工况没有其他兼容的求解步长。</p>':''}
  ${footer}</section>`;
 }
 document.addEventListener('click',async event=>{
@@ -294,6 +298,7 @@ document.addEventListener('click',async event=>{
   let message='';
   if(op==='submit'){
    const step=Number(section.querySelector('[data-site-step]').value);
+   if(r.step_calibration_bound&&step!==r.original_step_minutes)throw Error('求解步长已改变，请按新条件重新核对全量记录。');
    const response=await api('/api/site-recalculation/submit',{parent:d.id,index:r.index,attempt:r.failed_attempt||r.comparison_attempt,step_minutes:step,purpose:r.comparison_attempt?'comparison':'recovery'});
    message=response.startup?.error||(response.reused_submission?'此步长已有补算记录，状态见上方。':'该地点的补算已登记。');
   }else if(op==='adopt'){
@@ -444,7 +449,8 @@ function batchResultsView(){
  const link=(name,label)=>`<a class="button" download="${esc(name)}" href="/api/batch-exports/${esc(S.batchExport.id)}/${encodeURIComponent(name)}">${label}</a>`;
  return `<section class="section batch-report" id="execution-results">${batchHeadline(d)}${researchInputNoteMarkup(d.research_input_note)}
  ${c.pending_review?'<p class="warning">待复核项已完成自动校验；请在算例明细的“来源与核查”打开“复核处理”，检查依据后明确采用结论。</p>':''}<details class="batch-basis"><summary>查看汇总口径</summary><p class="muted">${esc(d.note)} 负荷为所选时段的显热需求，单位 kWh。自然室温不填负荷。附说明接受项可在明细中查看依据。</p></details>
- <div class="actions batch-toolbar">${c.pending_review?`<button data-bulk-review="${esc(d.id)}">强制采用待复核结果…</button>`:''}<button data-batch-table="sites" aria-pressed="${S.batchTable==='sites'}">地点结果</button><button data-batch-table="classes" aria-pressed="${S.batchTable==='classes'}">气候汇总</button><button data-action="export-batch" class="primary"${!c.completed?' disabled':''}>导出本批数据包</button>${S.batchExport?link('batch.zip','下载完整批次')+(S.batchExport.files?.['daily.csv']?link('daily.csv','整栋建筑逐日冷热需求 CSV'):'')+link('阅读说明.txt','阅读说明'):''}<a target="_blank" rel="noopener" href="/api/execution/${d.id}/summary">完整数据与核验 JSON ↗</a></div>
+ <div class="actions batch-toolbar">${c.pending_review?`<button data-bulk-review="${esc(d.id)}">强制采用待复核结果…</button>`:''}<button data-batch-table="sites" aria-pressed="${S.batchTable==='sites'}">地点结果</button><button data-batch-table="classes" aria-pressed="${S.batchTable==='classes'}">气候汇总</button><button data-action="export-batch" class="primary"${!c.completed?' disabled':''}>导出本批数据包</button>${S.batchExport?link('batch.zip',S.batchExport.selection?.length?'下载批次包（含所选明细）':'下载批次包（基础汇总）')+(S.batchExport.files?.['daily.csv']?link('daily.csv','整栋原生日表 CSV'):'')+link('阅读说明.txt','阅读说明'):''}<a target="_blank" rel="noopener" href="/api/execution/${d.id}/summary">完整数据与核验 JSON ↗</a></div>
+ ${batchExportWarnings(S.batchExport)}
  ${exportHistoryView('batch',d.id)}
  ${S.batchTable==='sites'?`${d.results.length===1?'<details class="batch-one-filter"><summary>筛选地点结果</summary>':''}<div class="batch-filters"><label class="field">搜索地点或站点类型<input id="batch-query" type="search" value="${esc(f.query)}" placeholder="城市、气候或站点名称"></label><label class="field">气候类型<select id="batch-climate">${options([['','全部气候'],...d.classes.map(c=>[c.climate,c.climate+' · '+c.name])],f.climate)}</select></label><label class="field">核验状态<select id="batch-status">${options([['','全部状态'],['passed','核验通过 / 已复用'],['reviewed','附说明接受'],['review','待复核'],['pending','排队'],['running','计算中'],['failed','失败'],['interrupted','中断'],['cancelled','已取消']],f.status)}</select></label><label class="field">运行模式<select id="batch-mode">${options([['','全部模式'],...d.modes.map(m=>[m,modes[m]])],f.mode)}</select></label></div>${d.results.length===1?'</details>':''}`:''}
  ${batchDetail(d)}<div id="batch-results-list">${batchList(d)}</div></section>`;
@@ -478,73 +484,202 @@ async function batchResultsAction(button){
 }
 
 const batchExportOptions=new DialogReads(3);
-const batchExportSelections=new WeakMap();
+const batchExportSelections=new Map();
+const batchSeriesNotes={
+ loads:'各理想负荷系统的供暖、制冷显热 · J',
+ temperatures:'房间平均空气温度、操作温度 · °C',
+ thermal:'热阻 C 态时间占比 · 原值及 %，有记录时含切换次数',
+ optical:'A 面朝外占比 · 原值及 %',
+ schedules:'作息对象 · 沿用原单位，共用记录只列一次'
+};
+function batchExportScope(info,pairs){
+ const names=new Set(pairs.map(([g,f])=>g+'|'+f));
+ const files=[],days=[];
+ for(const item of info.cases){
+  const matched=item.available.filter(([g,f])=>names.has(g+'|'+f));
+  if(!matched.length)continue;
+  const daily=matched.some(([g,f])=>g==='loads'&&f==='Daily');
+  if(daily&&item.building_daily_issue==='')days.push(item);
+  files.push({item,matched,daily});
+ }
+ return {files,days};
+}
+function batchExportSelection(info,pairs,scope){
+ if(!pairs.length)return '';
+ const {files,days}=scope;
+ const dayNote=pairs.some(([g,f])=>g==='loads'&&f==='Daily')?
+  days.length?`daily.csv 预计含 ${days.length} 个算例的整栋原生逐日显热（kWh），生成时再核对完整性。${files.some(x=>x.daily&&x.item.building_daily_issue)?'其余逐日项仅列系统明细。':''}`:
+   '仅系统逐日明细，缺少完整的原生逐日系统配对，不含 daily.csv。':'不含整栋日表。';
+ return `<b>${files.length} / ${info.total_cases} 个算例有匹配明细</b>　${dayNote}
+  <details><summary>核对文件、算例及所选频率</summary>
+   <p>series-index.json 列明细文件、来源摘要和缺项。文件编号从 1 起。共享作息有别名时另附名称对照表。</p>
+   ${files.map(({item,matched,daily})=>{
+     const label=matched.map(([g,f])=>{
+      const count=item.series_counts?.find(([a,b])=>a===g&&b===f)?.[2];
+      return info.groups[g]+' · '+rtFreq[f]+(count?' '+count+' 条序列':'');
+     }).join('、');
+     return `<p><b>case-${String(item.index+1).padStart(3,'0')}.csv · ${esc(item.city)}</b>　${esc(label)}
+       ${daily?esc(item.building_daily_issue||'另含整栋原生日表'):''}</p>`;
+   }).join('')}
+  </details>`;
+}
+function batchExportRoute(row,item){
+ if(!row)return '先选一个算例，再打开该地点的图或变量。';
+ const ref=row.evidence;
+ const status=esc(row.status_label);
+ if(!['passed','reused','review'].includes(row.status))return status+' · 没有可读取的正式结果。';
+ const retained=ref?.data_retention?.mode==='summary_retained';
+ const hasRef=!!(ref?.batch_id&&ref.result_sha256);
+ const chart=hasRef?siteLoadChartButton(row):'';
+ const explore=hasRef&&!retained?explorerEntry(ref):'';
+ let note='';
+ if(!hasRef)note='缺少原结果标识，请刷新本批结果。';
+ else if(retained)note='仅保留摘要，不能从摘要还原逐步数据。';
+ else if(!chart)note='此项没有可用的整栋冷热图。';
+ else if(item?.note)note=item.note;
+ else if(item?.building_daily_issue)note=item.building_daily_issue;
+ else if(item?.building_daily_issue==='')note='可核对整栋原生日表。若同时有逐步记录，请留意核对提示。';
+ else if(item?.available.some(([g,f])=>g==='loads'&&f==='Zone Timestep'))
+  note='有系统逐步显热。请在冷热图核对能否汇总到日，月值不能拆成日值。';
+ else if(item)note='未检出原生逐日或逐步系统显热。';
+ return `<div class="actions">${chart}${explore}</div><small>${status} · ${esc(monthPeriodText(row.period))} · 求解 ${row.step_minutes} min　${esc(note)}</small>`;
+}
+function batchExportWarnings(receipt){
+ return (receipt?.daily_warnings||[]).map(w=>`<p class="warning">原生日表 · 算例 ${w.index+1} · ${esc(w.city)}　${esc(w.warning)}</p>`).join('');
+}
 function chooseBatchExport(batch){
- const dialog=document.createElement('dialog');
- dialog.className='batch-export-dialog';
- dialog.setAttribute('aria-labelledby','batch-export-title');
- dialog.innerHTML='<header class="viewer-head"><h2 id="batch-export-title">选择数据包内容</h2><button type="button" data-recheck disabled>重新核对可选数据</button><button type="button" data-close>关闭</button></header><div class="focused-body"><p>包含全批次的基础汇总、核验状态和来源。可另选各算例的时序明细。</p><div data-choices aria-live="polite">正在核对已保存的指标和频率…</div><p role="alert" class="warning"></p></div><footer class="actions"><button class="primary" data-build>仅导出基础汇总</button></footer>';
- document.body.append(dialog);
- dialog.addEventListener('click',event=>event.stopPropagation());
+ const dialog=document.createElement('dialog'),rows=batch.results;
  const request={id:batch.id,expected_dataset_sha256:batch.dataset_sha256};
- const choices=dialog.querySelector('[data-choices]'),run=dialog.querySelector('[data-build]'),close=dialog.querySelector('[data-close]');
- let inventory,receipt,busy=false;
- const recheck=dialog.querySelector('[data-recheck]');
  const verified=typeof recentBatchReads==='undefined'?null:recentBatchReads.entries.get(batch.id)?.view_token;
  const key=JSON.stringify([batch.id,batch.dataset_sha256,verified]);
+ dialog.className='batch-export-dialog';
+ dialog.setAttribute('aria-labelledby','batch-export-title');
+ dialog.innerHTML=`<header class="viewer-head"><h2 id="batch-export-title">选择数据包内容</h2><button type="button" data-recheck disabled>重新核对</button><button type="button" data-close>关闭</button></header>
+  <div class="focused-body">
+   <h3>全批次 · ${rows.length} 个算例 · ${esc(monthPeriodText(batch.period))}</h3>
+   <p>始终包含基础汇总和核验来源。列表筛选和下方单个算例的选择都不缩小批次包。</p>
+   <details><summary>基础文件与单位</summary>
+    <p>sites.csv 保留各算例和状态。按实际数据附月度显热、系统显热（kWh）、房间温度（°C）和气候汇总。缺值留空，仅核实面积时列 MJ/m²。</p>
+    <p>dataset.json、复核记录、清单和阅读说明随包提供。原始 SQL、气象与模型不随包复制。</p></details>
+   <section class="bx-route"><h3>单个算例另存</h3>
+    <p>要把逐步记录汇总为整栋日值，请在冷热图核对后选「逐日」导出。要表面热流等原始变量，请在数据探索里选对象和时段。</p>
+    <label>单独查看<select data-bx-case>${rows.length>1?'<option value="">请选择算例</option>':''}
+     ${rows.map(r=>`<option value="${r.index}">${r.index+1} · ${esc(r.city)} · ${esc(modes[r.mode]||r.mode)} · ${esc(r.status_label)}</option>`).join('')}</select></label>
+    <div data-bx-route aria-live="polite"></div></section>
+   <h3>批次标准明细 <small>可多选</small></h3>
+   <p>按原保存频率导出所选类别的全部匹配对象，覆盖各算例的正式时段。case-*.csv 列对象、变量编号、区间结束时刻、统计方式、原值和原单位，并区分所选批次与取值批次。整栋日表仅取原生逐日记录。</p>
+   <div data-choices></div><div data-bx-files></div>
+   <p role="alert" class="warning"></p></div>
+  <footer class="actions"><span data-bx-total aria-live="polite"></span><button data-build class="primary">仅导出基础汇总</button></footer>`;
+ document.body.append(dialog);
+ dialog.addEventListener('click',event=>event.stopPropagation());
+ const get=s=>dialog.querySelector(s);
+ const choices=get('[data-choices]'),run=get('[data-build]'),close=get('[data-close]'),recheck=get('[data-recheck]');
+ const picker=get('[data-bx-case]'),body=get('.focused-body'),files=get('[data-bx-files]');
+ // The chart resolves its index against the open batch. Do not let a stale
+ // selector address a different row if that batch is refreshed underneath.
+ const checkRoute=e=>{
+  if(!dialog.contains(e.target)||!e.target.closest('[data-site-load],[data-explore]'))return;
+  const current=S.executionResults;
+  if(current?.id===batch.id&&current.dataset_sha256===batch.dataset_sha256)return;
+  e.preventDefault();e.stopImmediatePropagation();
+  get('[data-bx-route]').textContent='批次已变化，请关闭并重新打开批次包。';
+ };
+ window.addEventListener('click',checkRoute,true);
+ dialog.addEventListener('close',()=>window.removeEventListener('click',checkRoute,true),{once:true});
+ // A recheck replaces the inventory object. Keep choices with the verified batch,
+ // including while its next set of available frequencies is still in flight.
+ const position=recentCandidate(batchExportSelections,key,{index:picker.value},batchExportOptions.limit);
+ picker.value=position.index;
+ let inventory,receipt,busy=false;
  const selected=()=>Array.from(choices.querySelectorAll('input:checked'),e=>[e.dataset.group,e.value]);
- close.onclick=()=>dialog.close();
- dialog.oncancel=e=>{if(busy)e.preventDefault();};
+ const navigate=()=>{
+  const row=rows.find(r=>String(r.index)===picker.value);
+  get('[data-bx-route]').innerHTML=batchExportRoute(row,inventory?.cases.find(c=>c.index===row?.index));
+ };
+ picker.onchange=navigate;
+ const remember=()=>{
+  position.index=picker.value;
+  if(inventory)Object.assign(position,{pairs:selected(),scroll:body.scrollTop,expanded:files.querySelector('details')?.open});
+ };
+ const dismiss=()=>{remember();dialog.close();};
+ close.onclick=dismiss;
+ dialog.oncancel=e=>{if(busy)e.preventDefault();else remember();};
  const done=new Promise(resolve=>dialog.addEventListener('close',()=>{dialog.remove();resolve(receipt);},{once:true}));
  choices.onchange=()=>{
-  if(inventory)batchExportSelections.set(inventory,selected());
-  run.textContent=selected().length?'生成所选数据包':'仅导出基础汇总';};
+  const pairs=selected(),n=pairs.length;
+  const scope=inventory&&batchExportScope(inventory,pairs);
+  files.innerHTML=inventory?batchExportSelection(inventory,pairs,scope):'';
+  const daily=pairs.some(([g,f])=>g==='loads'&&f==='Daily');
+  const dayText=daily?(scope.days.length?'整栋日表 '+scope.days.length+' 项':'无整栋日表'):'';
+  get('[data-bx-total]').innerHTML=n?`全批次 + ${scope.files.length} 个算例的明细 <span>${dayText}</span>`:'全批次 · 仅基础汇总';
+  run.textContent=n?'生成所选数据包':'仅导出基础汇总';
+ };
  run.onclick=async()=>{
   if(busy)return;
   const selection=selected();
-  busy=true;run.disabled=close.disabled=recheck.disabled=true;choices.inert=true;
+  busy=true;run.disabled=close.disabled=recheck.disabled=true;body.inert=true;
   run.textContent='正在生成数据包…';
   try{
    receipt=await api('/api/batch-export',{...request,selection,inventory_sha256:inventory?.inventory_sha256});
-   dialog.close();
-  }catch(error){batchExportOptions.entries.delete(key);dialog.querySelector('[role="alert"]').textContent=error.message;}
-  finally{busy=false;run.disabled=close.disabled=recheck.disabled=false;choices.inert=false;choices.onchange();}
+   dismiss();
+  }catch(error){
+   if(!inventory)choices.textContent='请重新核对可选数据。';
+   batchExportOptions.entries.delete(key);
+   get('[role="alert"]').textContent=error.message;
+   get('[role="alert"]').scrollIntoView({block:'nearest'});
+  }finally{
+   busy=false;run.disabled=close.disabled=recheck.disabled=false;body.inert=false;
+   run.textContent=selection.length?'生成所选数据包':'仅导出基础汇总';
+  }
  };
  dialog.showModal();
  function loadOptions(){
   recheck.disabled=true;
   choices.textContent='正在核对已保存的指标和频率…';
-  inventory=null;
-  run.textContent='仅导出基础汇总';
+  inventory=null;choices.onchange();navigate();
+  if(position.pairs?.length){
+   run.disabled=true;
+   run.textContent='正在核对原选择…';
+   get('[data-bx-total]').textContent='全批次 · 正在核对所选明细';
+  }
   batchExportOptions.read(key,()=>api('/api/batch-export/options',request)).then(info=>{
-   if(!dialog.isConnected)return;
+   if(!dialog.open||busy)return;
    inventory=info;
    const dailyCount=info.cases.filter(c=>c.building_daily_issue===''&&c.available.some(([g,f])=>g==='loads'&&f==='Daily')).length;
    const row=(key,label)=>{
     const available=info.choices.filter(x=>x.group===key);
     const preferred=key==='loads'&&dailyCount?'Daily':['thermal','optical'].includes(key)?info.frequencies.find(f=>available.some(x=>x.frequency===f)):null;
-    return '<fieldset><legend>'+esc(label)+'</legend>'+(available.length?info.frequencies.map(f=>{
+    return '<fieldset><legend>'+esc(label)+'</legend><small>'+esc(batchSeriesNotes[key])+'</small>'+(available.length?info.frequencies.map(f=>{
      const item=available.find(x=>x.frequency===f);
-     return item?`<label><input type="checkbox" data-group="${esc(key)}" value="${esc(f)}"${preferred===f?' checked':''}> ${esc(rtFreq[f])}${key==='loads'&&f==='Daily'?(dailyCount?'（整栋建筑日表 daily.csv，'+dailyCount+' 个算例）':'（仅系统明细）'):''}${item.cases<info.total_cases?'（'+item.cases+'/'+info.total_cases+' 个算例）':''}</label>`:'';
+     return item?`<label><input type="checkbox" data-group="${esc(key)}" value="${esc(f)}"${preferred===f?' checked':''}> ${esc(rtFreq[f])} · ${item.cases}/${info.total_cases}${key==='loads'&&f==='Daily'?(dailyCount?'（整栋日表 '+dailyCount+' 项）':'（仅系统明细）'):''}</label>`:'';
     }).join(''):'<span class="muted">未找到对应的时序记录</span>')+'</fieldset>';
    };
    const missing=info.cases.filter(c=>!c.available.length);
    choices.innerHTML=Object.entries(info.groups).map(([k,v])=>row(k,v)).join('')+
-    '<p class="muted">可多选。各频率沿用实际保存的读数；逐步明细可能较大。</p>'+
-    (missing.length?`<details><summary>有 ${missing.length} 个算例缺少可导出明细</summary>${missing.map(c=>'<p>'+esc(c.city)+' · '+esc(c.note||'没有匹配的输出记录')+'</p>').join('')}</details>`:'');
-   const previous=batchExportSelections.get(info);
-   if(previous){
-    const selectedKeys=new Set(previous.map(pair=>JSON.stringify(pair)));
-    for(const input of choices.querySelectorAll('input[data-group]')){
-     input.checked=selectedKeys.has(JSON.stringify([input.dataset.group,input.value]));
-    }
+    '<p class="muted">分数为可选算例数 / 全批算例数。逐步文件可能较大。</p>'+
+    (missing.length?`<details><summary>有 ${missing.length} 个算例缺少标准明细</summary>${missing.map(c=>'<p>'+esc(c.city)+' · '+esc(c.note||'没有匹配的输出记录')+'</p>').join('')}</details>`:'');
+   if(position.pairs){
+    const keys=new Set(position.pairs.map(pair=>JSON.stringify(pair)));
+    for(const input of choices.querySelectorAll('input[data-group]'))input.checked=keys.has(JSON.stringify([input.dataset.group,input.value]));
+    if(selected().length!==keys.size)get('[role="alert"]').textContent='部分明细已不可选，请检查本次选择。';
    }
-   if(!busy)choices.onchange();
+   navigate();choices.onchange();
+   if(position.expanded&&files.querySelector('details'))files.querySelector('details').open=true;
+   if(position.scroll!=null)body.scrollTop=position.scroll;
   }).catch(error=>{
-   if(dialog.isConnected)choices.textContent='可选数据读取失败。'+error.message+' 可重新核对。';
-  }).finally(()=>{if(!busy)recheck.disabled=false;});
+   if(dialog.open&&!busy){
+    choices.textContent='可选数据读取失败。'+error.message+' 可重新核对。';
+    choices.onchange();
+   }
+  }).finally(()=>{if(!busy)run.disabled=recheck.disabled=false;});
  }
- recheck.onclick=()=>{if(!busy){batchExportOptions.entries.delete(key);loadOptions();}};
+ recheck.onclick=()=>{
+  if(busy)return;
+  remember();
+  get('[role="alert"]').textContent='';
+  batchExportOptions.entries.delete(key);loadOptions();
+ };
  loadOptions();
  return done;
 }

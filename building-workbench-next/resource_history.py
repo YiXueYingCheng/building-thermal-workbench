@@ -131,6 +131,17 @@ class CheckedFiles:
         return path, before, expected
 
 
+def check_building(record, model, check):
+    building = record['factors']['building']
+    if building.get('zones') is not None and building['zones'] != len(model.get('Zone', {})):
+        raise ValueError('建筑房间数量与模型不一致。')
+    if 'model_snapshot' in building:
+        source = building['model_snapshot']
+        if not isinstance(source,dict) or not source.get('path') or not source.get('sha256'):
+            raise ValueError('建筑模型快照引用不完整。')
+        check(source['path'], source['sha256'])
+
+
 class ResourceHistory:
     def __init__(self, root, progress=None):
         self.root = Path(root).resolve()
@@ -154,6 +165,10 @@ class ResourceHistory:
             raise CaseInputError('输入需核查：'+str(error)) from error
 
     def _context(self, batch, index):
+        from execution_inputs import indexed_case
+        # False and 0 compare equal as dictionary keys. Reject invalid IDs before memo lookup.
+        if type(index) is not int or index < 0:
+            raise ValueError('算例序号不正确。')
         with self.db() as db:
             row = db.execute('select plan,checksum,review from batches where id=?', (batch,)).fetchone()
         if not row:
@@ -173,7 +188,7 @@ class ResourceHistory:
         plan = read_json(folder / 'plan.json')
         if plan != json.loads(row['plan']) or plan['id'] != review:
             raise ValueError('计算清单与登记不一致。')
-        case = plan['cases'][index]
+        case = indexed_case(plan, index)
         record_path = folder / 'record.json'
         record_stamp = self.files.stamp(record_path)
         record = read_json(record_path)
@@ -187,14 +202,7 @@ class ResourceHistory:
         model_path = owned(folder / case['model_file'], folder)
         check(model_path, case['model_sha256'])
         model = read_json(model_path)
-        building = record['factors']['building']
-        if building.get('zones') is not None and building['zones'] != len(model.get('Zone', {})):
-            raise ValueError('建筑房间数量与模型不一致。')
-        if 'model_snapshot' in building:
-            source = building['model_snapshot']
-            if not isinstance(source,dict) or not source.get('path') or not source.get('sha256'):
-                raise ValueError('建筑模型快照引用不完整。')
-            check(source['path'], source['sha256'])
+        check_building(record, model, check)
         if plan['engine'] not in plan['engine_files']:
             raise ValueError('冻结清单缺少计算引擎标识。')
         for path, checksum in plan['engine_files'].items():

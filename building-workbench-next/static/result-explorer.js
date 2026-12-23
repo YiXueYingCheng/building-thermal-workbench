@@ -3,9 +3,11 @@
 // Links identify a registered result, never a file or a request to calculate.
 function explorerEntry(ref,side=''){
  if(!ref?.batch_id||!ref.result_sha256)return '';
+ const parent=ref.original_failure;
+ const selected=parent?` data-parent-batch="${esc(parent.batch_id)}" data-parent-index="${Number(parent.index)}"`:'';
  const caption=(side?esc(side)+' · ':'')+'数据探索';
  if(ref.data_retention?.mode==='summary_retained')return '<span class="muted">'+esc(side)+'仅保留摘要，时序不可读</span>';
- return `<button class="${side?'':'primary '}rx-entry" data-explore="${esc(ref.batch_id)}" data-index="${Number(ref.index)}" data-sha="${esc(ref.result_sha256)}">${caption}</button>`;
+ return `<button class="${side?'':'primary '}rx-entry" data-explore="${esc(ref.batch_id)}" data-index="${Number(ref.index)}" data-sha="${esc(ref.result_sha256)}"${selected}>${caption}</button>`;
 }
 function explorerPin(p){
  const sha=p.get('sha'),vars=(p.get('variables')||'').split(','),start=p.get('start'),end=p.get('end');
@@ -27,6 +29,7 @@ const openExplorer=(()=>{
  const type=r=>r.Type==='Avg'?'均值':r.Type==='Sum'?'累计':r.Type;
  const metricLabel=r=>rtControlName(r.Name)||r.display?.label||(Object.hasOwn(names,r.Name)?names[r.Name]:rtVariableName(r.Name));
  const label=r=>metricLabel(r)+(r.duplicate?' #'+keyOf(r):'');
+ const originalIds=rtSqlIds, numberLabel=rtSqlLabel;
  const fmt=n=>n.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:4});
 
  const canon=s=>String(s||'').trim().toUpperCase();
@@ -94,12 +97,14 @@ const openExplorer=(()=>{
  }
  function restorePin(x,p){
   x.wider=null;
-  const rows=p.ids.map(id=>x.byId.get(id));
+  const rows=p.ids.map(id=>x.byId.get(id)||[...x.byId.values()].find(r=>r.source_sql_ids?.includes(id)));
   if(rows.some(r=>!r||freqOf(r)!==freqOf(rows[0]))||!x.days.includes(p.start)||!x.days.includes(p.end))
     throw Error('原指标或时段与这份结果不一致。');
   x.g=x.groups.get(canon(rows[0].KeyValue));x.f=freqOf(rows[0]);
   x.mode=p.mode||'object';x.targetQuery='';x.metric=rows[0].Name;
-  Object.assign(x,{ids:p.ids,start:p.start,end:p.end,bin:p.bin,query:'',pinned:true,point:p.point,requested:p.point});
+  const ids=rows.map(keyOf);
+  if(new Set(ids).size!==ids.length)throw Error('这些编号对应同一条已核实相同的序列，请只选一次。');
+  Object.assign(x,{ids,start:p.start,end:p.end,bin:p.bin,query:'',pinned:true,point:p.point,requested:p.point});
  }
  function key(x){return JSON.stringify([x.inv.view_token,x.ids,x.start,x.end,x.bin]);}
  function intervals(x){
@@ -108,6 +113,7 @@ const openExplorer=(()=>{
   return [['hour',60,'按小时'],['day',1440,'按日']].filter(([,m])=>m>n&&m%n===0);
  }
  function invalid(x){
+  if(new Set(x.ids).size!==x.ids.length)return '同一个变量编号只能选一次。';
   if(!x.ids.length)return x.mode==='metric'?'请先勾选要查看的对象。':'请至少勾选一个已保存的指标。';
   const i=x.days.indexOf(x.start),j=x.days.indexOf(x.end);
   if(i<0||j<i)return '结束日期不能早于开始日期。';
@@ -171,21 +177,60 @@ const openExplorer=(()=>{
  function head(x){
   return `<header class="viewer-head"><div><h2 id="rx-title">${esc(x.inv?.city||'算例')} · 数据探索</h2>
   <p>${esc(x.caption)}${x.inv?'　'+monthPeriodText(x.inv.period)+' · 求解 '+Number(x.inv.step_minutes)+' min':''}</p></div>
-  <button data-rx="close" autofocus>返回</button></header>`;
+  <button data-rx="close" autofocus>${x.trigger?.closest?.('.batch-export-dialog')?'返回批次包':'返回'}</button></header>`;
+ }
+ function originText(x){
+  const d=x.inv,parent=x.ref?.original_failure;
+  const at=(batch,index)=>`${batch} · 算例 ${index+1}（从 1 起，索引 ${index} 从 0 起）`;
+  return (parent?`所选父批 ${at(parent.batch_id,parent.index)}　补算`:'')+'取值批次 '+at(d.batch,d.index);
+ }
+ function csvName(x){
+  const d=x.inv;
+  return `${d.city}_算例${d.index+1}_${x.start}_${x.end}_${freqLabel(d,x.f)}_${x.bin}_${x.ids.join('_')}.csv`.replace(/[<>:"/\\|?*\x00-\x1f]/g,'_');
+ }
+ function exportScope(x){
+  const d=x.inv,n=x.data.length,parent=x.ref?.original_failure;
+  const items=x.ids.map(id=>{
+   const r=x.byId.get(id),display=rtSeriesUnit(r);
+   const units=r.Units||'无量纲';
+   return `<li><b>${esc(r.KeyValue||'全局')}</b> · ${esc(label(r))} · ${esc(type(r))} · ${esc(units)}
+    ${display.unit!==units?' → '+esc(display.unit):''} <small>${esc(numberLabel(r))}${r.SharedSchedule?' · 共用 '+esc(r.SharedSchedule)+' #'+r.SourceDictionaryIndex:''}</small></li>`;
+  });
+  return `<section class="rx-export">
+   <b>本次 CSV · ${esc(d.city)} · ${esc(x.start)} 至 ${esc(x.end)}</b>
+   <p>${esc(freqLabel(d,x.f))} → ${binName(x)} · <span class="rx-count">${n} 个区间 × ${x.ids.length} 条序列 = ${n*x.ids.length} 行</span></p>
+   <ul>${items.join('')}</ul>
+   <p>${x.bin==='raw'?'按原频率导出。':'导出图上汇总值。要逐条读数，请把显示间隔改为「原记录」后重新查看。'}光标只标记所在区间。</p>
+   ${parent?`<p>所选父批 · 算例 ${parent.index+1} → 补算取值批次 · 算例 ${d.index+1}（均从 1 起）</p>`:''}
+   <details data-rx-detail="columns"><summary>文件、字段与来源</summary>
+    <p>${esc(csvName(x))}</p>
+    <p>${esc(originText(x))}</p>
+    <p>object / name 为对象与变量。interval、source_count 为区间和原始点数。value / units 沿用原单位，display_value / display_unit 为换算列。selected=1 标记当前区间。</p>
+    <p>batch、case_index 指实际取值批次和从 0 起的索引。${parent?'selected_batch、selected_case_index 指所选父批和从 0 起的索引。':''}另附核验状态、用途、结果与 SQL 校验值。${x.ids.some(id=>x.byId.get(id).source_sql_ids)?'equivalent_sql_ids 列出已核实相同的原编号，只计一条序列。':''}</p>
+   </details>
+   <div class="actions"><button class="primary" data-rx="csv">导出当前数据 CSV</button></div>
+   <small>全批标准明细请到批次结果选「导出本批数据包」。整栋逐日显热请从温控算例的「查看冷热图」核对全部系统。</small>
+  </section>`;
  }
  function source(x){
   const d=x.inv;
   return `<details data-rx-detail="source"><summary>来源与核验 · ${esc(d.acceptance_note)}</summary>
-   <p>${esc(x.caption)} · ${esc(d.batch)} · 算例序号 ${d.index}</p>
+   <p>${esc(x.caption)} · ${esc(originText(x))}</p>
    <p>结果 SHA-256　${esc(d.summary_sha256)}<br>SQL SHA-256　${esc(d.sql_sha256)}</p>
    <p>${d.model_sha256?'模型 SHA-256　'+esc(d.model_sha256):'未能核实运行模型，仅使用本库记录。'}</p><p>${esc(d.note)}${d.dictionary.some(r=>r.IsMeter)?' 表计仅在原清单列示，不用于联动或推算碳排放。':''}${d.objects?.partial?' 对象索引只列前一万项。':''}</p></details>`;
+ }
+ function entryRange(x){
+  if(x.pin?.rangeNote)return `<p class="muted" role="status">${esc(x.pin.rangeNote)}</p>`;
+  const m=x.trigger?.closest?.('#result-timeline')?.querySelector('#rt-month')?.value;
+  if(!m||x.pin)return '';
+  return `<p class="muted">概览位于 ${Number(m)} 月。数据探索有独立选区，当前为 ${esc(x.start)} 至 ${esc(x.end)}。可在“选择对象与时段”调整。</p>`;
  }
  function info(x){
   const count=new Set(x.list.filter(g=>g.surface&&g.vars.some(r=>r.Name.startsWith('Surface ')))).size;
   return `<div class="rx-stats"><div><small>全库已登记频率</small><b>${freqs.filter(f=>x.inv.coverage.some(v=>v.frequency===f)).map(f=>esc(freqLabel(x.inv,f))).join(' / ')}</b></div>
    <div><small>已记录表面</small><b>${count} 面</b></div>
    <div><small>已登记分层测点</small><b>${x.inv.stack_selections?.length||0} 项</b></div>
-   ${x.inv.variable_outputs?`<div><small>全变量试验 · 非表计</small><b>${x.inv.variable_outputs.series.toLocaleString('zh-CN')} 条逐步序列</b></div>`:''}</div>`;
+   ${x.inv.variable_outputs?`<div><small>全变量试验 · 非表计</small><b>${x.inv.variable_outputs.series.toLocaleString('zh-CN')} 条逐步序列</b>${x.inv.variable_outputs.raw_series?`<small>同一对象下逐值相同的 ${x.inv.variable_outputs.raw_series-x.inv.variable_outputs.series} 条已合并，原编号可查</small>`:''}</div>`:''}</div>`;
  }
  const norm=s=>String(s??'').normalize('NFKC').trim().toLowerCase();
  function searchable(r,g,inv){
@@ -201,7 +246,7 @@ const openExplorer=(()=>{
    .replace(/(#-?\d+|(?<![a-z_])s_\d+|r\d+-\d+)/g,' $1 ').split(/[\s,，、;；·]+/).filter(Boolean);
   if(!tokens.length)return [];
   const exact=x.search.some(a=>a.original===q);
-  const tests=tokens.map(t=>/^#-?\d+$/.test(t)?a=>keyOf(a.r)===Number(t.slice(1)):
+  const tests=tokens.map(t=>/^#-?\d+$/.test(t)?a=>originalIds(a.r).includes(Number(t.slice(1))):
     /^(?:s_\d+|r\d+-\d+|door_\d+|window_\d+)$/.test(t)?a=>a.members.includes(t):a=>a.text.includes(t));
   const hits=x.search.filter(a=>exact?a.original===q:tests.every(test=>test(a)));
   const rank=a=>Number(tokens.some(t=>a.terms.includes(t)))*10-freqs.indexOf(freqOf(a.r));
@@ -221,7 +266,7 @@ const openExplorer=(()=>{
     const d=r.display||{},name=d.kind||g.kind,z=d.zone||g.zone;
     const obj=[name,r.KeyValue,z&&z!==r.KeyValue&&!name.includes(z)?'相邻 '+z:''].filter(Boolean).join(' · ');
     return '<button type="button" data-rx-hit="'+keyOf(r)+'"><span><b>'+esc(label(r))+'</b> · '+esc(unit(r))+'<small>'+esc(obj)+'</small></span>'+
-     '<span>'+esc(freqLabel(x.inv,freqOf(r)))+' · '+esc(type(r))+' · #'+keyOf(r)+'<small>'+esc(r.Name)+'</small></span></button>';
+     '<span>'+esc(freqLabel(x.inv,freqOf(r)))+' · '+esc(type(r))+' · '+esc(numberLabel(r))+'<small>'+esc(r.Name)+'</small></span></button>';
   }).join('')+(hits.length>(x.limit||30)?'<button data-rx="more">再显示 30 条</button>':'');
   if(!hits.length)box.innerHTML='<small>没有用其他对象代替。可在下方切换查找方式，或按对象核对补测范围。</small>';
   box.scrollTop=x.hitScroll||0;
@@ -257,12 +302,12 @@ const openExplorer=(()=>{
  }
  function metricRows(x){
   const query=norm(x.targetQuery);
-  return x.metrics.get(x.metric).filter(r=>freqOf(r)===x.f&&(!query||norm(r.KeyValue).includes(query)||'#'+keyOf(r)===query));
+  return x.metrics.get(x.metric).filter(r=>freqOf(r)===x.f&&(!query||norm(r.KeyValue).includes(query)||originalIds(r).some(id=>'#'+id===query)));
  }
  function checks(x,rows){
   const byMetric=x.mode==='metric';
   return rows.map(r=>`<label><input type="checkbox" data-rx-id="${keyOf(r)}" ${x.ids.includes(keyOf(r))?'checked':x.ids.length>=4?'disabled':''}>
-   <span>${esc(byMetric?(r.KeyValue||'全局')+' · #'+keyOf(r):label(r))} <small>${esc(unit(r))} · ${esc(type(r))}</small></span></label>`).join('');
+   <span>${esc(byMetric?(r.KeyValue||'全局')+' · '+numberLabel(r):label(r)+(r.source_sql_ids?' · '+numberLabel(r):''))} <small>${esc(unit(r))} · ${esc(type(r))}</small></span></label>`).join('');
  }
  function refreshTargets(x){
   const rows=metricRows(x),node=find('.rx-checks');
@@ -321,6 +366,7 @@ const openExplorer=(()=>{
    ${canPreview(x)?'<button type="button" data-rx="probe">查看补测范围</button>':''}
    ${x.fullOrigin&&canPreview(x,'variables')?'<button type="button" data-rx="verification">返回全量核验</button>':''}
    </div>`}
+   <small>选择框筛选候选项。导出包含下方全部已选曲线，可点 × 移除。仅导出当前算例，显示间隔决定 CSV 的区间。</small>
    <div class="rx-chips">${x.ids.map((id,i)=>{const r=x.byId.get(id);return `<button data-rx-remove="${id}" title="移除此项"><i class="rx-c${i}"></i>${esc(r.KeyValue)} · ${esc(label(r))} ×</button>`;}).join('')}<small>同频可跨对象 · ${x.ids.length}/4</small></div>
    ${ranges(x)}
    <div class="rx-dates">
@@ -371,7 +417,7 @@ const openExplorer=(()=>{
   const axis=v=>Math.abs(v)>9999||Math.abs(v)<.01&&v!==0?v.toExponential(1):Number(v.toFixed(2));
   const tick=(j,align)=>`<text x="${px(j)}" y="118" text-anchor="${align}">${esc(rows[j].range.slice(0,5))}${rows[j].range.includes('–')?' '+rows[j].range.slice(-5):''}</text>`;
   return `<section class="rx-curve rx-c${i}">
-   <header><span><i></i>${esc(r.KeyValue)} · ${esc(label(r))} <small title="${esc(r.Name)}">#${keyOf(r)}</small></span>
+   <header><span><i></i>${esc(r.KeyValue)} · ${esc(label(r))} <small title="${esc(r.Name)}">${esc(numberLabel(r))}</small></span>
    <strong><span data-rx-value></span> <small>${esc(unit(r))} · ${esc(type(r))}</small></strong></header>
    <small class="rx-extrema">最低 ${fmt(min)} · 最高 ${fmt(max)} ${esc(unit(r))}<span data-rx-alt></span></small>
    ${rows.length>1?`<svg viewBox="0 0 ${w} ${h}" data-rx-plot="${i}" role="img" aria-label="${esc(label(r))}，使用上方滑块可逐点读数">
@@ -410,6 +456,11 @@ const openExplorer=(()=>{
   const url=new URL('/',location.origin);
   url.search=new URLSearchParams({panel:'case',section:'result',batch:x.inv.batch,index:x.inv.index,explorer:1,
    sha:x.inv.summary_sha256,variables:x.ids.join(','),start:x.start,end:x.end,bin:x.bin,point:x.point});
+  const parent=x.ref?.original_failure;
+  if(parent){
+   url.searchParams.set('selected_batch',parent.batch_id);
+   url.searchParams.set('selected_index',String(parent.index));
+  }
   if(x.mode==='metric')url.searchParams.set('by','metric');
   return url.href;
  }
@@ -418,21 +469,27 @@ const openExplorer=(()=>{
   const row=x.data[x.point],d=x.inv;
   return ['请结合已存结果分析以下读数，请区分区间均值与累计值，保留原单位和核验范围。',
    x.caption+'　'+d.city+'　'+monthPeriodText(d.period)+'　求解步长 '+d.step_minutes+' min',
-   '批次 '+d.batch+'　算例序号 '+d.index+'　'+d.acceptance_note,
+   originText(x)+'　'+d.acceptance_note,
    '模拟当地时间 '+row.range+'　'+freqLabel(d,x.f)+' / '+binName(x)+'　每个值来自 '+row.count+' 个原始区间',
-   ...x.ids.map((id,i)=>{const r=x.byId.get(id);return [r.KeyValue,label(r),r.Name,'#'+id,type(r),row.values[i],unit(r),r.SharedSchedule?'共用原记录 '+r.SharedSchedule+' #'+r.SourceDictionaryIndex:''].filter(v=>v!=='').join(' · ');}),
+   ...x.ids.map((id,i)=>{const r=x.byId.get(id);return [r.KeyValue,label(r),r.Name,numberLabel(r),type(r),row.values[i],unit(r),r.SharedSchedule?'共用原记录 '+r.SharedSchedule+' #'+r.SourceDictionaryIndex:''].filter(v=>v!=='').join(' · ');}),
    ...new Set(x.ids.map(id=>rtSeriesDirection(x.byId.get(id).Name)).filter(Boolean)),
    '结果 SHA-256 '+d.summary_sha256,'SQL SHA-256 '+d.sql_sha256,'本工作区只读位置 '+locationLink(x)].join('\n');
  }
  function csv(x){
   const d=x.inv;
   const rows=[['batch','case_index','summary_sha256','sql_sha256','city','step_minutes','frequency','display','interval','first_time_index','last_time_index','source_count','variable_id','object','name','statistic','units','value','selected','status','acceptance_note','label','sql_variable_id','sql_object','display_unit','display_value']];
+  const parent=x.ref?.original_failure;
+  if(parent)rows[0].push('selected_batch','selected_case_index');
+  const traced=x.ids.some(id=>x.byId.get(id).source_sql_ids);
+  if(traced)rows[0].push('equivalent_sql_ids');
   x.data.forEach((v,j)=>x.ids.forEach((id,i)=>{
    const r=x.byId.get(id);
    rows.push([d.batch,d.index,d.summary_sha256,d.sql_sha256,d.city,d.step_minutes,x.f,x.bin,v.range,v.first,v.last,v.count,id,
     r.KeyValue,r.Name,r.Type,r.Units,v.values[i],Number(j===x.point),d.registered_status,d.acceptance_note,label(r),r.SourceDictionaryIndex??id,r.SharedSchedule??r.KeyValue,rtSeriesUnit(r).unit,v.values[i]*rtSeriesUnit(r).scale]);
+   if(parent)rows[rows.length-1].push(parent.batch_id,parent.index);
+   if(traced)rows[rows.length-1].push(r.source_sql_ids?.join(' | ')||'');
   }));
-  downloadResultCsv(d.city+'_'+x.start+'_'+x.end+'_'+x.bin+'.csv',rows);
+  downloadResultCsv(csvName(x),rows);
  }
  const pageSize=50;
  function rawTable(x){
@@ -440,7 +497,7 @@ const openExplorer=(()=>{
   const last=Math.min(first+pageSize,n),size=x.data[0].count;
   const headers=x.ids.map(id=>{
    const r=x.byId.get(id);
-   return `<th title="${esc(r.Name)}">${esc(r.KeyValue)} · #${id}<br>${esc(label(r))} / ${esc(unit(r))}</th>`;
+   return `<th title="${esc(r.Name)}">${esc(r.KeyValue)} · ${esc(numberLabel(r))}<br>${esc(label(r))} / ${esc(unit(r))}</th>`;
   }).join('');
   const rows=raw.slice(first,last).map((r,i)=>{
    const point=Math.floor((first+i)/size);
@@ -461,14 +518,15 @@ const openExplorer=(()=>{
    ${x.ids.map((id,i)=>chart(x,x.byId.get(id),i)).join('')}
    <p class="muted">${x.data.length>1?'点击曲线固定读数，再点恢复跟随。':''}当地模拟时间 · ${x.bin==='raw'?'保留原始统计口径。':'等长区间按 Avg 求均值、Sum 求和。'}${[...new Set(x.ids.map(id=>rtSeriesDirection(x.byId.get(id).Name)).filter(Boolean))].join(' ')}</p>
    ${chartPrompts.box('rx-question','例如，此时热流朝哪个方向？能否据此判断房间制冷需求？')}
-   <div class="actions"><button data-rx="position">复制读数位置</button><button data-rx="ai">带着读数问 AI</button><button data-rx="csv">导出当前数据 CSV</button></div>
+   <div class="actions"><button data-rx="position">复制读数位置</button><button data-rx="ai">带着读数问 AI</button></div>
+   ${exportScope(x)}
    <details data-rx-detail="numbers"><summary>查看原始数值 · ${x.answers[0].rows.length} 个区间</summary>
     <small>点击时刻固定图上对应区间。${x.bin==='raw'?'':'图中已汇总，下表保留原始频率和原单位。'}</small>
     <div id="rx-table">${rawTable(x)}</div></details>`;
  }
  function render(x,focus){
   remember();
-  dlg.innerHTML=head(x)+`<div class="rx-scroll">${info(x)}${source(x)}${controls(x)}${roofPeaks.section(x)}<div class="rx-chart">${plot(x)}</div></div>`;
+  dlg.innerHTML=head(x)+`<div class="rx-scroll">${info(x)}${entryRange(x)}${source(x)}${controls(x)}${roofPeaks.section(x)}<div class="rx-chart">${plot(x)}</div></div>`;
   filterObjects(x);
   // A readout link already specifies the curves and time. Show the point first
   // on wide screens too, without overriding sections reopened by the reader.
@@ -627,7 +685,7 @@ const openExplorer=(()=>{
   if(!dlg)init();
   const scope=[ref.batch_id,ref.index,ref.result_sha256].join(':'),id=++serial;
   const owner=S.executionResults?.id===ref.batch_id?S.executionResults:S.execution?.batches?.find(b=>b.id===ref.batch_id);
-  const caption=[owner?.record_name,owner?.revision?'v'+owner.revision:'','算例 '+(Number(ref.index)+1)].filter(Boolean).join(' · ');
+  const caption=[owner?.record_name,owner?.revision?'v'+owner.revision:'',(ref.original_failure?'补算取值 · ':'')+'算例 '+(Number(ref.index)+1)+'（从 1 起）'].filter(Boolean).join(' · ');
   const x=active={ref,trigger,pin,caption};
   dlg.innerHTML=head(x)+'<div class="rx-scroll"><p role="status">正在核对已保存的输出清单，可先返回。</p></div>';
   if(!dlg.open)dlg.showModal();
@@ -662,7 +720,8 @@ const openExplorer=(()=>{
   const b=e.target.closest('[data-explore]');
   if(!b)return;
   e.preventDefault();e.stopImmediatePropagation();
-  void open({batch_id:b.dataset.explore,index:+b.dataset.index,result_sha256:b.dataset.sha},b);
+  void open({batch_id:b.dataset.explore,index:+b.dataset.index,result_sha256:b.dataset.sha,
+    original_failure:b.dataset.parentBatch?{batch_id:b.dataset.parentBatch,index:Number(b.dataset.parentIndex)}:null},b);
  },true);
  return open;
 })();

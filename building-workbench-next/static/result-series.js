@@ -13,6 +13,13 @@ function rtControlName(name){
  const wall=/^NX (\S+) (State|Face)$/.exec(name);
  return wall?wall[1]+(wall[2]==='State'?' · 压缩 C 时间占比':' · A 面朝外时间占比'):'';
 }
+// Equivalent IDs are supplied only after dictionary and full time-series checks.
+function rtSqlIds(row){
+ return row.source_sql_ids||[row.ReportDataDictionaryIndex];
+}
+function rtSqlLabel(row){
+ return rtSqlIds(row).map(id=>'#'+id).join(' / ')+(row.source_sql_ids?' · 已核实相同':'');
+}
 function rtVariableName(name){
  const labels={
   'Zone Ideal Loads Zone Sensible Heating Energy':'房间系统显热供暖需求',

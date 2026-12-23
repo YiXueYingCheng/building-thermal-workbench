@@ -54,7 +54,7 @@ def queue_receipts(root, site, matches):
 
 
 def read(store, ident, revision, site, *, inventory=False, known_token=None):
-    from material_scope_design import preview
+    from material_scope_design import preview, site_reading
     with store.connect() as db:
         row = db.execute('SELECT payload FROM comparison_designs WHERE id=? AND revision=?',
                          (ident, revision)).fetchone()
@@ -82,15 +82,27 @@ def read(store, ident, revision, site, *, inventory=False, known_token=None):
                     material=report['axes'][0]['values'][cells[0]//2], status='待核对')
         items.append(item)
         try:
-            problems = []
+            hit, restricted, problems = site_reading(cell, site)
             for index in cells:
                 c = report['cells'][index]
                 require(c.get('pin') == ref and c.get('input') == cell.get('input'), '当前逐墙输入或绑定版本与原设计不符。')
-                issues = c.get('evidence_issues', {})
-                problems += issues.get('common', []) + issues.get('sites', {}).get(site, [])
-            hits = [o for o in cell['observations'] if o['site'] == site]
-            if hits and not problems:
-                item.update(status='已有可复用结果', result=hits[0])
+                if index != cells[0]:
+                    problems.extend(site_reading(c, site)[2])
+            sources = cell.get('source_candidates', {}).get(site, [])
+            if sources:
+                item['source_candidates'] = sources
+            # A choice or a broken pin is not a missing budget. Keep ordinary queue links intact.
+            if problems and (any(o['eligible'] for o in sources)
+                             or not any(r['review'] in queued for r in matches[key])):
+                item.update(status='来源待核对', reason='；'.join(sorted(set(problems))))
+                continue
+            if restricted:
+                item['restricted'] = restricted
+                if not hit:
+                    item.update(status='用途待核对')
+                    continue
+            if hit and not problems:
+                item.update(status='已有可复用结果', result=hit)
                 continue
             candidates, submitted, outdated = [], [], []
             for receipt in matches[key]:

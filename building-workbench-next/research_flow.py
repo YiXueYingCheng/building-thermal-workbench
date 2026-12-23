@@ -11,6 +11,7 @@ from foundation import owned
 from output_resolution import days
 from result_timeline import require
 from research_questions import handle
+from result_purpose import preview
 
 
 def filters(query):
@@ -29,7 +30,7 @@ def filters(query):
             '请用原批次、算例序号与结果指纹共同定位。')
     require('batch' in f or f.get('city'), '请指定地点，或指定已核对的原批次。')
     require(f.setdefault('focus','outside') in ('outside','inside','inward')
-            and f.setdefault('frequency','Timestep') in ('Timestep','Hourly')
+            and f.setdefault('frequency','auto') in ('auto','Timestep','Hourly')
             and f.get('season','summer')=='summer','请核对观测量、保存频率或季节。')
     require('days' not in f or f['days'].isdigit() and 1<=int(f['days'])<=31, '请指定 1 至 31 天。')
     require(('start' in f)==('end' in f),'请选择完整日期范围。')
@@ -40,24 +41,36 @@ def filters(query):
     return f
 
 
-def find_sources(root, f):
+def find_sources(root, f, *, parent=None):
     path = owned(Path(root)/'data/execution/queue.sqlite',root)
     if not path.is_file():
         return []
     clause, args = '', []
-    if 'batch' in f:
-        clause=' WHERE j.batch=? AND j.idx=?'
-        args=[f['batch'],int(f['index'])]
+    if parent:
+        clause=""" WHERE json_extract(b.plan,'$.probe_derivation.source.batch')=?
+                    AND json_extract(b.plan,'$.probe_derivation.source.index')=?
+                    AND json_extract(b.plan,'$.probe_derivation.source.sha256')=?"""
+        args=[parent['batch'],parent['index'],parent['sha256']]
+    elif 'batch' in f:
+        clause=' WHERE j.batch=?'
+        args=[f['batch']]
+        if 'index' in f:
+            clause+=' AND j.idx=?'
+            args.append(int(f['index']))
     rows=[]
     with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as db:
-        sql="""SELECT j.batch,j.idx,j.result_sha256,j.status,
-            json_extract(b.plan,'$.cases['||j.idx||'].city'),
-            json_extract(b.plan,'$.cases['||j.idx||'].period'),
-            json_extract(b.plan,'$.record_name'), json_extract(b.plan,'$.revision'),
-            json_extract(b.plan,'$.probe_derivation.source'),
-            json_extract(b.plan,'$.cases['||j.idx||'].step_minutes')
-            FROM jobs j JOIN batches b ON j.batch=b.id"""
-        for b,i,h,s,city,p,name,rev,parent,step in db.execute(sql+clause+' ORDER BY j.updated DESC,j.batch,j.idx',args):
+        db.row_factory=sqlite3.Row
+        sql="""SELECT j.*,
+            json_extract(b.plan,'$.cases['||j.idx||'].city') AS city,
+            json_extract(b.plan,'$.cases['||j.idx||'].period') AS period,
+            json_extract(b.plan,'$.record_name') AS name, json_extract(b.plan,'$.revision') AS revision,
+            json_extract(b.plan,'$.probe_derivation.source') AS parent,
+            json_extract(b.plan,'$.cases['||j.idx||'].step_minutes') AS step_minutes,
+            json_extract(b.plan,'$.cases['||j.idx||'].mode') AS mode
+            FROM jobs j JOIN batches b ON j.batch=b.id
+            AND typeof(j.idx)='integer' AND j.idx>=0 AND j.idx<json_array_length(b.plan,'$.cases')"""
+        for row in db.execute(sql+clause+' ORDER BY j.updated DESC,j.batch,j.idx',args):
+            city,p=row['city'],row['period']
             if not p or f.get('city','').casefold() not in (city or '').casefold():
                 continue
             period=json.loads(p)
@@ -69,13 +82,17 @@ def find_sources(root, f):
                     continue
             elif 'days' in f and days(period)!=int(f['days']):
                 continue
-            if 'batch' in f:
-                require(h==f['sha'],'结果指纹已改变，请重新选择。')
-            rows.append(dict(batch=b,index=i,sha=h,status=s,city=city,period=period,step_minutes=step,
-                             name=name,revision=rev,parent=json.loads(parent) if parent else None))
-            if len(rows)>80:
+            if 'sha' in f:
+                require(row['result_sha256']==f['sha'],'结果指纹已改变，请重新选择。')
+            rows.append(dict(row,period=period))
+            if len(rows)>80 and 'batch' not in f and not parent:
                 raise ValueError('候选算例过多，请指定日期或通过结果索引选择一个批次。')
-    return rows
+    def candidate(job):
+        keys=('batch','status','city','period','step_minutes','name','revision','mode')
+        return dict({k:job[k] for k in keys}, index=job['idx'], sha=job['result_sha256'],
+                    parent=json.loads(job['parent']) if job['parent'] else None,
+                    purpose=preview(root,job,selected='index' in f))
+    return [candidate(row) for row in rows]
 
 
 def _params(f, row):
@@ -83,13 +100,36 @@ def _params(f, row):
         k:row[k] for k in ('batch','index','sha')}
 
 
+def _existing_steps(root, ref, point, rows):
+    """Only check registered children. Do not plan a new run for an hourly gap."""
+    from output_reuse import reuse
+    result = dict(checked=0, rejected=[], reused=None)
+    for row in rows:
+        if (row.get('parent') != ref or row['status'] not in ('passed','reused')
+                or row.get('purpose',{}).get('state') != 'automatic'):
+            continue
+        child = dict(batch=row['batch'], index=row['index'], sha256=row['sha'])
+        decision = reuse(root, ref, child, 'selected', points=[point])
+        result['checked'] += 1
+        if decision['reusable']:
+            require(decision['target']==ref and decision['source']==child, '复用依据已有变化，请重新核对。')
+            result['reused'] = decision
+            break
+        if len(result['rejected']) < 5:
+            result['rejected'].append(dict(batch=row['batch'], reason=decision['reason']))
+    return result
+
+
 def _answer(root,store,query):
     f=filters(query)
     sources=find_sources(root,f)
     result=dict(schema=1,scope=f,choices=sources,readonly=True,status='choose',new_cases=None)
-    eligible=[r for r in sources if r['status'] in ('passed','reused') and r['sha']]
+    eligible=[r for r in sources if r['status'] in ('passed','reused') and r['sha']
+              and r.get('purpose',{}).get('state') in (None,'automatic','unexamined')]
     if not eligible:
-        return dict(result,status='unavailable',message='没有匹配的自动核验结果。请核对地点、天数和结果状态。')
+        message=('选择一条记录核对原件，查看签收范围或待复核原因。' if sources else
+                 '没有匹配的自动核验结果。请核对地点、天数和结果状态。')
+        return dict(result,status='unavailable',message=message)
     # A derivative can only answer for its parent through the full physical
     # and SQL checks below. Never select the newest of unrelated versions.
     refs={(r['batch'],r['index'],r['sha']) for r in eligible}
@@ -99,9 +139,16 @@ def _answer(root,store,query):
         if (p.get('batch'),p.get('index'),p.get('sha256')) not in refs:
             originals.append(r)
         r['link']='/research-questions.html?'+urlencode(_params(f,r))
+    if any(r not in eligible and r['status'] in ('passed','reused','review') for r in sources):
+        return dict(result,message='有的来源用途受限。请选择要核对的原算例，不会自动换用另一份结果。')
     if len(originals)!=1:
         return dict(result,message='存在不同来源。请从候选中明确指定一个原结果，不能并用不同方案的两条曲线。')
     primary=originals[0]
+    if primary.get('purpose',{}).get('state') == 'unexamined':
+        return dict(result,message='请先选定这份汇总，再核对用途与记录。')
+    if 'start' not in f and days(primary['period'])>31:
+        primary.pop('link',None)
+        return dict(result,message='请选择原时段内连续 1 至 31 天，再核对屋面和房间的记录。')
     q=_params(f,primary)
     answer=handle(root,q)
     result.update(original=primary,answer=answer,message=answer['message'],link=primary['link'])
@@ -112,14 +159,19 @@ def _answer(root,store,query):
     if answer['status']=='ready':
         return dict(result,status='ready',new_cases=0)
     proposal=answer.get('suggestion')
-    if not proposal or not answer['links'].get('probe'):
+    existing_only=answer.get('check_timestep_reuse')
+    if not proposal or not (existing_only or answer['links'].get('probe')):
         return dict(result,status='missing',message='原时序不足，不能自动按当前范围补测。请核对频率和时段。')
     point={k:proposal[k] for k in ('zone','fields')}
     point['wall']=proposal['surface']
     ref=dict(batch=q['batch'],index=q['index'],sha256=q['sha'])
-    from probe_planning import resolve as plan
     try:
-        checked=plan(root,store,dict(source=ref,points=[point],tier='selected'))
+        if existing_only:
+            rows=find_sources(root,{},parent=ref) if 'batch' in f else sources
+            checked=_existing_steps(root,ref,point,rows)
+        else:
+            from probe_planning import resolve as plan
+            checked=plan(root,store,dict(source=ref,points=[point],tier='selected'))
     except (ValueError, OSError, KeyError) as exc:
         text=str(exc) if isinstance(exc,ValueError) else '请先核对原模型、气象、作息和程序。'
         return dict(result,status='unavailable',message='已有结果缺项，补测依据未通过。'+text)
@@ -130,11 +182,15 @@ def _answer(root,store,query):
         r=hit['source']
         q.update(batch=r['batch'],index=r['index'],sha=r['sha256'])
         answer=handle(root,q)
-        require(answer['status']=='ready' and answer['source']['sql_sha256']==hit['sql_sha256']
-                and answer['zone']==proposal['zone'], '复用依据已有变化，请重新核对。')
+        require(answer['status']=='ready' and answer['frequency']=='Timestep'
+                and answer['source']['sql_sha256']==hit['sql_sha256']
+                and all(answer[k]==proposal[k] for k in ('surface','zone','start','end')),
+                '复用依据已有变化，请重新核对。')
         return dict(result,status='ready',answer=answer,new_cases=0,link='/research-questions.html?'+urlencode(q),
                     reuse=dict(source=r,reason=hit['reason'],physical_digest=hit['physical_digest']),
                     message='同条件的已存结果完整覆盖本题，两项取自同一次计算。')
+    if existing_only:
+        return dict(result,status='missing',message='原逐时记录有缺项，未核实可复用的同源逐步配对。请核对频率和时段。')
     result['plan']=checked['derivation']
     result['cost']=checked.get('cost')
     result['new_cases']=checked['new_cases']
@@ -148,8 +204,23 @@ def _answer(root,store,query):
 
 def resolve(root,store,query):
     result=_answer(root,store,query)
+    if result['status']=='unavailable' and result['choices'] and not result.get('answer'):
+        result['frequency_note']='用途登记不代表测点齐全。核对依据只读原件，不会签收或提交。'
+        return result
     result['frequency_note'] = (result.get('answer') or {}).get(
         'frequency_note', '尚未确定唯一来源，不能确认模型求解步长或实际保存频率。')
+    answer = result.get('answer') or {}
+    other = answer.get('alternative')
+    if other and result['status'] in ('missing', 'unavailable'):
+        requested = '逐步' if answer['frequency']=='Timestep' else '逐时'
+        note = f"本次指定的{requested}记录不齐。若接受{other['label']}区间均值，可直接查看同一算例的已有记录。"
+        if result['status']=='unavailable':
+            note += result['message']
+        elif result.get('review'):
+            note += '已有补测预算，请核对已有进度。'
+        elif result.get('plan'):
+            note += f'仅在仍需{requested}读数时考虑补测，提交前须另行确认预算。'
+        result['message'] = note
     if result.get('original'):
         from output_footprint import footprint
         def ref(v):

@@ -46,7 +46,12 @@ def inspect(root,job):
     check('引擎正常结束、无严重错误且数据库完整',True)
     check('覆盖所选日期与步长，单位和汇总一致',True,
           f"{raw['period'][0]}月{raw['period'][1]}日—{raw['period'][2]}月{raw['period'][3]}日，{raw['days']} 天，{raw['step_minutes']} min；不要求全年。")
-    fields=('status','site_id','city','mode','period','days','step_minutes','loads','monthly','rooms','temperatures','temperature_extrema','warnings','pending_warnings','checks','daily_reference','time_detail','output_contract')
+    fields=('status','site_id','city','mode','period','days','step_minutes','loads','monthly','rooms','temperatures','temperature_extrema','warnings','pending_warnings','checks','daily_reference','output_contract')
+    if case.get('output_contract')=='timeseries_timestep_v1' and 'variable_profile' not in case:
+        from output_resolution import check_timestep_receipt
+        check_timestep_receipt(fresh.get('time_detail'), raw.get('time_detail'))
+    else:
+        fields+=('time_detail',)
     check('重新读取的数值和警告与原汇总一致',all(fresh.get(k)==raw.get(k) for k in fields))
     check('确有待用户判断的警告',bool(raw['pending_warnings']))
     _,current,_=target(root,j['batch'],j['idx']);verify_artifacts(raw,root)

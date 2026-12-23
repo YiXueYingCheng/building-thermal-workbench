@@ -4,6 +4,7 @@ import copy
 from calendar_library import stable_numbers
 from component_library import Library, verify
 from contracts import calculation_recipe, normalize
+from design_purpose import comparison_use
 from foundation import canonical, digest, loads, now
 from inspection_io import reading
 from pair_evidence import pin, source
@@ -113,79 +114,202 @@ def target(base, material, walls, all_walls):
     return result
 
 
-def observations(store, r, index, expected):
-    scope = r['factors']['scope']
-    sites = store.catalog['sites']
+_STATUS = {'passed':'核验通过', 'reused':'已复用', 'review':'待复核', 'failed':'执行失败',
+           'pending':'已排队', 'running':'计算中', 'cancelled':'已取消', 'interrupted':'已中断'}
+
+
+def _candidate(store, r, sid, option, case):
+    """Keep the batch visible without exporting private evidence or unusable readings."""
+    site = store.catalog['sites'][sid]
+    status = case.get('status') or 'unknown'
+    evidence = case.get('evidence') or {}
+    key = option['id']
+    identity = evidence.get('result_sha256') or case.get('identity') or digest(case)
+    row = dict(source=key, identity=identity, name=option.get('name') or key, status=status,
+               label=_STATUS.get(status, '待核对'), eligible=False, reason='', selected=False)
+    if evidence.get('batch_id') == key and type(evidence.get('index')) is int and evidence['index'] >= 0:
+        row['index'] = evidence['index']
+        if status in ('passed','reused') and evidence.get('result_sha256'):
+            row['detail'] = dict(batch=key, index=evidence['index'], site=sid, sha256=identity, pin=pin(r))
+    if status not in ('passed', 'reused'):
+        row['reason'] = row['label']+'，尚无可复用的核验结果'
+    elif (case.get('mode') != 'controlled' or case.get('period') != r['factors']['scope']['period']
+          or case.get('step_minutes') != r['numerics']['step_minutes'] or not site.get('eligible',True)
+          or not case.get('weather_sha256') or case['weather_sha256'] != site['weather'].get('sha256')):
+        row['reason'] = '已有结果的气象、时段或步长不符合本次要求'
+    else:
+        purpose = comparison_use(store.root, case)
+        if purpose:
+            row.update(purpose=purpose, label=purpose['label'])
+            if not purpose['eligible']:
+                row['reason'] = purpose['reason']
+                return row
+        loads = case.get('loads') or {}
+        try:
+            row['loads'] = {k:results.finite(loads[k]) for k in ('heating_kWh','cooling_kWh','total_kWh')}
+        except (ValueError, KeyError, TypeError):
+            row['reason'] = '已有结果缺少完整的供暖、制冷或合计需求'
+        else:
+            row['eligible'] = True
+    return row
+
+
+def _reading(row):
+    return {k:row[k] for k in ('source','identity','detail','purpose','loads') if k in row}
+
+
+def _check_aliases(rows):
+    # Even a pinned batch cannot bypass the signed scope on the same result.
+    held = {o['identity'] for o in rows if o.get('purpose') and not o['purpose']['eligible']}
+    signed = {o['identity'] for o in rows if o.get('purpose') and o['eligible']}
+    loads, conflicts = {}, set()
+    for o in rows:
+        if o['eligible'] and loads.setdefault(o['identity'], o['loads'])!=o['loads']:
+            conflicts.add(o['identity'])
+    for o in rows:
+        if o['eligible'] and o['identity'] in conflicts:
+            o.update(eligible=False, reason='同一结果指纹对应的读数不一致，请核对原批次。')
+            del o['loads']
+        elif o['eligible'] and o['identity'] in held:
+            o.update(eligible=False, reason='同一结果有尚未核准本次用途的记录，仅供查阅。')
+            del o['loads']
+        elif o['eligible'] and o['identity'] in signed and not o.get('purpose'):
+            o.update(eligible=False, reason='同一结果已有用途说明，请从带说明的原来源核对。')
+            del o['loads']
+
+
+def _distinct_readings(valid, rerun_sources):
+    """A repeated reference or a verified, agreeing rerun does not add a new contrast."""
+    hits = {}
+    for row in valid:
+        key = row['identity']
+        if key not in hits or row.get('purpose'):
+            hits[key] = row
+    redundant = set()
+    originals = {(o['source'],o['identity'],o['detail']['index']):o for o in valid if o.get('detail')}
+    for identity, hit in hits.items():
+        ref = rerun_sources.get(hit['source'])
+        if not ref or not hit.get('detail'):
+            continue
+        parent = originals.get((ref['parent'],ref['result_sha256'],ref['index']))
+        if parent and identity!=ref['result_sha256'] and hit['loads']==parent['loads']:
+            redundant.add(identity)
+    return {key:v for key,v in hits.items() if key not in redundant} or hits
+
+
+def observations(store, r, index, expected, *, candidates=None, requested=None, edge_cases=None):
+    """Resolve each site independently. Keep unselected history separate from readings."""
     options = results.choices(r, store.catalog, store.root, index)
     rerun_sources = {o['id']:o['rerun_source'] for o in options if o.get('rerun_source')}
-    rows = {sid:{} for sid in scope['site_ids']}
+    by_site = {sid:[] for sid in r['factors']['scope']['site_ids']}
+    sites = store.catalog['sites']
     common = set()
-    local = {sid:set() for sid in rows}
     for option in options:
         if 'controlled' not in option['modes']:
             continue
         data, problem = source(r, options, option['id'], 'controlled', store.catalog, store.root)
         if problem:
             common.add(problem)
+            continue
         for sid, case in (data or {}).get('cases', {}).items():
-            if sid in expected and option['id'] != expected[sid]['source']:
-                continue
-            if sid not in rows:
-                continue
-            if case.get('status') not in ('passed','reused'):
-                local[sid].add('该地点已有记录，尚无可复用的核验结果')
-                continue
-            if (case.get('mode') != 'controlled' or case.get('period') != scope['period'] or
-                    case.get('step_minutes') != r['numerics']['step_minutes'] or not sites[sid].get('eligible',True)
-                    or not case.get('weather_sha256') or case['weather_sha256'] != sites[sid]['weather'].get('sha256')):
-                local[sid].add('已有结果的气象、时段或步长不符合本次要求')
-                continue
-            loads_ = case.get('loads') or {}
-            try:
-                values = {k:results.finite(loads_[k]) for k in ('heating_kWh','cooling_kWh','total_kWh')}
-            except (ValueError, KeyError):
-                local[sid].add('已有结果缺少完整的供暖、制冷或合计需求')
-                continue
-            evidence = case.get('evidence') or {}
-            identity = evidence.get('result_sha256') or case.get('identity') or digest(case)
-            if sid not in expected or identity == expected[sid]['identity']:
-                row = dict(source=option['id'], loads=values, identity=identity)
-                if (evidence.get('batch_id') == option['id'] and type(evidence.get('index')) is int
-                        and evidence.get('result_sha256')):
-                    row['detail'] = dict(batch=option['id'], index=evidence['index'], site=sid,
-                                         sha256=evidence['result_sha256'], pin=pin(r))
-                rows[sid][identity] = row
-    ready = []
-    for sid, hits in rows.items():
-        # Repeated executions can corroborate a reading, never create another
-        # scope contrast. Keep disagreements and unrelated batches for review.
-        redundant = set()
-        for identity, hit in hits.items():
-            ref = rerun_sources.get(hit['source'])
-            if not ref or not hit.get('detail'):
-                continue
-            parent = hits.get(ref['result_sha256'])
-            if (parent and parent.get('detail') and parent['source']==ref['parent']
-                    and parent['detail']['index']==ref['index'] and identity!=ref['result_sha256']
-                    and hit['loads']==parent['loads']):
-                redundant.add(identity)
-        hits = {key:hit for key,hit in hits.items() if key not in redundant}
-        if len(hits)>1:
-            local[sid].add('同一地点有多份不同结果，须先核对来源')
-        elif hits:
-            ready.append(dict(site=sid, city=sites[sid]['name'], **next(iter(hits.values()))))
-    for sid in expected:
-        if not rows.get(sid):
-            local.setdefault(sid,set()).add('保存时采用的结果未能复核，请检查原批次。')
-    return ready, dict(common=sorted(common),sites={k:sorted(v) for k,v in local.items() if v})
+            if sid in by_site:
+                row = _candidate(store, r, sid, option, case)
+                by_site[sid].append(row)
+                if edge_cases is not None and row['eligible']:
+                    edge_cases[r['id'], r['revision'], sid, row['source'], row['identity']] = case
+    ready, local, restricted = [], {}, {}
+    for sid, rows in by_site.items():
+        _check_aliases(rows)
+        binding = expected.get(sid, (requested or {}).get(sid))
+        if candidates is not None and rows:
+            candidates[sid] = rows
+        reasons = set()
+        current = rows
+        if binding is not None:
+            current = [o for o in rows if o['source']==binding['source'] and o['identity']==binding['identity']]
+            if len(current)!=1:
+                reasons.add('保存时采用的结果未能复核，请检查原批次。')
+            if sid in expected:
+                for o in rows:
+                    o['bound'] = o in current
+                    if o['eligible'] and not o['bound']:
+                        reason = ('原批次的结果指纹已变化。' if o['source']==binding['source']
+                                  else '本地点已绑定其他来源，不能自动替换。')
+                        o.update(eligible=False, reason=reason)
+                        del o['loads']
+        held = [o for o in current if o.get('purpose') and not o['purpose']['eligible']]
+        if held:
+            restricted[sid] = [dict(site=sid, city=sites[sid]['name'], **_reading(o)) for o in held]
+        valid = [o for o in current if o['eligible']]
+        scoped = {o['identity'] for o in held+valid if o.get('purpose')}
+        reasons.update(o['reason'] for o in current if o['reason'] and
+                       (o['identity'] not in scoped or o['status'] not in ('passed','reused')))
+        hits = _distinct_readings(valid, rerun_sources)
+        if candidates is not None and valid and (reasons or held or len(hits)>1):
+            reasons = {'同一地点有多条记录，请明确选择一份可用来源。'}
+        elif len(hits)>1:
+            reasons.add('同一地点有多份不同结果，须先核对来源')
+        if common:
+            for o in valid:
+                o.update(eligible=False, reason='另有整批来源未能核验，请先核对。')
+                del o['loads']
+        if reasons:
+            local[sid] = sorted(reasons)
+        elif hits and not common:
+            chosen = next(iter(hits.values()))
+            chosen['selected'] = True
+            ready.append(dict(site=sid, city=sites[sid]['name'], **_reading(chosen)))
+    issues = dict(common=sorted(common), sites=local)
+    if restricted:
+        issues['restricted'] = restricted
+    return ready, issues
 
 
-def preview(store, body, *, saved=None):
+def _source_choices(body, scope):
+    choices = [{} for _ in range(4)]
+    items = body.get('source_choices', [])
+    require(isinstance(items, list), '请按格和地点选择来源。')
+    for item in items:
+        require(isinstance(item,dict) and set(item)=={'cell','site','source','identity'}
+                and type(item['cell']) is int and 0<=item['cell']<4
+                and all(isinstance(item[k], str) and item[k] for k in ('site','source','identity'))
+                and item['site'] in scope['site_ids'], '来源选择的格号、地点或身份不符。')
+        group = choices[item['cell']]
+        require(item['site'] not in group, '同一格同一地点只能选择一份来源。')
+        group[item['site']] = dict(source=item['source'], identity=item['identity'])
+    return choices
+
+
+def _check_selection(cell, requested):
+    for site, choice in requested.items():
+        require(any(o['site']==site and o['source']==choice['source'] and o['identity']==choice['identity']
+                    for o in cell['observations']), '所选来源无法核验或不满足本次用途，请重新选择。')
+
+
+def site_reading(cell, site):
+    """Use the current preview for display, comparison and budget eligibility."""
+    issues = cell.get('evidence_issues', {})
+    problems = list(issues.get('common', ())) + issues.get('sites', {}).get(site, [])
+    restricted = issues.get('restricted', {}).get(site, [])
+    hit = next((o for o in cell['observations'] if o['site'] == site), None)
+    return hit, restricted, problems
+
+
+def preview(store, body, *, saved=None, editing=False, edge_cases=None):
     base = store.study_record(body['base'])
+    selections = _source_choices(body, base['factors']['scope'])
     require(base['factors']['condition']['operation']['mode'] in ('controlled','both'), '这项对照需要温控冷热需求。')
     versions = records(store, base)
     refs = materials(store, versions)
     prior = saved['material_scope'] if saved else {}
+    selecting = (saved and any(selections) and saved['base']==body['base']
+                 and prior['other_material']==body.get('other_material'))
+    if selecting:
+        editing = False  # A source choice must not populate previously empty cells.
+    bindings = prior.get('sources', [{} for _ in range(4)])
+    require(isinstance(bindings,list) and len(bindings)==4 and all(
+        isinstance(b,dict) and all(isinstance(ref,dict) and ref.get('source') and ref.get('identity')
+                                  for ref in b.values()) for b in bindings), '保存的来源清单不完整。')
     if prior.get('other_snapshot'):
         ref = verify(prior['other_snapshot'], 'material')
         refs[ref['sha256']] = ref
@@ -210,7 +334,7 @@ def preview(store, body, *, saved=None):
         labels.append(material['name']+' · v'+str(material['revision']) if material else '原墙')
         for col, walls in enumerate(wall_sets):
             i = 2*row+col
-            item = dict(pin=None, walls=walls if material else [], observations=[], notes=[])
+            item = dict(pin=None, walls=walls if material else [], observations=[], notes=[], source_candidates={})
             cells.append(item)
             try:
                 expected = target(base, material, walls, wall_sets[0])
@@ -219,19 +343,29 @@ def preview(store, body, *, saved=None):
                 continue
             sig = fingerprint(expected)
             item['input'] = sig
+            unchanged = saved and saved['base']==body['base'] and (row==0 or keys[1]==prior['other_material'])
+            keep = saved and (not editing or unchanged or prior['inputs'][i]==sig)
             if col and cells[i-1].get('input')==sig:
+                if keep:
+                    origins = saved.get('cell_origins', {})
+                    require(prior['inputs'][i-1]==prior['inputs'][i]==sig
+                            and saved['cells'][i-1]==saved['cells'][i] and bindings[i-1]==bindings[i]
+                            and origins.get(str(i-1))==origins.get(str(i)), '两格共用的版本、输入或来源不一致，请核对原设计。')
+                require(all(selections[i-1].get(sid)==ref for sid,ref in selections[i].items()),
+                        '共用格请从左格选择同一份来源。')
                 cells[i] = dict(cells[i-1], shared=i-1)
                 continue
             matches = pins.get(sig, [])
-            if saved:
+            if keep:
                 require(prior['inputs'][i]==sig,'保存的逐墙输入已变化，请重新预览。')
                 bound = saved['cells'][i]
-                if not bound and matches:
+                if not bound and matches and not editing:
                     item['status']='发现匹配方案，调整设计后可确认选用'
                     continue
                 if bound:
                     matches = [r for r in matches if pin(r)==bound]
                     if not matches:
+                        require(not editing, '已绑定的方案版本待核对，请检查原设计。')
                         item['status']='已绑定的方案版本待核对'
                         continue
             if not matches:
@@ -248,23 +382,31 @@ def preview(store, body, *, saved=None):
                                 sources=sorted({o['source'] for o in observations_})))
                 continue
             found = []
-            expected = prior['sources'][i] if saved and prior.get('sources') else {}
+            expected = bindings[i] if keep else {}
+            require(all(sid not in expected or expected[sid]==ref for sid,ref in selections[i].items()),
+                    '该地点已绑定来源，不能换用其他批次。')
             for r in matches:
-                k = (r['id'],r['revision'],digest(expected))
+                k = (r['id'],r['revision'],digest([expected,selections[i]]))
                 if k not in memo:
-                    memo[k] = observations(store, r, index, expected)
-                obs, notes = memo[k]
-                found.append((r,obs,notes))
-            ready = [x for x in found if x[1]]
-            if len(ready)>1 and len({digest(x[1]) for x in ready})>1:
+                    candidates = {}
+                    obs, issues = observations(store, r, index, expected, candidates=candidates,
+                                               requested=selections[i], edge_cases=edge_cases)
+                    memo[k] = obs, issues, candidates
+                found.append((r,*memo[k]))
+            ready = [x for x in found if x[1] or any(o['eligible'] for rows in x[3].values() for o in rows)]
+            if len(ready)>1 and len({digest([x[1],x[3]]) for x in ready})>1:
                 item['status']='有多份已核验来源，待选用'
                 continue
-            r, obs, evidence = (ready or found)[0]
+            r, obs, evidence, candidates = (ready or [x for x in found if x[2].get('restricted')] or found)[0]
             notes = sorted(set(evidence['common']).union(*evidence['sites'].values()))
-            item.update(pin=pin(r), name=r['name'], observations=obs, notes=notes, evidence_issues=evidence)
+            item.update(pin=pin(r), name=r['name'], observations=obs, notes=notes, evidence_issues=evidence,
+                        source_candidates=candidates)
             n = len(base['factors']['scope']['site_ids'])
             item['status'] = ('已有核验结果' if len(obs)==n else f'{len(obs)}/{n} 地点有核验结果' if obs
-                              else '来源待核对' if notes else '已有方案，缺核验结果')
+                              else '来源待核对' if notes else '用途待核对' if evidence.get('restricted')
+                              else '已有方案，缺核验结果')
+    for item, requested in zip(cells, selections):
+        _check_selection(item, requested)
     if labels[0]==labels[1]:
         labels=[label+' · '+refs[key]['id'][-8:] for label,key in zip(labels,keys)]
     axes = [dict(name='材料版本', values=labels),dict(name='铺设范围', values=['全部外墙','空调房外墙'])]
@@ -282,6 +424,8 @@ def preview(store, body, *, saved=None):
             if not issues['common'] and not issues['sites'].get(obs['site']):
                 alternate.append(dict(step=step, **obs))
     out['original_wall_references'] = alternate
+    if selecting:
+        out['source_updates'] = [selections[cell.get('shared',i)] for i,cell in enumerate(cells)]
     out['token']=digest(out)
     if body.get('action')=='confirm-material-scope':
         out['other_snapshot']=refs.get(keys[1])
@@ -307,8 +451,17 @@ def handle(store, body):
     valid_pin(store, body.get('base'))
     if action == 'material-scope-options':
         return choices(store, body['base'])
+    saved = None
+    if body.get('expected_revision'):
+        with store.connect() as db:
+            ensure(db)
+            row = db.execute('SELECT payload FROM comparison_designs WHERE id=? AND revision=?',
+                             (body.get('id'), body['expected_revision'])).fetchone()
+        require(row and type(body['expected_revision']) is int, '设计版本已变化，请重开设计。')
+        saved = loads(row[0])
+        require('material_scope' in saved, '该设计使用其他对照因素。')
     with reading():
-        report = preview(store, body)
+        report = preview(store, body, saved=saved, editing=True)
     if action == 'preview-material-scope':
         return report
     require(action=='confirm-material-scope' and report['token']==body.get('token'), '输入或结果来源已变化，请重新预览后确认。')
@@ -332,9 +485,8 @@ def prepare_site_budgets(store, body, progress=None):
     require(weather.get('eligible') and weather.get('weather',{}).get('sha256'),'所选地点缺少有效气象。')
     groups={}
     for i,c in enumerate(report['cells']):
-        issues=c.get('evidence_issues',{})
-        if (not c['pin'] or any(o['site']==site for o in c['observations']) or
-                issues.get('common') or issues.get('sites',{}).get(site)):continue
+        hit, restricted, problems = site_reading(c, site)
+        if not c['pin'] or hit or restricted or problems:continue
         pin_=c['pin']
         key=(pin_['id'],pin_['revision'],c['input'])
         groups.setdefault(key,[]).append(i)

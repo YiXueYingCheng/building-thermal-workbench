@@ -5,7 +5,7 @@
 ## 安装或升级
 
 - **第一次运行**　[安装与依赖配置](INSTALL.md) · [首次试用，从示例到两日算例](FIRST_TRIAL.md) · [核对下载文件](VERIFY_DOWNLOAD.md)
-- **已有方案和计算结果**　[升级到 v0.73.19、备份和恢复](UPGRADE_TO_0_73_19.md)
+- **已有方案和计算结果**　[升级到 v0.73.20、备份和恢复](UPGRADE_TO_0_73_20.md)
 - **启动或调度遇到问题**　[普通 Windows 启动、后台诊断与批次恢复](START_AND_RECOVER.md) · [运行依赖](DEPENDENCIES.md)
 
 ## 建模与计算
@@ -24,6 +24,8 @@
 - **让本机 Agent 只读核对**　[用中文询问已有结果](ASK_RESULTS.md) · [从问题到峰值区间](ONEFLOW.md)
 
 ## 查看、比较与导出结果
+
+- [核对四格来源与导出范围](RESULT_SOURCES.md) · [用已有逐步记录看整栋逐日显热需求](DAILY_BUILDING_LOADS.md)
 
 | 遇到的情况 | 操作说明 |
 | --- | --- |

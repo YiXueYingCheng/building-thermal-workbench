@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 from foundation import digest, now
 from schedule_sharing import display_dictionary
 from execution_results import HEAT, COOL
+import daily_load_derivation as derived
 from result_availability import jobs, check_file, path_checked, stamp
 from review_evidence import reviewed
 from review_annotations import summary as review_summary
@@ -123,9 +124,13 @@ def source(root, batch, index, budget=30, registered=None):
             raise ValueError('结果数据库读取未完成；可能超出本次时间限制或结构不受支持。') from e
 
 
-def dictionary(db):
+def dictionary(db, raw=None):
     rows=[dict(r) for r in db.execute('SELECT * FROM ReportDataDictionary ORDER BY ReportDataDictionaryIndex LIMIT ?', (MAX_DICTIONARY+1,))]
     require(len(rows)<=MAX_DICTIONARY, '输出清单超过 20,000 项，请使用原始 SQL 分批核查。')
+    report = (raw or {}).get('variable_outputs')
+    if report and report.get('identical_series'):
+        from variable_outputs import distinct_series
+        return distinct_series(rows, report, 'ReportDataDictionaryIndex')
     return rows
 
 
@@ -249,13 +254,28 @@ def registration_unchanged(root,batch,index,registered):
             and next((j for j in jobs(root,batch) if j['idx']==index),None)==job)
 
 
+def _building_source(raw, meta, rows, paired):
+    """Choose the same read path in the inventory and the daily reader."""
+    if derived.has_loads(rows, 'Daily'):
+        return False, building_daily_issue(rows, raw, paired)
+    declared = raw.get('output_contract') in ('timeseries_daily_v1', 'daily_sensible_reference_v1')
+    detail = raw.get('time_detail')
+    if declared or (isinstance(detail, dict) and detail.get('frequency') == 'Daily'):
+        return False, '登记要求逐日冷热需求，但原生逐日记录缺失。请核对原件，未用逐步汇总替换。'
+    if not derived.has_loads(rows, derived.STEP):
+        return False, '缺少整栋逐日冷热需求或可汇总的逐步显热记录。月度合计不能拆成日值。'
+    if not derived.eligible(raw, meta):
+        return False, '仅可汇总自动核验通过且无复核附注的温控结果。'
+    return True, ''
+
+
 def inventory(root,batch,index,known=None):
     if known:
         registered=registered_source(root,batch,index,time.monotonic()+30)
         if known==registered[-1] and registration_unchanged(root,batch,index,registered):
             return dict(view_token=known,unchanged=True)
     with source(root,batch,index) as (db,raw,env,out):
-        rows=display_dictionary(dictionary(db),raw)
+        rows=display_dictionary(dictionary(db,raw),raw)
         out["model_sha256"] = label_dictionary(root, raw, rows)
         times=[dict(t) for t in db.execute('''SELECT IntervalType,MIN(Interval) AS min_minutes,MAX(Interval) AS max_minutes,
             COUNT(*) AS records,MIN(SimulationDays) AS first_day,MAX(SimulationDays) AS last_day
@@ -272,12 +292,20 @@ def inventory(root,batch,index,known=None):
         daily=systems(rows) if any(t['IntervalType']==2 for t in times) else {}
         if raw.get('variable_outputs'):
             report=raw['variable_outputs']
-            out['variable_outputs']={k:report[k] for k in ('series','readings','points','index_sha256') if k in report}
+            visible = {k:report[k] for k in ('series','readings','points','index_sha256') if k in report}
+            if report.get('identical_series'):
+                visible.update(raw_series=report['series'], raw_readings=report['readings'],
+                               series=report['distinct_series'], readings=report['distinct_readings'])
+            out['variable_outputs']=visible
         out['monthly_loads'] = raw.get('monthly') or []
         out['stack_selections'] = raw.get('stack_response',{}).get('selections',[])
         out['monthly_controls'] = monthly_controls(db, env, raw, rows)
+        candidate, issue = _building_source(raw, out, rows, daily)
         out.update(objects=saved_objects(db),frequencies=times,coverage=coverage,dictionary=rows,systems=sorted(daily),
-                   building_daily_issue=building_daily_issue(rows,raw,daily),
+                   building_daily_candidate=candidate,
+                   # Candidate means a full-period check is still required. The lack of
+                   # native Daily rows is not itself an error on this read path.
+                   building_daily_issue=issue,
                    has_subdaily_time_records=detailed,max_days=MAX_DAYS,
                    hourly_note='发现小时／步级时间记录，可按原变量和对象读取有限日期范围；房间与表面位置不从对象名称自动推断。' if detailed else '本结果没有逐小时／逐步时间记录。求解步长不等于输出频率；月均室温和平均状态不能还原变化过程。',
                    state_note='状态／作息按原变量名称列出。平均状态值不代表瞬时状态，也不能据此推断精确切换时刻。')
@@ -334,6 +362,8 @@ def reading(root, batch, index, variable, start, end, sha, time=None):
                   frequency=freq, saved_minutes=step, interval=interval, samples=len(rows),
                   statistic=v['Type'], value=value, first_time_index=rows[0]['TimeIndex'],
                   last_time_index=rows[-1]['TimeIndex'], position='/?'+urlencode(position))
+    if v.get('source_sql_ids'):
+        result['source_sql_ids']=v['source_sql_ids']
     if v['Name']=='Surface Inside Face Conduction Heat Transfer Rate per Area':
         result['direction']='正值向相邻热区，负值向构件内部。'
     return result
@@ -344,9 +374,12 @@ def linked_series(root,batch,index,variables,start,end):
     require(1 <= len(variables) <= 4 and all(type(v) is int for v in variables) and
             len(variables) == len(set(variables)), '请选择 1—4 个不同的输出项。')
     with source(root,batch,index) as (db,raw,env,out):
-        by_id = {r['ReportDataDictionaryIndex']: r for r in display_dictionary(dictionary(db), raw)}
+        by_id = {v:r for r in display_dictionary(dictionary(db,raw), raw)
+                 for v in r.get('source_sql_ids', [r['ReportDataDictionaryIndex']])}
         require(all(v in by_id for v in variables), '输出项不存在。')
         rows = [by_id[v] for v in variables]
+        require(len({r['ReportDataDictionaryIndex'] for r in rows})==len(rows),
+                '所选编号来自同一条已核实相同的记录，请只选一次。')
         freq = rows[0]['ReportingFrequency']
         require(all(r['ReportingFrequency'] == freq for r in rows), '联动读数需要相同的保存频率。')
         ids = [r.get('SourceDictionaryIndex', r['ReportDataDictionaryIndex']) for r in rows]
@@ -467,6 +500,9 @@ def building_daily_issue(rows, raw, paired):
     """The building total must cover the systems used by the verified load summary."""
     names = {r['system'].upper() for r in raw.get('rooms', []) if r.get('system')}
     for row in rows:
+        if (row['Name'] in (HEAT, COOL) and not row['IsMeter']
+                and row['ReportingFrequency']=='Daily' and row.get('ScheduleName')):
+            return '逐日冷热需求受作息筛选，不能代表整栋全天的显热需求。请核对原始输出。'
         if (row['Name'] in (HEAT, COOL) and not row['IsMeter']
                 and row['ReportingFrequency'] in ('Monthly', 'Run Period')):
             names.add(row['KeyValue'].upper())
@@ -593,6 +629,44 @@ def daily_rooms(root,batch,index,start,end,known=None):
     return out
 
 
+def _derived_building(root,db,env,raw,out,rows):
+    path,before,checksum=model_binding(root,raw)
+    require(path and before[0]<=64*1024**2,'缺少可核对的登记模型，不能确认整栋系统清单。')
+    try:
+        content=path.read_bytes()
+        require(hashlib.sha256(content).hexdigest()==checksum,'原模型指纹不符，不能汇总整栋逐日需求。')
+        model=json.loads(content)
+        points,info=derived.derive(db,env,raw,out,model,rows)
+        require(stamp(path)==before,'读取期间模型变化，请重新读取。')
+    except OSError as exc:
+        raise ValueError('运行模型无法读取，请核对原件。') from exc
+    info['model_sha256']=checksum
+    return points,info
+
+
+def _building_days(root,db,env,raw,out,rows,items,first,last):
+    candidate, issue = _building_source(raw, out, rows, items)
+    require(not issue, issue)
+    if candidate:
+        points,info=_derived_building(root,db,env,raw,out,rows)
+        return points[first-1:last],info
+    steps=derived.has_loads(rows,derived.STEP)
+    points=daily_points(db,env,raw,items,first,last)
+    check_daily_months(raw,points)
+    info=dict(kind='native',label='原生逐日记录',source_frequency='Daily',system_count=len(items))
+    if steps and derived.eligible(raw,out):
+        try:
+            other,_=_derived_building(root,db,env,raw,out,rows)
+        except ValueError as exc:
+            info['warning']='逐步记录未通过交叉核对，保留原生逐日记录。'+str(exc)
+        else:
+            for p,q in zip(points,other[first-1:last]):
+                if any(not derived.close(p[k],q[k]) for k in ('heating_kWh','cooling_kWh')):
+                    info['warning']=p['date']+' 的原生日值与逐步汇总冲突。当前展示原生逐日记录，请核查来源。'
+                    break
+    return points,info
+
+
 def daily(root,batch,index,system,start,end,scope='system'):
     require(scope in ('system','building'), '逐日需求范围无效。')
     building = scope=='building'
@@ -602,15 +676,16 @@ def daily(root,batch,index,system,start,end,scope='system'):
         require(building or last-first+1<=MAX_DAYS, '每次请选择连续 1—31 天；不会自动截断或抽样。')
         rows=dictionary(db);items=systems(rows)
         if building:
-            issue=building_daily_issue(rows,raw,items)
-            require(not issue,issue)
+            points,info=_building_days(root,db,env,raw,out,rows,items,first,last)
+            out['daily_source']=info
+            count=info['system_count']
         else:
             require(system in items, '没有该系统成对的逐日供暖／制冷输出。')
             items={system:items[system]}
-        points=daily_points(db,env,raw,items,first,last)
-        if building:check_daily_months(raw,points)
-        out.update(scope=scope,system='整栋建筑' if building else system,system_count=len(items),
+            count=1
+            points=daily_points(db,env,raw,items,first,last)
+        out.update(scope=scope,system='整栋建筑' if building else system,system_count=count,
                    start=start,end=end,rows=points,units='kWh',source_units='J',frequency='Daily',aggregation='Sum',
-                   meaning=(f'合计 {len(items)} 个理想负荷系统。' if building else '')+'供暖和制冷均为每日累计显热需求，单位 kWh。',
+                   meaning=(f'{info["label"]}，合计 {count} 个理想负荷系统。' if building else '')+'供暖和制冷均为每日累计显热需求，单位 kWh。',
                    sums={k:math.fsum(p[k] for p in points) for k in ('heating_kWh','cooling_kWh','total_kWh')})
     return out

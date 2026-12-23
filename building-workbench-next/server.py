@@ -274,6 +274,9 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
                     body=body.replace('不连接服务、不执行命令','不读取业务数据、不执行命令')
                     page=head+'<link rel="stylesheet" href="/agent-examples.css">'+body+'<script src="/agent-examples.js"></script>'+foot
                     return self.send(200,page.encode(),'text/html; charset=utf-8')
+                if route=='/api/result-purpose':
+                    from result_purpose import handle
+                    return self.send(200,handle(root,parse_qs(url.query,keep_blank_values=True)))
                 if route=='/api/research-flow':
                     from research_flow import resolve
                     return self.send(200,resolve(root,store,parse_qs(url.query,keep_blank_values=True)))
@@ -281,7 +284,8 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
                     from research_questions import handle
                     return self.send(200, handle(root, parse_qs(url.query,keep_blank_values=True)))
                 if route in ('/research-questions.html','/research-questions.js','/research-questions.css',
-                             '/research-flow.html','/research-flow.js','/research-flow.css'):
+                             '/research-flow.html','/research-flow.js','/research-flow.css',
+                             '/result-purpose.js','/result-purpose.css'):
                     mime={'.html':'text/html','.js':'application/javascript','.css':'text/css'}[Path(route).suffix]
                     return self.send(200,(root/'static'/route[1:]).read_bytes(),mime+'; charset=utf-8')
                 if route=='/api/result-timeline/roof-peaks':
@@ -466,6 +470,7 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
                     return self.send(200,entries)
                 if route=='/accdb-import.js':return self.send(200,(root/'static/accdb-import.js').read_bytes(),'text/javascript; charset=utf-8')
                 if route=='/workbench-theme.css':return self.send(200,(root/'static/workbench-theme.css').read_bytes(),'text/css; charset=utf-8')
+                if route=='/recording-checks.css':return self.send(200,(root/'static/recording-checks.css').read_bytes(),'text/css; charset=utf-8')
                 if route=='/api/building-imports':return self.send(200,accdb_import.listing(root))
                 if route=='/api/building-import-options':return self.send(200,accdb_import.options(catalog,root)[0])
                 match=re.fullmatch(r'/api/building-imports/(import_(?:[a-f0-9]{12}|[a-f0-9]{32}))',route)
@@ -1228,8 +1233,10 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
                     from site_recalculation import adopt
                     return self.send(200,adopt(queue,body['parent'],body['index'],body['child'],body['result_sha256']))
                 if route=='/api/execution/submit':
-                    result=queue.submit(body['review_id'],body['plan_sha256'],body.get('destination'))
-                    if not start_workers or not result['reused_submission']:result['startup']=worker_startup()
+                    result=queue.submit(body['review_id'],body['plan_sha256'],body.get('destination'),
+                                        reuse_sources=body.get('reuse_sources'))
+                    if result.get('pending')!=0 and (not start_workers or not result['reused_submission']):
+                        result['startup']=worker_startup()
                     return self.send(201,result)
                 if route=='/api/execution/control':
                     # Finish worker interruption recovery BEFORE applying the user's

@@ -14,9 +14,12 @@
 
 ~~~text
 python examples/oneflow.py --port 8776 "帮我研究长沙夏季三天，屋面温度变化对顶层房间热环境的影响。"
+python examples/oneflow.py --port 8776 "查长沙夏季三天屋面 S_3105 与相邻房间的逐时均值"
 python examples/oneflow.py --port 8776 --surface S_3105 --output roof-report "比较长沙夏季三天屋面外表面温度与相邻房间室温的逐日峰值"
 python examples/oneflow.py --port 8776 --city 长沙 --surface S_3105 "比较 07-19 至 07-21 屋面导热与相邻热区空气温度"
 ~~~
+
+没有指定保存频率时，助手会优先查两项都有的逐步记录，其次查逐时记录。可在问题里写“只看逐时”“只看逐步”，也可用 --frequency Hourly 或 --frequency Timestep。只指定求解步长不等于指定保存频率。明确要求每 5 分钟的读数时，不能用两分钟或一小时的均值代替。
 
 指定其他地点请用 --city。需要明确来源时同时传 --batch、--index 和 --sha，分别取自 choices 中同一条记录的 batch、index 和 sha。序号从零开始。CSV 中的 time_index 是原结果库的时间编号。只有 ready 才会向 --output 指定的新目录写出曲线 SVG、两个 CSV、含原始序列与来源的 evidence.json 和 SHA256.txt。不会覆盖已有目录。不同图的纵轴范围可能不同，精确比较请以 CSV 为准。
 
@@ -26,12 +29,22 @@ python examples/oneflow.py --port 8776 --city 长沙 --surface S_3105 "比较 07
 |---|---|
 | choose | 确认不同来源、屋面或同名记录的 SQL 编号。保留当前选择，避免挑最新批次代替用户决定。 |
 | object_missing | 所选编号没有匹配到已核实的室外屋面。只列本算例实际屋面，不给替代数值。 |
-| unavailable | 没有匹配的自动核验结果，或无法验证原条件。先核对地点、日期、档位、复核范围与文件。 |
-| missing | 查 answer.required 中逐项原因。未输出、频率不符、完整性异常需分别处理。只有返回 plan 时才有可核对的自动补测建议。 |
+| unavailable | 先看 `choices[].purpose` 的限制。没有匹配记录时再核对地点与日期。不要根据队列中的 `passed` 推定能分析屋面。 |
+| missing | 先看 answer.alternative 是否提供同源其他频率的配对记录。征得同意再换频率，不能混用。查 answer.required 中逐项原因，区分未输出、频率不符和完整性异常。仍需原频率且有 plan 时才核对补测建议。 |
 | registered | 已登记同一补测批次，先查进度和结果，不要重复确认。 |
 | ready | 两条序列在同一结果中完整对应。在 link 打开曲线、导出原区间及每日峰值，继续改变屋面指标追问。 |
 
-GET /api/research-flow 使用 city 或完整的 batch、index、sha。可指定 surface、focus（outside、inside、inward）、frequency（Timestep 或 Hourly）、start 与 end（MM-DD，最多连续 31 天）、days 和 season。summer 筛选整个计算时段都位于 6 至 8 月的批次，并不判断当地气候。未指定起止时 days 按原算例总天数筛选。逐步不以逐时替代。日期无效、指纹变化或读数不连续时可能返回 HTTP 400，请更正后再查。GET /api/research-questions?catalog=1 说明四个指标、统计方式、单位和方向。可用 /agent-tasks.html 核对其他已存数据。
+### 先看这份结果能回答什么
+
+按城市查询时读取 `choices[].purpose`。按批次选择时可先读 `GET /api/result-purpose?batch=批次编号`，两处采用相同的用途判断。列表仅核对登记和小型汇总，不扫描全部明细或签收原件。
+
+- `automatic` 允许继续检查序列。仍需核对所选对象、保存频率及覆盖范围。
+- `scoped` 表示附说明采用，`calendar_only` 仅有日历登记。即使同一算例已分别签收当地光学切换日历和整栋全年显热，也不能把它们用作屋面与房间的峰值依据。
+- `pending`、`review`、`unverified` 分别表示未完成、待复核和来源未通过核对。若返回 `unexamined`，只在用户选定原件后核对大汇总。不得自动换用其他方案。
+
+用户要核对某一项时才读取这条候选给出的 `purpose.evidence_url`。链接包含原批次、从 0 开始的算例序号和汇总指纹。没有全年汇总的单独日历使用签收指纹 `calendar_sha`。逐条报告 `records` 的用途、签收编号与限用说明。仅 `verified` 表示该用途的签收与依据相符。`unsigned` 是未签收试算，`record_only` 仅存说明，`outdated` 表示依据缺失或已变。遇到指纹变化应重新选择。查询不生成签收、补测或任务。
+
+GET /api/research-flow 使用 city 或完整的 batch、index、sha。可指定 surface、focus（outside、inside、inward）、frequency（auto、Timestep 或 Hourly）、start 与 end（MM-DD，最多连续 31 天）、days 和 season。summer 筛选整个计算时段都位于 6 至 8 月的批次，并不判断当地气候。未指定起止时 days 按原算例总天数筛选。不指定频率或选 auto 时，优先核对同一算例的逐步配对，再查逐时配对。峰值按该频率的区间均值标注。指定 Timestep 或 Hourly 时只回答所选频率。若 answer.alternative 提供另一种已核实的频率，可附上 link 单独查看。不要把它当作原频率的峰值，逐时值无法还原 5 分钟读数。日期无效、指纹变化或读数不连续时可能返回 HTTP 400，请更正后再查。GET /api/research-questions?catalog=1 说明四个指标、统计方式、单位和方向。可用 /agent-tasks.html 核对其他已存数据。
 
 先判断 status，再看 choices。原批次与同源补测可以同时出现在 choices 中。若 status 为 ready 且存在 reuse，平台已经核实同源补测覆盖本题，两条曲线都取自 answer.source。此时直接报告该来源，无需仅因列表有多行而重复询问。独立方案存在多解时会返回 choose。
 

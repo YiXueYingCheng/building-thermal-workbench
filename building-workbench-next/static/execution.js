@@ -132,7 +132,7 @@ function executionStatus(){
  const shared=e.shared_dispatch;
  const occupancy=shared?.enabled&&!shared.unavailable?`<span><strong>${esc(shared.used)} / ${esc(shared.limit)}</strong>同组已占用 / 共享上限</span>`:'';
  const issue=shared?.unavailable?`<p class="warning" role="status">暂时无法核对共享名额。 ${esc(shared.message)}</p>`:'';
- return `${issue}<div class="metrics"><span><strong>${online&&Number.isInteger(w.active)?w.active:'—'}</strong><div id="queue-running-label">${runCountLabel()}</div></span><span><strong>${e.resources.max_parallel}</strong>工作区并行上限</span>${occupancy}<span><strong>${format(m.available_gib,1)}</strong>可用内存 / GiB</span><span><strong>${format(m.disk_free_gib,1)}</strong>工作区磁盘可用 / GiB</span></div><p class="muted" id="queue-dispatch-note"${showingPriorQueue()?' hidden':''}>${online?esc(w.reason||'调度正常，按资源余量派发任务。'):w?esc(w.diagnostic||'计算后台未就绪，请查看下方诊断。'):e.dispatch_enabled===false?'当前服务处于预览模式。排队请求可登记；派发算例需启动带计算后台的工作台。':'提交后将启动后台调度。'}${online&&w.foreign_engine_pids?.length?' 其他计算仍在运行，本工作区等待。':''}</p>${budget}${w&&!online&&e.dispatch_enabled!==false?`<section class="well worker-warning" role="alert"><strong>计算后台未就绪</strong><p>${esc(w.diagnostic||'请检查后台启动状态。')}</p><p>已完成结果保留。启动后台后，已暂停批次仍须点击“继续此批次”；中断项需重试。若由 AI 工具启动且报告权限限制，请先正常停止对应服务，再从普通 Windows 窗口启动。</p><button data-action="wake-execution">检查并启动后台</button>${w.log_tail?`<details><summary>查看启动诊断（可选择复制）</summary><pre class="worker-diagnostic">${esc(w.log_tail)}</pre></details>`:''}</section>`:''}`;
+ return `${issue}<div class="metrics"><span><strong>${online&&Number.isInteger(w.active)?w.active:'—'}</strong><div id="queue-running-label">${runCountLabel()}</div></span><span><strong>${e.resources.max_parallel}</strong>工作区并行上限</span>${occupancy}<span><strong>${format(m.available_gib,1)}</strong>可用内存 / GiB</span><span><strong>${format(m.disk_free_gib,1)}</strong>工作区磁盘可用 / GiB</span></div><p class="muted" id="queue-dispatch-note"${showingPriorQueue()?' hidden':''}>${online?esc(w.reason||'调度正常，按资源余量派发任务。'):w?esc(w.diagnostic||'计算后台未就绪，请查看下方诊断。'):e.dispatch_enabled===false?'当前服务处于预览模式。排队请求可登记；派发算例需启动带计算后台的工作台。':'提交后将启动后台调度。'}${online&&w.foreign_engine_pids?.length?' 其他计算仍在运行，本工作区等待。':''}</p>${queued&&b.storage?.fits===false?launchSpaceView(b.storage,true):''}${budget}${w&&!online&&e.dispatch_enabled!==false?`<section class="well worker-warning" role="alert"><strong>计算后台未就绪</strong><p>${esc(w.diagnostic||'请检查后台启动状态。')}</p><p>已完成结果保留。启动后台后，已暂停批次仍须点击“继续此批次”；中断项需重试。若由 AI 工具启动且报告权限限制，请先正常停止对应服务，再从普通 Windows 窗口启动。</p><button data-action="wake-execution">检查并启动后台</button>${w.log_tail?`<details><summary>查看启动诊断（可选择复制）</summary><pre class="worker-diagnostic">${esc(w.log_tail)}</pre></details>`:''}</section>`:''}`;
 }
 const openQueueDetails=new Set();
 function queueDetailAttributes(batch,kind){
@@ -145,11 +145,12 @@ document.addEventListener('toggle',event=>{
  if(item.open)openQueueDetails.add(key);else openQueueDetails.delete(key);
 },true);
 function queueJobRetryable(job){
- return (job.status==='failed'||job.status==='interrupted')&&!job.recalculations?.length;
+ return !job.registration_issue&&(job.status==='failed'||job.status==='interrupted')&&!job.recalculations?.length;
 }
 function queueNeedsAttention(batch){
  const c=batch.counts;
  return c.pending||c.running||c.review||batch.jobs.some(job=>{
+  if(job.registration_issue)return true;
   const links=job.recalculations||[];
   return (queueJobRetryable(job)&&!job.step_followup)||(links.length>0&&!links.some(r=>r.adopted));
  });
@@ -161,6 +162,8 @@ function queueFailureLabel(batch,retryCount){
  return originals.every(j=>j.recalculations.some(r=>r.adopted))?'原记录保留 · 补算已并入':'原记录保留 · 已转入补算';
 }
 function queueJobStatus(job){
+ if(job.status==='reused'&&job.reference_changed)return '已登记复用 · 原批次已变化，请重新核对';
+ if(job.status==='reused'&&job.reuse_source)return '已复用'+budgetSourceLink(job);
  if(job.calendar_adoption){
   const annual=job.recalculations?.some(link=>link.adopted)?'全年负荷已并入补算':
    job.status==='passed'?'全年负荷已采用':'全年负荷待复核';
@@ -211,7 +214,7 @@ function queueBatchCard(b,grouped=false,showResult=true){
  const unfinished=c.pending+c.running;
  const stale=c.running&&!S.execution.worker?.online;
  const role=queueRoleLabel(b),prefix=role?esc(role)+' · ':'';
- return `<article class="control" id="batch-${esc(b.id)}"><div class="row"><div>${grouped?`<h4>${prefix}${esc(resultSitePreview([...new Set(b.jobs.map(job=>job.city))]))} · ${esc(outputResolutionLabel(b.output_contract))}</h4>`:`<h3>${prefix}${esc(b.record_name)} · ${esc(outputResolutionLabel(b.output_contract))}</h3>`}<p class="muted">版本 ${esc(b.revision)} · ${b.case_count} 个算例 · ${esc(readableTime(b.created))}</p></div><span class="tag">${stale?'运行状态待核对':!unfinished?(c.review?'计算结束 · 警告待复核':c.failed||c.interrupted?queueFailureLabel(b,retryCount):c.cancelled?'批次结束 · 含取消':'已完成'):b.mode==='pause'?(c.running?'等待当前完成后暂停':'已暂停'):b.mode==='cancel'?'已取消排队项':c.running?'计算中':S.execution?.dispatch_enabled===false?'排队中 · 预览模式':'排队中'}</span></div><details ${queueDetailAttributes(b.id,'storage')}><summary>结果保存位置</summary><p class="muted">结果位置：${esc(b.storage?.label||'工作区结果目录')}<small class="output-path">${esc(b.storage?.path||'')}</small></p></details><p>${esc(batchCountSummary(c))}</p><p class="worker-batch-note">${b.mode==='pause'&&unfinished?'此批次已暂停。启动后台不会自动继续；请选择继续排队项或重试中断项。':''}</p><div class="actions">${c.pending||c.running?`<button data-batch="${b.id}" data-control="${b.mode==='pause'?'resume':'pause'}">${b.mode==='pause'?'继续此批次的排队项':'完成当前后暂停'}</button><button data-batch="${b.id}" data-control="cancel_pending">取消排队项</button>`:''}${retryCount?`<button data-batch="${b.id}" data-control="retry">重试 ${retryCount} 个失败或中断算例并继续此批次${includesFollowup?'（含已有后续结果的原版本）':''}</button>`:''}${showResult?`<button data-batch-results="${esc(b.id)}" title="查看负荷、警告和复核结论">${esc(queueResultLabel(b))}</button>`:''}<button data-ra-batch="${esc(b.id)}" title="检查文件是否齐全，以及可继续进行哪些分析">检查结果文件</button></div><details ${queueDetailAttributes(b.id,'cases')}><summary>查看 ${b.case_count} 个算例</summary><table class="table"><thead><tr><th>地点</th><th>模式 / 时段</th><th>状态</th></tr></thead><tbody>${b.jobs.map(j=>`<tr><td>${esc(j.city)}</td><td>${esc(modes[j.mode])}<small>${j.period.slice(0,2).join('-')} 至 ${j.period.slice(2).join('-')} · ${j.step_minutes} min</small></td><td>${stale&&j.status==='running'?'调度失联，运行状态待核对':queueJobStatus(j)}${queueJobActions(b,j)}${j.attempt&&['running','passed','review','failed'].includes(j.status)?` <button data-warmup-batch="${esc(b.id)}" data-warmup-index="${j.idx}" data-warmup-attempt="${esc(j.attempt)}" data-warmup-failed="${j.status==='failed'}" data-warmup-city="${esc(j.city)}">查看预热趋势</button>`:''}${j.error?'<small class="warning">'+esc(j.calendar_adoption?'原预热核验未通过':j.error)+'</small>':''}</td></tr>`).join('')}</tbody></table></details></article>`;
+ return `<article class="control" id="batch-${esc(b.id)}"><div class="row"><div>${grouped?`<h4>${prefix}${esc(resultSitePreview([...new Set(b.jobs.map(job=>job.city))]))} · ${esc(outputResolutionLabel(b.output_contract))}</h4>`:`<h3>${prefix}${esc(b.record_name)} · ${esc(outputResolutionLabel(b.output_contract))}</h3>`}<p class="muted">版本 ${esc(b.revision)} · ${b.case_count} 个算例 · ${esc(readableTime(b.created))}</p></div><span class="tag">${stale?'运行状态待核对':!unfinished?(c.review?'计算结束 · 警告待复核':c.failed||c.interrupted?queueFailureLabel(b,retryCount):c.cancelled?'批次结束 · 含取消':'已完成'):b.mode==='pause'?(c.running?'等待当前完成后暂停':'已暂停'):b.mode==='cancel'?'已取消排队项':c.running?'计算中':S.execution?.dispatch_enabled===false?'排队中 · 预览模式':'排队中'}</span></div><details ${queueDetailAttributes(b.id,'storage')}><summary>${c.reused===b.case_count?'原件与引用':'结果保存位置'}</summary>${c.reused===b.case_count?'<p class="muted">原件保留在来源批次。展开算例查看来源和可用范围。</p>':`<p class="muted">结果位置：${esc(b.storage?.label||'工作区结果目录')}<small class="output-path">${esc(b.storage?.path||'')}</small></p>`}</details><p>${esc(batchCountSummary(c))}</p><p class="worker-batch-note">${b.mode==='pause'&&unfinished?'此批次已暂停。启动后台不会自动继续；请选择继续排队项或重试中断项。':''}</p><div class="actions">${c.pending||c.running?`<button data-batch="${b.id}" data-control="${b.mode==='pause'?'resume':'pause'}">${b.mode==='pause'?'继续此批次的排队项':'完成当前后暂停'}</button><button data-batch="${b.id}" data-control="cancel_pending">取消排队项</button>`:''}${retryCount?`<button data-batch="${b.id}" data-control="retry">重试 ${retryCount} 个失败或中断算例并继续此批次${includesFollowup?'（含已有后续结果的原版本）':''}</button>`:''}${showResult?`<button data-batch-results="${esc(b.id)}" title="查看负荷、警告和复核结论">${esc(queueResultLabel(b))}</button>`:''}<button data-ra-batch="${esc(b.id)}" title="检查文件是否齐全，以及可继续进行哪些分析">检查结果文件</button></div><details ${queueDetailAttributes(b.id,'cases')}><summary>查看 ${b.case_count} 个算例</summary><table class="table"><thead><tr><th>地点</th><th>模式 / 时段</th><th>状态</th></tr></thead><tbody>${b.jobs.map(j=>j.registration_issue?`<tr><td>算例登记待核</td><td>—</td><td class="warning">${esc(j.registration_issue)}  请检查原批次清单。</td></tr>`:`<tr><td>${esc(j.city)}</td><td>${esc(modes[j.mode])}<small>${j.period.slice(0,2).join('-')} 至 ${j.period.slice(2).join('-')} · ${j.step_minutes} min</small></td><td>${stale&&j.status==='running'?'调度失联，运行状态待核对':queueJobStatus(j)}${queueJobActions(b,j)}${j.attempt&&['running','passed','review','failed'].includes(j.status)?` <button data-warmup-batch="${esc(b.id)}" data-warmup-index="${j.idx}" data-warmup-attempt="${esc(j.attempt)}" data-warmup-failed="${j.status==='failed'}" data-warmup-city="${esc(j.city)}">查看预热趋势</button>`:''}${j.error?'<small class="warning">'+esc(j.calendar_adoption?'原预热核验未通过':j.error)+'</small>':''}</td></tr>`).join('')}</tbody></table></details></article>`;
 }
 function submissionReceiptView(receipt){
  if(!receipt)return '';
@@ -225,10 +228,10 @@ function recordSubmissionReceipt(plan,result){
  const reused=result.reused_submission,startup=result.startup;
  const disabled=startup?.error_code==='execution_disabled'||(!startup&&S.execution?.dispatch_enabled===false);
  const warning=!disabled&&startup?.ready===false;
- const dispatch=disabled?'核对时计算派发已关闭。启用派发后，队列才会启动待算项。':
+ const dispatch=result.pending===0&&result.referenced?'已登记 '+result.referenced+' 项原结果，无需启动计算。':disabled?'核对时计算派发已关闭。启用派发后，队列才会启动待算项。':
   warning?'计算后台启动失败，请在计算队列查看启动诊断。':
   startup?.ready?'提交时计算后台已就绪。':'';
- const title=reused?'这份预算已登记':'已新建计算批次';
+ const title=reused?'这份预算已登记':result.pending===0&&result.referenced?'复用已登记':result.referenced?'已复用 '+result.referenced+' 项，另有 '+result.pending+' 项排队':'已新建计算批次';
  const query=new URLSearchParams({panel:'budget',review:plan.id,record:plan.record_id,revision:plan.revision,sha:plan.plan_sha256}).toString();
  S.submissionReceipt={title,dispatch,warning,reused,query,id:result.id,name:plan.record_name,revision:plan.revision};
  budgetReads.clear();S.changedSubmitBudget=null;
@@ -302,6 +305,7 @@ async function executionAction(button){
   const p=S.executionReview,budget=S.calculationBudget;
   if(!p||p.existing_batch||!budget?.storage?.destination||budget.id!==p.id||budget.plan_sha256!==p.plan_sha256)
    throw Error('请先核对待提交清单与结果保存位置。');
+  const label=button.textContent;
   button.textContent='正在复核提交依据…';button.disabled=true;
   try{
    await refreshCalculationBudget();
@@ -317,13 +321,14 @@ async function executionAction(button){
    }else if(budgetDecisionKey(latest)!==budgetDecisionKey(budget)){
     S.changedSubmitBudget=latest;return true;
    }else{
-    result=await api('/api/execution/submit',{review_id:p.id,plan_sha256:p.plan_sha256,destination:latest.storage.destination});
+    result=await api('/api/execution/submit',{review_id:p.id,plan_sha256:p.plan_sha256,destination:latest.storage.destination,
+     reuse_sources:latest.cases.map(row=>row.reuse_source||null)});
    }
    recordSubmissionReceipt(p,result);
    // A queue refresh can fail after registration has already succeeded.
    try{await loadExecution();}catch(error){notice('批次已登记，队列暂未刷新。可用回执中的批次入口重新查看。','warning');}
    requestAnimationFrame(()=>document.getElementById('submission-receipt')?.focus());
-  }finally{if(button.isConnected){button.disabled=false;button.textContent='确认提交到队列';}}
+  }finally{if(button.isConnected){button.disabled=false;button.textContent=label;}}
   return true;
  }
  case 'prepare-independent':{const p=S.executionReview;if(!p?.existing_batch)throw new Error('请先打开原批次的计算清单。');await openPreparedInput(p.bundle_id,p.existing_batch.id,{id:p.record_id,revision:p.revision},p.output_contract);return true;}

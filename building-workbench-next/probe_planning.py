@@ -109,7 +109,17 @@ def _review(root, store, row, intent):
 def _publish(root, store, source, case, old, spec, draft, bookmark, *, retention=None):
     engine, files = engine_location(root, old)
     codes = ex.code_hashes()
-    rebound = {p:str(input_path(root, p, h)) for p,h in case['dependencies'].items()}
+    if 'variable_profile' in spec:
+        # Keep the exact paths measured by calibration. History mappings
+        # are for reading old evidence, not rewriting a verified model.
+        rebound = {}
+        for path, checksum in case['dependencies'].items():
+            p = Path(path)
+            require(p.is_absolute() and p.is_file() and sha(p)==checksum,
+                    '校准时使用的气象或作息原件已变化，不能沿用本次全量记录。')
+            rebound[path] = path
+    else:
+        rebound = {p:str(input_path(root, p, h)) for p,h in case['dependencies'].items()}
     model = spec['model']
     for item in model.get('Schedule:File', {}).values():
         require(item['file_name'] in rebound, '作息文件未登记。')
@@ -228,7 +238,8 @@ def resolve(root, store, body, *, prepare=False, retention=None):
         contract = ex.ROOT.parent/'EXECUTOR_COMPATIBILITY.json'
         contract = read_json(contract) if contract.is_file() else {}
         current = {Path(k).name:v for k,v in identity['executor'].items()}
-        for key in ('variable_verification_update','variable_month_update','warmup_zone_step_update','variable_window_update','variable_outputs_update'):
+        for key in ('dispatch_capacity_update','ordinary_timestep_update','variable_timestep_update','variable_verification_update','variable_month_update',
+                    'warmup_zone_step_update','variable_window_update','variable_outputs_update'):
             edge = contract.get(key)
             if not edge or edge['to']!=current or (variables and key=='variable_outputs_update'):
                 break

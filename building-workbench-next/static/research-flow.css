@@ -16,7 +16,9 @@ button,.primary,summary{cursor:pointer}
 .primary{text-decoration:none;color:white;background:#235f4b;border-color:#235f4b;font-weight:600;display:inline-block}
 .primary:hover{background:#174733}
 :focus-visible{outline:3px solid #d2a04d;outline-offset:3px}
-form{display:grid;grid-template-columns:1fr 1.1fr 1.3fr 1.3fr auto;align-items:end;gap:12px}
+form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) repeat(3,minmax(0,1.32fr)) auto;align-items:end;gap:12px}
+@media(min-width:841px) and (max-width:1050px){form{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:840px){form label:has(#frequency){grid-column:1/-1}}
 label{display:grid;gap:6px;font-size:14px;font-weight:600;min-width:0}
 input,select{width:100%;font-weight:400;font-size:16px;height:46px}
 .paper{padding:clamp(16px,3vw,26px);background:white;border:1px solid #d6e1da;border-radius:14px;margin:12px 0;overflow-wrap:anywhere}

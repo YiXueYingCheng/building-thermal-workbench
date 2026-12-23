@@ -41,7 +41,14 @@ function selectRoof(items,value){
 function controls(){
   return Object.fromEntries(fields.map(k=>[k,$(k).value.trim()]));
 }
+function showPurpose(v) {
+  const target = $('purpose');
+  target.replaceChildren();
+  target.hidden = !v;
+  if (v) target.append(ResultPurpose.card(v));
+}
 async function batches(){
+  ResultPurpose.reset();showPurpose(null);
   clear();source=null;savedChoice={};requested=null;
   $('change').hidden=true;$('scope').open=true;
   $('scope-label').textContent='选择已计算的方案与地点';
@@ -59,6 +66,7 @@ async function batches(){
 }
 let cases=[];
 async function selectBatch(){
+  ResultPurpose.reset();showPurpose(null);
   clear();source=null;savedChoice={};cases=[];selectRoof([]);
   const id=$('batch').value, serial=sequence;
   choices('case',[['','请选择地点与算例']]);
@@ -66,11 +74,11 @@ async function selectBatch(){
   if(!id)return;
   status('正在核对原批次…');
   try{
-    const data=await get('/api/execution/'+encodeURIComponent(id)+'/summary');
+    const data=await get('/api/result-purpose?batch='+encodeURIComponent(id));
     if(serial!==sequence)return;
-    if(data.id!==id)throw Error('批次标识不符。');
-    cases=data.results;
-    choices('case',[['','请选择地点与算例'],...cases.map(r=>[String(r.index),`${r.city} · ${r.mode==='controlled'?'温控':r.mode==='natural'?'自然运行':r.mode} · ${r.status_label} · #${r.index}`])]);
+    if(data.batch!==id || !data.readonly)throw Error('批次标识不符。');
+    cases=data.choices.sort((a,b)=>a.index-b.index);
+    choices('case',[['','请选择地点与算例'],...cases.map(r=>[String(r.index),`${r.city} · ${r.mode==='controlled'?'温控':r.mode==='natural'?'自然运行':r.mode} · ${r.purpose.label}${r.purpose.scopes.length?'（'+r.purpose.scopes.join('、')+'）':''} · #${r.index}`])]);
     status(cases.length?'':'该批次没有已登记算例。');
     if(cases.length===1){$('case').value=String(cases[0].index);selectCase();}
   }catch(e){if(serial===sequence)invalid(e,selectBatch);}
@@ -79,14 +87,17 @@ function selectCase(){
   clear();source=null;savedChoice={};selectRoof([]);
   $('start').value=$('end').value='';
   const item=cases.find(x=>String(x.index)===$('case').value);
-  if(!item)return;
-  const ev=item.evidence;
-  if(!item.accepted||item.review_info||!ev||ev.batch_id!==$('batch').value||ev.index!==item.index||!ev.result_sha256){
-    status('请从实际执行批次选择自动核验通过的结果。附说明采用的记录须先核对用途。');return;
-  }
-  source={batch:ev.batch_id,index:ev.index,sha:ev.result_sha256};
+  ResultPurpose.reset();
+  showPurpose(item && item.purpose.state !== 'automatic' ? item : null);
+  $('read').disabled=!item || !['automatic','unexamined'].includes(item.purpose.state);
+  if(!item || $('read').disabled)return;
+  if(item.batch!==$('batch').value || !item.sha){status('来源发生变化，请重新选择。');return;}
+  source={batch:item.batch,index:item.index,sha:item.sha};
   const [m,d,n,e]=item.period;
   $('start').value=mmdd(m,d);$('end').value=mmdd(n,e);
+  if (new Date(2025,n-1,e)-new Date(2025,m-1,d) > 30.5*86400000) {
+    status('请在原时段内选取连续 1 至 31 天，再核对结果。');return;
+  }
   read();
 }
 function applyQuestion(event){
@@ -169,7 +180,7 @@ function evidence(r){
   const ref=r.source;
   const labels={missing:'缺项',available:'可读',choose:'请选择',invalid:'需核对',registered:'已登记'};
   const cards=r.required.map(d=>{
-    const records=d.records.map(v=>`#${v.variable} ${esc(freqLabel[v.frequency]||v.frequency)}${v.valid?'':'（单位或统计不符）'}`).join(' · ');
+    const records=d.records.map(v=>`${esc((v.source_sql_ids||[v.variable]).map(n=>'#'+n).join(' / '))}${v.source_sql_ids?'（已核实相同）':''} ${esc(freqLabel[v.frequency]||v.frequency)}${v.valid?'':'（单位或统计不符）'}`).join(' · ');
     const select=d.choices?`<select aria-label="选择${d.label}原字典" data-id="${d.key==='air'?'air_id':'surface_id'}">
       <option value="">请选择字典编号</option>${d.choices.map(id=>`<option value="${id}">#${id}</option>`).join('')}</select>`:'';
     return `<div class="item"><div class="spread"><h3>${d.label} / ${d.unit}</h3>
@@ -177,10 +188,12 @@ function evidence(r){
       <p>${esc(d.object)} · ${d.count?d.count+' / '+r.expected+' 个区间':esc(d.reason||'待核对')}</p>
       ${select}<small>${records||'无对应字典项'}</small><small>${d.sql_name} · Avg</small></div>`;
   }).join('');
-  const add=r.suggestion?`<p class="warning">建议保留原工况，按${r.frequency==='Hourly'?'逐时':'逐步'}补测${r.required.filter(d=>r.missing.includes(d.key)).map(d=>esc(d.object)+' 的'+d.label).join('、')}。每条需 ${r.expected} 个区间。汇总不能还原这些读数。</p>
+  const add=r.suggestion?`<p class="warning">如仍需指定频率，可保留原工况，按${r.frequency==='Hourly'?'逐时':'逐步'}补测${r.required.filter(d=>r.missing.includes(d.key)).map(d=>esc(d.object)+' 的'+d.label).join('、')}。每条需 ${r.expected} 个区间。汇总不能还原这些读数。</p>
    ${r.links.probe?`<a href="${esc(r.links.probe)}">前往原算例核对补测</a>　`:''}<button id="suggest">复制补测需求</button> <small id="copy-state" role="status">仅复制建议，未准备预算或提交任务。</small>`:'';
   return `<section class="paper"><h2>本题所需的两项记录</h2>
-    <div class="grid">${cards}</div>${add}
+    <div class="grid">${cards}</div>
+    ${r.alternative?`<div class="actions"><a href="${esc(r.alternative.link)}">查看同一算例的${esc(r.alternative.label)}记录 · ${esc(r.alternative.count)} 对</a></div>`:''}
+    ${r.alternative&&add?'<details id="alternate-probe"><summary>仍需指定频率时，查看补测需求</summary>'+add+'</details>':add}
     <details id="sources"><summary>来源、核验与使用限制</summary>
     <p>${esc(ref.city)} · ${ref.mode==='controlled'?'温控运行':ref.mode==='natural'?'自然运行':esc(ref.mode)} · 求解步长 ${ref.step_minutes} 分钟 · ${esc(ref.acceptance_note)}</p>
     <p>批次 <code>${ref.batch}</code> · 算例 #${ref.index} · 执行 <code>${esc(ref.attempt)}</code></p>

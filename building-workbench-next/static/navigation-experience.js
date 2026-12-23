@@ -42,6 +42,18 @@ function queueGroups(){
 }
 
 // Desktop links only open existing records. Submission and retry use the normal confirmation flow.
+function adoptedResultPin(job,sha,child){
+ if(!job?.recalculations?.some(r=>r.adopted))return null;
+ return {kind:'adopted',index:job.idx,site:job.site_id,attempt:job.attempt,sha,child};
+}
+function matchesAdoptedResult(batch,id,pin){
+ const row=batch.results.find(r=>r.index===pin.index);
+ const ref=row?.evidence,prior=ref?.original_failure;
+ return batch.id===id&&row?.accepted===true&&row.site_id===pin.site&&
+  !!prior?.adopted&&prior.batch_id===id&&prior.index===pin.index&&prior.attempt===pin.attempt&&
+  !!ref.result_sha256&&(!pin.sha||ref.result_sha256===pin.sha)&&
+  (!pin.child||(ref.batch_id===pin.child.batch_id&&ref.index===pin.child.index));
+}
 async function openPanelDestination(params){
  const kind=params.get('panel');
  S.view='execution';render();
@@ -121,15 +133,30 @@ async function openPanelDestination(params){
   if(kind!=='case'||section!=='result'||!['passed','reused','review'].includes(job.status))
    throw Error('指定算例的结果不可用，请核对原批次。');
   const pin=explorerPin(params);
-  if(await loadBatchResults(batch.id,true)&&S.executionResults?.id===batch.id){
-   const row=S.executionResults.results.find(r=>r.index===job.idx);
+  let selected=batch.id,index=job.idx,source=null;
+  if(params.has('selected_batch')||params.has('selected_index')){
+   selected=params.get('selected_batch');
+   const rawIndex=params.get('selected_index');
+   const parent=S.execution.batches.find(b=>b.id===selected);
+   if(params.getAll('selected_batch').length!==1||params.getAll('selected_index').length!==1||!/^\d+$/.test(rawIndex||''))
+    throw Error('所选原批次信息不完整，请从原批次重新打开。');
+   index=Number(rawIndex);
+   source=adoptedResultPin(parent?.jobs.find(j=>j.idx===index),pin.sha,{batch_id:batch.id,index:job.idx});
+   if(!source)throw Error('未能复核原批次与补算的关系，请从原批次重新打开。');
+  }
+  if(await loadBatchResults(selected,true,false,source)&&S.executionResults?.id===selected){
+   const row=S.executionResults.results.find(r=>r.index===index);
    if(!row?.evidence||row.evidence.result_sha256!==pin.sha)throw Error('原结果标识不符，已停止定位。');
    await openExplorer(row.evidence,null,pin);
   }
   return;
  }
- if(section==='result'&&['passed','reused','review'].includes(job.status)){
-  if(await loadBatchResults(batch.id,true)&&S.executionResults?.id===batch.id&&S.executionResults.results.length>1){
+ if(section==='result'&&params.get('fromBudget')==='1'&&job.status!=='passed')
+  throw Error('原任务状态已变化，请回预算页重新核对。');
+ const adopted=adoptedResultPin(job,params.get('sha'));
+ if(section==='result'&&(adopted||['passed','reused','review'].includes(job.status))){
+  const source=params.get('fromBudget')==='1'?{index:job.idx,sha:params.get('sha')}:adopted;
+  if(await loadBatchResults(batch.id,true,false,source)&&S.executionResults?.id===batch.id&&S.executionResults.results.length>1){
    await openQueueCase(S.queueResultWindow,job.idx);
   }
   return;
@@ -161,7 +188,7 @@ function queueBatchMatches(batch,terms){
 }
 function queueGroupRow(group,batches){
  const id=sectionHash(group.key),jobs=batches.flatMap(b=>b.jobs),names=[...new Set(jobs.map(j=>j.city))];
- const periods=[...new Set(jobs.map(j=>resultPeriodTitle(j.period)))],steps=[...new Set(jobs.map(j=>j.step_minutes))].sort((a,b)=>a-b);
+ const periods=[...new Set(jobs.map(j=>resultPeriodTitle(j.period)))],steps=[...new Set(jobs.map(j=>j.step_minutes).filter(Number.isFinite))].sort((a,b)=>a-b);
  const counts={};
  for(const batch of batches)for(const [k,n] of Object.entries(batch.counts))counts[k]=(counts[k]||0)+n;
  const one=batches.length===1,singleSite=names.length===1;
@@ -172,7 +199,7 @@ function queueGroupRow(group,batches){
   :`<button class="list-open${ready?' ready':''}" ${one?`data-batch-results="${esc(batches[0].id)}"`:`data-queue-picker aria-controls="queue-cards-${id}"`}>${esc(linkText)}</button>`;
  const siteAsTitle=singleSite&&!group.hasReruns;
  const title=siteAsTitle?names[0]:group.name;
- const topFacts=[periods.length===1?periods[0]:periods.length+' 个计算时段',steps.map(s=>s+' min').join(' / ')];
+ const topFacts=[periods.length===1?periods[0]:periods.length+' 个计算时段',steps.length?steps.map(s=>s+' min').join(' / '):'步长待核'];
  const sub=[siteAsTitle?group.name:resultSitePreview(names),'v'+group.revision];
  if(one&&queueRoleLabel(batches[0]))sub.push(queueRoleLabel(batches[0]));
  if(!one||jobs.length>1)sub.push(batches.length+' 批 · '+jobs.length+' 个算例');
@@ -246,16 +273,26 @@ const recentBatchReads=new RecentViewReader();
 function readBatchView(id,force){
  return recentBatchReads.read(id,force,known=>api('/api/execution/'+id+'/summary?view='+(force?'refresh':'recent')+(known?'&known='+encodeURIComponent(known):'')));
 }
-loadBatchResults=async function(id,reset=false,force=false){
+loadBatchResults=async function(id,reset=false,force=false,source=null){
  const epoch=++queueResultEpoch;let v=S.queueResultWindow;
  if(!v||v.id!==id){S.executionResults=null;resetBatchResults();v=S.queueResultWindow={id,y:scrollY,scroll:0,trigger:document.activeElement};}
- const previous=!force&&recentBatchReads.entries.get(id);
+ if(source)v.resultPin=source;
+ const previous=!force&&!v.resultPin&&recentBatchReads.entries.get(id);
  if(previous)S.executionResults=previous.summary;
  v.pending=true;v.preview=Boolean(previous);v.error='';drawQueueResult();
  try{
    const read=await readBatchView(id,force);
    if(epoch!==queueResultEpoch||S.queueResultWindow!==v)return false;
    const d=read.summary||read;
+   if(v.resultPin?.kind==='adopted'){
+    if(!matchesAdoptedResult(d,id,v.resultPin))
+     throw Error('原批次与取值结果的对应关系已变化，请回到批次重新核对。');
+   }else if(v.resultPin){
+    const pin=v.resultPin;
+    const evidence=d.results.find(row=>row.index===pin.index)?.evidence;
+    if(!pin.sha||d.id!==id||evidence?.batch_id!==id||evidence.index!==pin.index||evidence.result_sha256!==pin.sha)
+     throw Error('这份预算引用的原结果已变化，未改用其他结果。请回预算页重新核对。');
+   }
    if(read.independent_runs)independentBatchLinks.set(d,read.independent_runs);
    if(reset){
     resetBatchResults();

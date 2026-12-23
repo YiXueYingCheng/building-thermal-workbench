@@ -125,7 +125,8 @@ function rsShowMonths(trigger) {
     const button = event.target.closest('[data-rs-inspect-month]');
     if (!button) return;
     const sides = [[pair.reference,pair.left],[pair.role,pair.right]].map(([role,side]) =>
-      ({name:rsRoles[role],batch:side.batchId,index:side.row.index,sha:side.row.evidence.result_sha256}));
+      ({name:rsRoles[role],batch:side.row.evidence.batch_id ?? side.batchId,index:side.row.evidence.index ?? side.row.index,
+        sha:side.row.evidence.result_sha256,selectedBatch:side.batchId,selectedIndex:side.row.index}));
     const context = {city, month:Number(button.dataset.rsInspectMonth), sides, side:1};
     rtOpen(sides[1].batch, sides[1].index, context, button);
   });

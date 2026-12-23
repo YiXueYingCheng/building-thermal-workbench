@@ -2,6 +2,39 @@
  width:min(930px,97vw); max-width:97vw; height:min(920px,94dvh); max-height:94dvh;
  padding:0; color:#183932; background:#fff; border:1px solid #ccdcd4; border-radius:16px;
 }
+
+/* Keep package-wide choices separate from the single-case viewer. */
+.batch-export-dialog{width:min(770px,96vw);overflow-wrap:anywhere}
+.batch-export-dialog .viewer-head{padding:14px 22px;gap:8px;flex-wrap:wrap}
+.batch-export-dialog .viewer-head h2{margin:0;flex:1 1 auto;font-size:19px}
+.batch-export-dialog h3{margin:16px 0 4px;font-size:16px}
+.batch-export-dialog p,#result-explorer .rx-export p{margin:4px 0 8px}
+.batch-export-dialog .focused-body,.batch-export-dialog footer,#result-explorer .rx-export{font-size:14px;line-height:1.55}
+.batch-export-dialog fieldset{min-width:0}
+.batch-export-dialog fieldset small{display:block;color:#486058}
+.batch-export-dialog .bx-route,#result-explorer .rx-export{background:#f2f7f4;border-radius:10px;padding:12px 16px;margin:14px 0}
+.batch-export-dialog .bx-route h3{margin-top:0}
+.batch-export-dialog .bx-route label{display:flex;align-items:center;gap:12px}
+.batch-export-dialog .bx-route select{min-width:0;width:0;flex:1}
+.batch-export-dialog [data-bx-route] .actions,#result-explorer .rx-export .actions{margin:8px 0}
+.batch-export-dialog footer [data-bx-total]{flex:1 1 145px}
+.batch-export-dialog footer [data-build]{flex:0 0 auto;white-space:nowrap}
+.batch-export-dialog footer [data-bx-total] span{display:inline-block;color:#365e50}
+.batch-export-dialog footer [data-bx-total],#result-explorer .rx-export p{text-wrap:pretty}
+.batch-export-dialog [data-bx-files] b{display:block}
+.batch-export-dialog :is(button,select){min-height:36px;font-size:14px;padding:7px 11px}
+#result-explorer .rx-export ul{padding-left:20px;margin:6px 0}
+#result-explorer .rx-export li{margin:2px 0}
+#result-explorer .rx-export .rx-count{display:inline-block;max-width:100%}
+@media(max-width:600px){
+ .batch-export-dialog .viewer-head,.batch-export-dialog footer{padding:10px;gap:6px}
+ .batch-export-dialog .viewer-head h2{font-size:16px}
+ .batch-export-dialog .focused-body{padding:0 12px 12px}
+ .batch-export-dialog .bx-route,#result-explorer .rx-export{padding:10px}
+ .batch-export-dialog .bx-route label{display:block}
+ .batch-export-dialog .bx-route select{display:block;width:100%;margin-top:3px}
+ .batch-export-dialog footer [data-bx-total]{font-size:13px;flex-basis:112px}
+}
 #result-explorer[open]{display:flex;flex-direction:column}
 #result-explorer::backdrop{background:#0d262467}
 #result-explorer .viewer-head{flex:none;position:static;padding:16px 24px;background:#fff;gap:10px}

@@ -40,10 +40,12 @@ class ResearchFlow(TestCase):
             with sqlite3.connect(path/'queue.sqlite') as db:
                 db.execute('create table jobs(batch,idx,updated,status,result_sha256)')
                 db.execute('create table batches(id,plan)')
-                db.execute('insert into jobs values(?,0,1,"passed",?)',(REF['batch'],REF['sha256']))
+                for n in (-1,0,1):
+                    db.execute('insert into jobs values(?,?,1,"passed",?)',(REF['batch'],n,REF['sha256']))
                 db.execute('insert into batches values(?,?)',(REF['batch'],'{"cases":[{"city":"长沙","period":[7,19,7,21]}]}'))
             db.close()
             lookup=lambda **kw:flow.find_sources(root,flow.filters({'city':'长沙',**kw}))
+            self.assertEqual([v['index'] for v in lookup(season='summer',days='3')],[0])
             self.assertEqual(len(lookup(**CASE,season='summer',days='3')),1)
             self.assertFalse(lookup(start='07-18',end='07-20'))
             self.assertFalse(lookup(city='北京'))
@@ -56,6 +58,28 @@ class ResearchFlow(TestCase):
         with patch.object(flow,'find_sources',return_value=[row('a'),row('b'),row('c',REF)]),patch.object(flow,'handle') as read:
             self.assertEqual(flow.resolve(None,None,dict(city='长沙'))['status'],'choose')
             read.assert_not_called()
+
+    def test_pinned_supplements_require_the_exact_parent_reference(self):
+        with TemporaryDirectory() as d:
+            root=Path(d)
+            path=root/'data/execution'
+            path.mkdir(parents=True)
+            db=sqlite3.connect(path/'queue.sqlite')
+            try:
+                db.execute('create table jobs(batch,idx,updated,status,result_sha256)')
+                db.execute('create table batches(id,plan)')
+                for n,parent in enumerate((REF,dict(REF,index=1),dict(REF,sha256='c'*64),
+                                           dict(REF,batch='batch_'+'d'*32))):
+                    batch='batch_'+str(n)*32
+                    plan=dict(cases=[dict(city='长沙',period=[7,19,7,21])],probe_derivation=dict(source=parent))
+                    db.execute('insert into jobs values(?,0,1,"passed",?)',(batch,'e'*64))
+                    db.execute('insert into batches values(?,?)',(batch,json.dumps(plan)))
+                db.commit()
+            finally:
+                db.close()
+            rows=flow.find_sources(root,{},parent=REF)
+            self.assertEqual([r['parent'] for r in rows],[REF])
+            self.assertEqual(rows[0]['purpose']['state'],'unverified')
 
     def test_human_review_not_promoted(self):
         with patch.object(flow,'find_sources',return_value=[dict(status='review',sha=CASE['sha'])]),patch.object(flow,'handle') as read:

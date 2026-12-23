@@ -77,12 +77,10 @@ def _registered(root, ref, reader):
     folder, case, _, plan, job, raw, token = registered_input(root, ref)
     require(job['status'] in ('passed', 'reused') and raw['status'] == 'passed'
             and not any(raw.get(k) for k in ('pending_warnings', 'scientific_review',
-                                            'reviewed_warnings', 'warmup_diagnostic', 'calendar_adoption')),
+                                            'reviewed_warnings', 'acceptance_scope', 'calendar_adoption')),
             '仅自动核验通过的观测可复用。待复核或限定用途须另行核对。')
-    checks = raw.get('checks', {})
-    require(all(checks.get(k) is True for k in ('full_period','monthly_reconciliation',
-                                                'process_exit_zero','err_end_success'))
-            and checks.get('sqlite_quick_check') == 'ok' and checks.get('warmup_converged', True) is True,
+    from execution_queue import completion_verified
+    require(completion_verified(raw),
             '原正式期、预热或输出完整性核验不通过。')
     require(raw.get('output_contract', OUTPUT_CONTRACT) == plan['output_contract']
             and (job['status'] != 'passed' or job['attempt'] == raw.get('attempt')),
@@ -122,6 +120,23 @@ def _compatible_codes(a, b, original=None):
     # Only audited additions to output handling are allowed. This is
     # directional and requires the candidate to cite this precise source.
     before, after = _codes(a), _codes(b)
+    derivation = b.get('probe_derivation', {})
+    timestep = a.get('output_contract')=='timeseries_timestep_v1'
+    cases = b.get('cases', [])
+    full = derivation.get('tier')=='variables' or any('variable_profile' in c for c in cases)
+    full_step = full and (timestep or b.get('output_contract')=='timeseries_timestep_v1')
+    if full_step:
+        # Validate the source and the measured single-case profile before
+        # trying either upgrade path (some historical versions match both).
+        if (derivation.get('tier')!='variables' or not timestep
+                or b.get('output_contract')!=a['output_contract'] or not original
+                or derivation.get('source')!=original or b.get('case_count')!=1 or len(cases)!=1
+                or cases[0].get('index')!=0):
+            return False
+        profile = cases[0].get('variable_profile', {})
+        if (profile.get('schema')!=2 or not profile.get('original',{}).get('step')
+                or not _hash(profile.get('calibration')) or profile['calibration']!=derivation.get('calibration')):
+            return False
     if before == after:
         return True
     if not original or b.get('probe_derivation', {}).get('source') != original:
@@ -129,27 +144,38 @@ def _compatible_codes(a, b, original=None):
     from foundation import ROOT, read_json
     from execution_inputs import code_hashes
     contract = read_json(ROOT.parent/'EXECUTOR_COMPATIBILITY.json')
-    first = contract['probe_outputs_update']
-    second = contract['variable_outputs_update']
-    third = contract['variable_window_update']
-    def changes(edge):
-        return {k for k in edge['from'].keys() | edge['to'].keys()
-                if edge['from'].get(k)!=edge['to'].get(k)}
-    fourth = contract['warmup_zone_step_update']
-    fifth = contract['variable_month_update']
-    sixth = contract['variable_verification_update']
-    if (first['to']!=second['from'] or second['to']!=third['from'] or third['to']!=fourth['from']
-            or fourth['to']!=fifth['from'] or fifth['to']!=sixth['from']
-            or sixth['to']!={Path(k).name:v for k,v in code_hashes().items()}
-            or changes(sixth)!={'execution_inputs.py','execution_results.py','variable_outputs.py','wall_observations.py'}
-            or changes(fifth)!={'execution_inputs.py','variable_outputs.py','execution_worker.py'}
-            or changes(fourth)!={'execution_inputs.py','wb_warmup.py'}
-            or changes(third)!={'execution_inputs.py','variable_outputs.py'}
-            or changes(first)!={'output_tiers.py','execution_results.py','execution_inputs.py'}
-            or changes(second)!={'execution_inputs.py','execution_results.py','variable_outputs.py',
-                                 'execution_queue.py','execution_worker.py','shared_dispatch.py'}):
+    # Each approved change has a known footprint. Check both continuity
+    # and the exact files per step before considering any cross-version read.
+    audited = (
+        ('probe_outputs_update', {'output_tiers.py','execution_results.py','execution_inputs.py'}),
+        ('variable_outputs_update', {'execution_inputs.py','execution_results.py','variable_outputs.py',
+                                     'execution_queue.py','execution_worker.py','shared_dispatch.py'}),
+        ('variable_window_update', {'execution_inputs.py','variable_outputs.py'}),
+        ('warmup_zone_step_update', {'execution_inputs.py','wb_warmup.py'}),
+        ('variable_month_update', {'execution_inputs.py','variable_outputs.py','execution_worker.py'}),
+        ('variable_verification_update', {'execution_inputs.py','execution_results.py','variable_outputs.py','wall_observations.py'}),
+        ('variable_timestep_update', {'execution_inputs.py','execution_results.py','variable_outputs.py','output_resolution.py'}),
+        ('ordinary_timestep_update', {'execution_inputs.py','output_resolution.py'}),
+        ('dispatch_capacity_update', {'execution_inputs.py','execution_queue.py','execution_worker.py','resources.py',
+                                      'resource_history.py','output_storage.py','shared_dispatch.py','variable_outputs.py'}),
+    )
+    edges = []
+    for name, expected in audited:
+        edge = contract.get(name)
+        if not edge or (edges and edges[-1]['to'] != edge['from']):
+            return False
+        changed = {k for k in edge['from'].keys() | edge['to'].keys()
+                   if edge['from'].get(k) != edge['to'].get(k)}
+        if changed != expected:
+            return False
+        edges.append(edge)
+    if edges[-1]['to'] != {Path(k).name:v for k,v in code_hashes().items()}:
         return False
-    edges = (first, second, third, fourth, fifth, sixth)
+    # Retained trials from the preceding candidate keep their original
+    # verification and still have to cite the exact source and calibration.
+    if (full_step and before in contract.get('historical_baselines',{}).values()
+            and any(after == contract[k]['to'] for k in ('variable_timestep_update','ordinary_timestep_update','dispatch_capacity_update'))):
+        return True
     return any(before == edge['from'] and any(after == later['to'] for later in edges[i:])
                for i, edge in enumerate(edges))
 
@@ -198,7 +224,19 @@ def _retained_index(root, reader, raw, case, model, target, env, sql_sha, profil
             and index['environment'] == env and len(series) == report['series']
             and len({row['sql_id'] for row in series}) == len(series),
             '全变量目录与核验结果不符。')
-    return dict(series=series, readings=report['readings'])
+    return _observation_index(series, report)
+
+
+def _observation_index(series, report):
+    from variable_outputs import distinct_series
+    visible = distinct_series(series, report)
+    if visible is series:
+        return dict(series=series, readings=report['readings'])
+    require(len(visible)==report['distinct_series']
+            and len(visible)*report['points']==report['distinct_readings'],
+            '等值输出与核验目录不一致。')
+    return dict(series=visible, readings=report['distinct_readings'],
+                raw_series=len(series), raw_readings=report['readings'])
 
 
 def reuse(root, target, candidate, tier, *, points=None, purpose='observation', preview_profile=None):
@@ -239,7 +277,7 @@ def reuse(root, target, candidate, tier, *, points=None, purpose='observation', 
                 report=verify_variables(db,env,case,model)
                 require(raw.get('variable_outputs',{}).get('layout')==report['layout'],
                         '全变量实际记录与核验清单不符。')
-                result=dict(series=report['series_index'],readings=report['readings'])
+                result=_observation_index(report['series_index'],report)
             else:
                 result = verify(db, env, case, required)
             deps.unchanged()

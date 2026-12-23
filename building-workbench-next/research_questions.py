@@ -15,6 +15,7 @@ from result_timeline import require
 
 _KEYS = {'batch', 'index', 'sha', 'surface', 'focus', 'start', 'end', 'frequency',
          'surface_id', 'air_id', 'catalog'}
+_MAX_INTERVALS = 12000
 _LIMITS = [
     '只描述相邻热区在所选模拟日的空气均温变化。相邻关系按原 SQL 核对，不能据此代表整层或全部房间。',
     '同日峰值先后不证明因果或构件传热滞后。气象、日照、空调控制和内热源都可能改变峰值。',
@@ -97,13 +98,27 @@ def _days(series, focus, minutes):
     return days
 
 
-def _frequency(need, requested):
-    if requested != 'auto':
-        return requested
+def _frequency(need, params, step_count):
+    if params['frequency'] != 'auto':
+        return params['frequency']
+    # A chosen dictionary ID pins its frequency. _bind still checks both IDs.
+    for d in need:
+        selected = params.get('air_id' if d['key'] == 'air' else 'surface_id')
+        if selected is not None:
+            for freq, label in pq.FREQUENCIES.items():
+                if any(r['valid'] and r['frequency'] == label
+                       and selected in r.get('source_sql_ids', [r['variable']])
+                       for r in d['records']):
+                    return freq
+            raise ValueError('所选 SQL 字典编号与对象、物理量、单位或频率不符。')
     # Prefer a complete common pair. Otherwise recommend the fewest additions.
     def available(freq):
         return sum(any(r['valid'] and r['frequency'] == pq.FREQUENCIES[freq]
                        for r in d['records']) for d in need)
+    if step_count > _MAX_INTERVALS:
+        require(available('Hourly') == len(need),
+                '逐步读取超过 12,000 个区间，未找到完整的逐时配对，请缩短所选时段。')
+        return 'Hourly'
     return max(pq.FREQUENCIES, key=available)
 
 
@@ -115,8 +130,10 @@ def _bind(need, frequency, params):
         valid = [r['variable'] for r in matches if r['valid']]
         selected = params.get('air_id' if d['key'] == 'air' else 'surface_id')
         if selected is not None:
-            require(selected in valid, '所选 SQL 字典编号与对象、物理量、单位或频率不符。')
-            valid = [selected]
+            # Resolve only the IDs verified equivalent by this result's own dictionary.
+            valid = [r['variable'] for r in matches if r['valid']
+                     and selected in r.get('source_sql_ids', [r['variable']])]
+            require(len(valid) == 1, '所选 SQL 字典编号与对象、物理量、单位或频率不符。')
         if len(valid) == 1:
             d.update(variable=valid[0], state='registered')
         elif len(valid) > 1:
@@ -193,7 +210,36 @@ def handle(root, query):
         return pq.catalog()
     answer = _query(root, q)
     _describe_frequency(answer, q['frequency'])
+    if (answer['status'] == 'missing' and answer.get('suggestion') and
+            q['frequency'] != 'auto' and not {'surface_id','air_id'}.intersection(q)):
+        _alternative(root, q, answer)
     return answer
+
+
+def _alternative(root, q, answer):
+    """Offer a different interval only after checking both series on this source.
+
+    Keep the requested result missing. Never fill a gap with the alternate data.
+    """
+    other = 'Hourly' if q['frequency']=='Timestep' else 'Timestep'
+    if not all(sum(r['valid'] and r['frequency']==pq.FREQUENCIES[other] for r in d['records'])==1
+               for d in answer['required']):
+        return
+    params = dict(q, frequency=other)
+    if other=='Timestep' and answer['expected']*60//answer['source']['step_minutes']>_MAX_INTERVALS:
+        return
+    candidate = _query(root, params)
+    require(all(candidate['source'][k] == answer['source'][k]
+                for k in ('batch','index','summary_sha256','sql_sha256')) and
+            candidate.get('surface')==answer['surface'] and candidate.get('zone')==answer['zone'],
+            '核对另一种保存频率时来源发生变化，请重新查询。')
+    if candidate['status']!='ready':
+        return
+    label = '逐时' if other=='Hourly' else '逐步'
+    answer['alternative'] = dict(frequency=other, label=label, minutes=candidate['target_minutes'],
+                                 count=candidate['expected'], variables=[d['variable'] for d in candidate['required']],
+                                 link='/research-questions.html?'+urlencode(params))
+    answer['frequency_note'] += f"同一算例已有 {candidate['expected']:,} 对{label}均值，可另行查看。未替代本次请求。"
 
 
 def _describe_frequency(answer, requested):
@@ -206,6 +252,9 @@ def _describe_frequency(answer, requested):
                   requested_minutes={'Timestep': step, 'Hourly': 60}.get(requested),
                   saved_minutes=None)
     notes = [f'模型求解步长 {step} 分钟，请求频率为{request}']
+    if (requested == 'auto' and answer.get('frequency') == 'Hourly'
+            and answer['expected']*60//step > _MAX_INTERVALS):
+        notes.append('所选时段按求解步长读取会超过 12,000 个区间，本次核对原逐时记录。需要逐步读数请缩短时段')
     for item in answer['required']:
         registered = list(dict.fromkeys(r['frequency'] for r in item['records'] if r['valid']))
         item['registered_frequencies'] = registered
@@ -216,7 +265,8 @@ def _describe_frequency(answer, requested):
             notes.append(f"{item['object']} {item['label']}{evidence}")
     if answer['status'] == 'ready':
         answer['saved_minutes'] = answer['target_minutes']
-        notes.append(f"已核对两项每 {answer['saved_minutes']} 分钟一对，共 {answer['expected']:,} 对")
+        kind = '逐时' if answer['frequency']=='Hourly' else '逐步'
+        notes.append(f"已核对两项每 {answer['saved_minutes']} 分钟一对，共 {answer['expected']:,} 对，峰值按{kind}区间均值比较")
     elif not answer['required']:
         notes.append('尚未确定屋面及相邻热区，无法确认实际保存频率')
     else:
@@ -253,15 +303,15 @@ def _query(root, q):
                 result['message'] = '请选择一面室外屋面，逐一核对其相邻热区。'
             return result
         result.update(selected)
-        rows = timeline.dictionary(db)
+        rows = timeline.dictionary(db, raw)
         for key in catalog['focus'][focus]:
             target = selected['zone' if key == 'air' else 'surface']
             spec = catalog['quantities'][key]
             result['required'].append(dict(spec, object=target, records=pq.candidates(rows, spec, target)))
-        frequency = _frequency(result['required'], q['frequency'])
+        frequency = _frequency(result['required'], q, count * (1440 // step))
         minutes = step if frequency == 'Timestep' else 60
         expected = count * (1440 // minutes)
-        require(expected <= 12000, '本次超过 12,000 个区间，请缩短所选时段。')
+        require(expected <= _MAX_INTERVALS, '本次超过 12,000 个区间，请缩短所选时段。')
         result.update(frequency=frequency, target_minutes=minutes, expected=expected)
         _bind(result['required'], frequency, q)
         _check_requested(result['required'], frequency, raw.get('wall_observations'))
@@ -278,12 +328,21 @@ def _query(root, q):
                                         fields=catalog['focus'][focus], missing=result['missing'],
                                         start=start, end=end)
             period = meta['period']
-            if (frequency == 'Timestep' and timeline.day_number('%02d-%02d' % tuple(period[2:]), period) <= 31
-                    and raw.get('mode') in ('controlled', 'natural')
-                    and raw.get('output_contract') != 'daily_sensible_reference_v1'):
+            short = (timeline.day_number('%02d-%02d' % tuple(period[2:]), period) <= 31
+                     and raw.get('mode') in ('controlled', 'natural')
+                     and raw.get('output_contract') != 'daily_sensible_reference_v1')
+            if short and frequency == 'Timestep':
                 result['links']['probe'] = '/?' + urlencode(dict(panel='case', section='result', **ref,
                     probe=1, question='roof', surface=selected['surface'], focus=focus,
                     frequency=frequency, start=start, end=end))
+            elif short and q['frequency'] == 'auto' and not {'surface_id','air_id'}.intersection(q):
+                # A partial hourly record can hide a verified Timestep supplement.
+                # Invalid or already requested probes require investigation instead.
+                steps = [dict(d) for d in result['required']]
+                _bind(steps, 'Timestep', q)
+                _check_requested(steps, 'Timestep', raw.get('wall_observations'))
+                if all(d['state'] == 'missing' for d in steps):
+                    result['check_timestep_reuse'] = True
         return result
     days = _days(result['series'], focus, minutes)
     result.update(status='ready', days=days, message=f'两条原记录完整覆盖 {count} 天，每条 {expected:,} 个区间。')

@@ -58,6 +58,38 @@ async function restoreMonthLink(p){
  Object.assign(state,{trendDay:day,pinned:true,pane:'trend'});
  requestAnimationFrame(()=>{if(currentMonthDaily()?.state===state)document.querySelector('month-load-trend')?.scrollIntoView({block:'center'});});
 }
+function monthOriginNote(state){
+ if(!state.sources)return '';
+ return ['left','right'].map((side,i)=>{
+  const v=state.sources[side],warning=v.daily_source?.warning;
+  return `${i?'研究':'参考'} · ${esc(rtDaySource(v))}${warning?`<span role="alert" class="warning">${esc(warning)}</span>`:''}`;
+ }).join('　');
+}
+function monthSelectedIndices(pin){
+ return ['left','right'].map(side=>{
+  const ref=pin?.[side+'_evidence'];
+  return ref?.original_failure?.index??ref?.index??'';
+ });
+}
+function exportMonthDays(d,month,site,state,metric,day){
+ if(!state.rows?.length||!state.sources)return;
+ const field=metric+'_kWh';
+ const keys=['地点','日期','参考_kWh','研究_kWh','参考减研究_kWh','地点编号','整栋显热需求','selected','核验数据标识'];
+ const values=[site.site_id,metricNames[metric]];
+ const refs=[];
+ for(const side of ['left','right']){
+  const tag=side==='left'?'参考':'研究',v=state.sources[side],src=v.daily_source;
+  keys.push(...['所选来源','取值批次','取值索引(从0起)','结果摘要','SQL摘要','日值来源','原频率','记录间隔_min','核对提示'].map(k=>tag+k));
+  refs.push(d[side].id,v.batch,v.index,v.summary_sha256,v.sql_sha256,rtDaySource(v),
+   src?.source_frequency||v.frequency,src?.step_minutes??1440,src?.warning||'');
+ }
+ keys.push('参考所选索引(从0起)','研究所选索引(从0起)');
+ refs.push(...monthSelectedIndices(d.sites.find(r=>r.site_id===site.site_id)));
+ const rows=state.rows.map((r,i)=>[site.city,r.date,r.left[field],r.right[field],r.left[field]-r.right[field],
+  ...values,Number(i===day-1),d.dataset_sha256,...refs]);
+ downloadResultCsv(`${site.city}-${month.month}月-逐日${metricNames[metric]}.csv`,[keys,...rows]);
+}
+
 function monthQuestionText(d,month,site,row,metric,chart){
  const field=metric+'_kWh',delta=row.left[field]-row.right[field];
  const evidence=d.sites.find(s=>s.site_id===site.site_id);
@@ -73,6 +105,8 @@ function monthQuestionText(d,month,site,row,metric,chart){
   lines.push('',`${side==='left'?'参考':'研究'} · ${record.name} v${record.revision}（${record.id}）`,
    `原计算时段 ${monthPeriodText(d.common_months[side+'_period'])}，实际求解步长 ${site[side+'_step_minutes']} 分钟。`,
    `取值批次 ${source.batch_id} · 算例索引 ${source.index}`);
+  const daily=monthDailyState(d,month,site).sources?.[side];
+  if(daily)lines.push(rtDaySource(daily),...(daily.daily_source?.warning?[daily.daily_source.warning]:[]));
   if(source.original_failure)lines.push(`原批次 ${source.original_failure.batch_id}，本地点采用补算结果。`);
  }
  if(chart==='逐日走势'&&typeof location!=='undefined'&&typeof comparisonRequest==='function')
@@ -137,8 +171,10 @@ function commonMonthView(d){
  const header=`<header class="cm-heading"><h3>共同月份负荷对比</h3><div class="cm-months" role="group" aria-label="选择比较月份">${buttons}</div></header>`;
  const periods=`<div class="cm-periods"><span><b>参考</b> ${monthPeriodText(scope.left_period)}${site?` · ${site.left_step_minutes} min`:''}</span><span><b>研究</b> ${monthPeriodText(scope.right_period)}${site?` · ${site.right_step_minutes} min`:''}</span></div>`;
  if(!month)return `<section class="cm-panel">${header}${periods}<p class="cm-note">${buttons?'选择双方完整覆盖的月份，查看负荷差值。':'双方没有共同覆盖的完整自然月。'}</p></section>`;
- const csv='<button data-common-month-export="csv">导出明细 CSV</button>';
- if(!site)return `<section class="cm-panel" id="selected-common-month">${header}${periods}<p>${month.month} 月没有可配对地点。</p><div class="cm-details">${monthTable(month)}</div>${csv}</section>`;
+ const rows=month.sites.reduce((n,s)=>n+(s.reason?1:commonMonthMetrics.length),0);
+ const csv=`<div><button data-common-month-export="csv">导出全部地点月表 CSV</button>
+  <small>${month.month} 月 · ${month.sites.length} 个地点 · ${rows} 行。配对地点列供暖、制冷和合计，未纳入的地点列原因。</small></div>`;
+ if(!site)return `<section class="cm-panel" id="selected-common-month">${header}${periods}<p>${month.month} 月没有可配对地点。</p><div class="cm-details">${monthTable(month)}</div><div class="cm-downloads">${csv}</div></section>`;
  const metric=monthDisplayMetric(d,site),change=monthChange(site,metric);
  const picker=valid.length>1?`<select id="common-month-site" aria-label="图表地点">${options(valid.map(s=>[s.site_id,s.city]),site.site_id)}</select>`:esc(site.city);
  const state=monthDailyState(d,month,site);
@@ -154,11 +190,12 @@ function commonMonthView(d){
  <div id="cm-table-pane" class="cm-details"${state.pane==='table'?'':' hidden'}>${monthTable(month)}</div>
  <details class="cm-evidence"${state.evidenceOpen?' open':''}><summary>配对依据与原始记录</summary>${periods}<p class="cm-note">${monthContext(scope,month.month)}</p>${records}</details>
  ${materialEstimateView(d,site,month)}${estimateSitesView(d,month)}
- <div class="cm-downloads">${csv}<button data-common-month-export="svg">下载负荷图 SVG</button></div></section>`;
+ <div class="cm-downloads">${csv}<div><button data-common-month-export="svg">下载当前地点月图 SVG</button>
+  <small>${esc(site.city)} · ${month.month} 月 · 供暖、制冷和合计，含双方时段与步长。</small></div></div></section>`;
 }
 function commonMonthCsv(d,m){
  const {left_period:left,right_period:right}=d.common_months;
- const rows=[['比较月份','月内天数','地点','地点编号','配对状态','排除原因','参考方案','研究方案','参考所选来源','研究所选来源','参考实际结果来源','研究实际结果来源','参考原时段','研究原时段','参考起算','研究起算','参考步长_min','研究步长_min','建筑显热需求','参考_kWh','研究_kWh','参考减研究_kWh','降低_MJ_m2','降低率_%','核验数据标识']];
+ const rows=[['比较月份','月内天数','地点','地点编号','配对状态','排除原因','参考方案','研究方案','参考所选来源','研究所选来源','参考实际结果来源','研究实际结果来源','参考原时段','研究原时段','参考起算','研究起算','参考步长_min','研究步长_min','建筑显热需求','参考_kWh','研究_kWh','参考减研究_kWh','降低_MJ_m2','降低率_%','核验数据标识','参考取值索引(从0起)','研究取值索引(从0起)','参考结果摘要','研究结果摘要','参考所选索引(从0起)','研究所选索引(从0起)']];
  const evidence=new Map(d.sites.map(s=>[s.site_id,s]));
  for(const s of m.sites){
   const pin=evidence.get(s.site_id);
@@ -168,7 +205,8 @@ function commonMonthCsv(d,m){
     d.left.id,d.right.id,pin?.left_evidence?.batch_id||pin?.left_evidence?.job_id||(s.reason?'':d.left.id),
     pin?.right_evidence?.batch_id||pin?.right_evidence?.job_id||(s.reason?'':d.right.id),
     monthPeriodText(left),monthPeriodText(right),monthStartText(left,m.month),monthStartText(right,m.month),
-    s.left_step_minutes,s.right_step_minutes,k&&metricNames[k],s['left_'+k+'_kWh'],s['right_'+k+'_kWh'],s[k+'_saved_kWh'],s[k+'_saved_MJ_m2'],s[k+'_saved_percent'],d.dataset_sha256]);
+    s.left_step_minutes,s.right_step_minutes,k&&metricNames[k],s['left_'+k+'_kWh'],s['right_'+k+'_kWh'],s[k+'_saved_kWh'],s[k+'_saved_MJ_m2'],s[k+'_saved_percent'],d.dataset_sha256,
+    pin?.left_evidence?.index,pin?.right_evidence?.index,pin?.left_evidence?.result_sha256,pin?.right_evidence?.result_sha256,...monthSelectedIndices(pin)]);
   }
  }
  const field=v=>'"'+String(typeof v==='string'&&/^[\s]*[=+@-]/.test(v)?"'"+v:v??'').replaceAll('"','""')+'"';
@@ -222,12 +260,12 @@ async function monthDailySide(evidence,month,site,side){
  if(evidence?.kind!=='execution')throw Error('这个来源只登记了汇总，无法读取算例逐日记录。');
  const {batch_id:batch,index}=evidence;
  const {summary:inventory}=await rtReadInventory(batch,index);
- if(inventory.identity!==evidence.identity || inventory.summary_sha256!==evidence.result_sha256 ||
+ if(inventory.batch!==batch || inventory.index!==index || inventory.identity!==evidence.identity || inventory.summary_sha256!==evidence.result_sha256 ||
     inventory.step_minutes!==site[side+'_step_minutes'] || !['passed','reused'].includes(inventory.registered_status)){
   throw Error('当前登记与本次对比的算例不一致，请重新读取对比结果。');
  }
  const frequencies=inventory.coverage.filter(c=>c.signal==='显热需求').map(c=>c.frequency);
- if(!frequencies.includes('Daily')){
+ if(!frequencies.includes('Daily')&&!inventory.building_daily_candidate){
   if(frequencies.length && frequencies.every(f=>f==='Monthly'||f==='Run Period')){
    throw Error('只保存了月度或全期冷热需求汇总，无法还原每天的负荷。');
   }
@@ -238,6 +276,10 @@ async function monthDailySide(evidence,month,site,side){
  const result=await rtReadDetail(batch,index,inventory.view_token,'daily',{
   system:'',scope:'building',start:date(1),end:date(month.days)
  });
+ if(result.batch!==batch||result.index!==index||result.identity!==inventory.identity||result.summary_sha256!==inventory.summary_sha256||
+    result.sql_sha256!==inventory.sql_sha256||result.scope!=='building'||result.start!==date(1)||result.end!==date(month.days)){
+  throw Error('逐日记录与所选算例或月份不一致，请重新核对来源。');
+ }
  if(result.rows.length!==month.days || result.rows.some((row,i)=>row.date!==date(i+1))){
   throw Error('缺少完整自然月的逐日记录。');
  }
@@ -247,7 +289,7 @@ async function monthDailySide(evidence,month,site,side){
    throw Error('逐日负荷之和与本次对比的月度值不符，请重新核对来源。');
   }
  }
- return result.rows;
+ return result;
 }
 
 async function loadMonthDaily(d,m,site,state){
@@ -259,8 +301,11 @@ async function loadMonthDaily(d,m,site,state){
   const sides=['left','right'];
   const values=await Promise.allSettled(sides.map(side=>monthDailySide(evidence?.[side+'_evidence'],m,site,side)));
   state.errors=values.flatMap((v,i)=>v.status==='rejected'?[(i?'研究侧':'参考侧')+' · '+v.reason.message]:[]);
-  state.rows=state.errors.length?null:values[0].value.map((left,i)=>({date:left.date,left,right:values[1].value[i]}));
-  if(!state.rows)state.roomSides=null;
+  const [left,right]=values.map(v=>v.value);
+  state.sources=state.errors.length?null:{left,right};
+  state.rows=state.errors.length?null:left.rows.map((row,i)=>({date:row.date,left:row,right:right.rows[i]}));
+  state.wholeOnly=!!state.rows&&[left,right].some(v=>v.daily_source?.kind==='derived');
+  if(!state.rows||state.wholeOnly){state.roomSides=null;state.roomOpen=false;}
   else if(state.open&&state.roomOpen&&!state.roomSides)void loadMonthRooms(d,m,site,state);
  }finally{
   state.loading=false;
@@ -406,7 +451,10 @@ function monthDailyView(state){
   </div><div class="cm-delta-figure">${monthDailyPlot(deltas,day)}
    ${deltas.every(v=>v===0)?'<p class="cm-flat-note">本月每天的需求均持平。</p>':''}</div></div>
   ${chartPrompts.box('cm-delta-question','例如，哪一天的需求差值最大？请说明计算依据。')}
-  <div class="cm-delta-footer"><button type="button" data-cm-daily="copy">复制给 AI</button><button id="cm-room-toggle" data-cm-daily="rooms" aria-expanded="${!!state.roomOpen}" aria-controls="cm-room-detail">${state.roomOpen?'收起房间明细':'按房间展开'}</button></div>
+  <p class="cm-note">${monthOriginNote(state)}</p>
+  <div class="cm-delta-footer"><button type="button" data-cm-daily="copy">复制给 AI</button>
+  <button type="button" data-cm-daily="export">导出整月${esc(metricNames[state.metric])}差值 CSV · ${state.rows.length} 天</button>
+  ${state.wholeOnly?'<small>整栋日值含逐步汇总。按房间展开需要两侧的原生逐日记录。</small>':`<button id="cm-room-toggle" data-cm-daily="rooms" aria-expanded="${!!state.roomOpen}" aria-controls="cm-room-detail">${state.roomOpen?'收起房间明细':'按房间展开'}</button>`}</div>
   <section id="cm-room-detail" aria-label="房间负荷明细"${state.roomOpen?'':' hidden'}>${state.roomOpen?monthRoomTable(state):''}</section>`;
  }
  return `${toggle}<section id="cm-daily-content" aria-label="逐日负荷对比">${content}</section>`;
@@ -440,6 +488,7 @@ document.addEventListener('click',event=>{
  event.stopImmediatePropagation();
  const {d,month,site,state}=currentMonthDaily();
  const action=control.dataset.cmDaily;
+ if(action==='export')return exportMonthDays(d,month,site,state,state.metric,state.day);
  if(action==='copy'){
   void copyMonthQuestion(d,month,site,state.rows[state.day-1],state.metric,'每日需求差值',document.getElementById('cm-delta-question'));
   return;
@@ -526,7 +575,8 @@ function installMonthTrend(){
    <div class="cm-readings"><dl aria-live="polite" aria-atomic="true">${['参考','研究','当日差值'].map((t,i)=>`<div><dt${i<2?' class="cm-key '+(i===0?'left':'right')+'"':''}>${t}</dt><dd><b></b><small>kWh</small></dd></div>`).join('')}</dl></div>
    <svg class="cm-trend-svg" role="img"></svg>
    ${chartPrompts.box('cm-trend-question','例如，这一天的降幅和全月平均相比如何？')}
-   <div class="cm-trend-foot"><span id="cm-tracking-hint" role="status"></span><div class="cm-chart-actions"><button type="button" data-copy-day-link>复制读数位置</button><button type="button" data-copy-reading>复制给 AI</button><button type="button" data-export-daily>导出逐日 CSV</button></div></div>`;
+   <p class="cm-note">${monthOriginNote(s)}</p>
+   <div class="cm-trend-foot"><span id="cm-tracking-hint" role="status"></span><div class="cm-chart-actions"><button type="button" data-copy-day-link>复制读数位置</button><button type="button" data-copy-reading>复制给 AI</button><button type="button" data-export-daily>导出逐日${esc(metricNames[this.metric])} CSV · ${s.rows.length} 天</button></div></div>`;
    this.plot=this.querySelector('svg');
    const select=this.querySelector('select');
    select.onchange=()=>this.selectDay(Number(select.value));
@@ -553,8 +603,7 @@ function installMonthTrend(){
    };
    this.querySelector('[data-export-daily]').onclick=e=>{
     e.stopPropagation();
-    const rows=s.rows.map(r=>[this.site.city,r.date,r.left[this.field],r.right[this.field],r.left[this.field]-r.right[this.field]]);
-    downloadResultCsv(`${this.site.city}-${this.month.month}月-逐日${metricNames[this.metric]}.csv`,[['地点','日期','参考_kWh','研究_kWh','参考减研究_kWh'],...rows]);
+    exportMonthDays(this.d,this.month,this.site,s,this.metric,s.trendDay);
    };
    this.showTracking();this.draw();
   }

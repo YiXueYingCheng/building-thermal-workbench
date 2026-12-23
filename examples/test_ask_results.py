@@ -65,7 +65,7 @@ class Fake(tool.Local):
         }[path]
 
 
-class AssistantTests(unittest.TestCase):
+class CliCase(unittest.TestCase):
     def setUp(self):
         self.api = Fake()
 
@@ -75,6 +75,8 @@ class AssistantTests(unittest.TestCase):
             self.assertEqual(tool.main([question, '--port', '8765', '--json', *flags]), code)
         return json.loads(buf.getvalue())
 
+
+class AssistantTests(CliCase):
     def test_saved_not_solver_minutes_and_opaque_revision(self):
         r = self.cli('请查「试验」S_1 1月1日 18:05 入室热流是多少？')
         self.assertEqual(r['interval'], '18:00–19:00')
@@ -166,6 +168,94 @@ class AssistantTests(unittest.TestCase):
             r = self.cli('有哪些批次', code=1)
             self.assertNotIn('secret', r['message'])
             self.assertIn('重问', r['message'])
+
+
+class NodeTests(CliCase):
+    def setUp(self):
+        super().setUp()
+        self.api.inv.update(identity='test', view_token='token', registered_status='passed')
+        self.a = dict(self.api.field, Name='CondFD Surface Temperature Node 1', Units='C', IsMeter=0,
+                      ReportDataDictionaryIndex=41, display={'label':'节点温度'})
+        self.b = dict(self.a, Name='CondFD Surface Temperature Node 2', ReportDataDictionaryIndex=19)
+        self.api.inv['dictionary'] += [self.b, self.a, dict(self.b, KeyValue='S_99', ReportDataDictionaryIndex=22)]
+        self.q = '查 S_1 01-01 18:05 '
+        self.reply = dict(self.api.inv, start='01-01', end='01-01')
+        original = self.api.read
+
+        def read(path, query=None, body=None):
+            if path != '/api/result-timeline/series':
+                return original(path, query, body)
+            self.api.calls.append(path)
+            by_id = {v['ReportDataDictionaryIndex']:v for v in self.api.inv['dictionary']}
+            self.ids = [int(i) for i in query['variables'].split(',')]
+            result = []
+            for code in self.ids:
+                field = dict(by_id[code])
+                field.pop('display', None)
+                rows = [dict(r, Value=r['Value']+code) for r in self.api.series['rows']]
+                result.append(dict(variable=field, rows=rows))
+            return dict(series=result, **self.reply)
+
+        self.api.read = read
+
+    def test_layer_gap_is_not_resolved_by_nodes(self):
+        missing = self.cli(self.q+'第1层两侧温度', code=1)
+        self.assertEqual(missing['status'], 'unavailable')
+        self.assertNotIn('values', missing)
+        answer = missing['alternative']
+        self.assertEqual(answer, self.cli(self.q+'节点温度'))
+        self.assertEqual(answer['interval'], '18:00–19:00')
+        self.assertEqual(answer['values'], {'原始节点 1':59, '原始节点 2':37})
+        self.assertNotIn('layer', answer['source'])
+        link = parse_qs(urlsplit(answer['source']['url']).query)
+        self.assertEqual((link['variables'],link['point'],link['sha']), (['41,19'],['18'],[H]))
+        self.assertIn('未登记', tool.render(missing))
+        self.assertIn('不能据此认定材料层界', tool.render(missing))
+
+    def test_explicit_node_and_day(self):
+        self.assertIn('节点温度', self.cli(self.q+'温度', code=2)['choices'])
+        one = self.cli(self.q+'节点 2 温度')
+        self.assertEqual(one['source']['nodes'], [2])
+        self.assertEqual(self.ids,[19])
+        self.assertEqual(one, self.cli(self.q+'第2个节点温度'))
+        day = self.cli('查 S_1 1月1日 原始节点温度', '--variable','41')
+        self.assertEqual(day['values'], {'原始节点 1':52.5})
+        self.assertEqual(day['samples'],24)
+        self.assertEqual(day['source']['bin'],'day')
+
+    def test_no_other_wall_or_wrong_frequency(self):
+        self.cli(self.q+'节点温度','--variable','22',code=1)
+        self.cli(self.q+'节点3温度',code=1)
+        self.cli(self.q+'每5分钟节点温度',code=1)
+        self.cli(self.q+'第1层节点温度',code=1)
+        self.cli(self.q+'节点1,2温度',code=1)
+        self.cli(self.q.replace('S_1','S_2')+'两侧温度',code=1)
+        self.a['ReportingFrequency']=self.b['ReportingFrequency']='Monthly'
+        self.assertIn('逐月',self.cli(self.q+'节点温度',code=1)['message'])
+        self.assertNotIn('/api/result-timeline/series', self.api.calls)
+
+    def test_duplicate_and_many_nodes_require_selection(self):
+        items=self.api.inv['dictionary']
+        items.append(dict(self.a,ReportDataDictionaryIndex=43))
+        self.cli(self.q+'节点温度',code=2)
+        items.pop()
+        items.extend(dict(self.a,Name=f'CondFD Surface Temperature Node {i}',
+                          ReportDataDictionaryIndex=i+50) for i in (3,4,5))
+        self.cli(self.q+'两侧温度',code=2)
+        self.assertNotIn('/api/result-timeline/series', self.api.calls)
+        self.assertEqual(self.cli(self.q+'节点温度','--variable','54')['source']['nodes'], [4])
+
+    def test_reject_invalid_node_and_source_changes(self):
+        for field, value in [('Units','K'),('Type','Sum'),('IsMeter',1),('ScheduleName','test'),
+                             ('SourceDictionaryIndex',7)]:
+            with self.subTest(field=field), patch.dict(self.a,{field:value}):
+                self.cli(self.q+'节点1温度', code=1)
+        self.assertNotIn('/api/result-timeline/series', self.api.calls)
+        for field in ('identity','view_token','sql_sha256','summary_sha256','batch','review_info','registered_status'):
+            with self.subTest(field=field), patch.dict(self.reply,{field:'changed'}):
+                self.cli(self.q+'节点温度',code=1)
+        self.api.series['rows'].pop()
+        self.cli(self.q+'节点温度',code=1)
 
 
 if __name__ == '__main__':

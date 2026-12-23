@@ -9,6 +9,7 @@ from foundation import read_json, sha, digest, owned, now
 import output_storage
 from execution_inputs import load_review
 from execution_results import verify_artifacts
+from execution_queue import bound_case, cache_owners, verified_cache, reuse_source, CACHE_ERRORS
 import resources
 
 
@@ -81,7 +82,7 @@ def disk_evidence(root, state):
     matched = {}
     for row in rows:
         try:
-            j = jobs[row['attempt']]; b = batches[j['batch']]; p = json.loads(b['plan']); c = p['cases'][j['idx']]
+            j = jobs[row['attempt']]; b = batches[j['batch']]; p = json.loads(b['plan']); c = bound_case(p,j)
             if (row['batch'],row['index'],row['identity'],row['plan_sha256'],row['model_sha256']) != (j['batch'],j['idx'],j['identity'],b['checksum'],c['model_sha256']):
                 raise ValueError('采样与冻结任务不一致')
             if type(row['peak_bytes']) is not int or row['peak_bytes'] < 0 or row['sample_count'] < 1:
@@ -90,7 +91,7 @@ def disk_evidence(root, state):
                         and not row['clock_discontinuity'] and isinstance(row['max_gap_seconds'],(int,float))
                         and math.isfinite(row['max_gap_seconds']) and 0<=row['max_gap_seconds']<=INTERVAL*2+2)
             matched[row['attempt']] = dict(**row,adequate=bool(adequate),current_status=j['status'])
-        except (KeyError,ValueError,TypeError,IndexError):
+        except CACHE_ERRORS:
             issues.append(dict(attempt=row.get('attempt'),error='采样身份、数值或队列记录未通过核对'))
     return matched, issues
 
@@ -120,32 +121,85 @@ def build(root, ident, checksum):
     plan = load_review(root, ident, checksum)
     return estimate(root, plan, checksum)
 
+def launch_check(root,destination,policy,state,plans,allowance):
+    """Local snapshot for one more launch, including the current jobs' disk growth."""
+    active=[]
+    try:
+        for job in state['jobs']:
+            if job['status']!='running':continue
+            case=bound_case(plans[job['batch']],job)
+            folder=output_storage.attempt_folder(root,job['attempt'])
+            pinned=output_storage.batch_destination(root,job['batch'])
+            active.append(dict(job=dict(case=case),folder=folder,result_volume=pinned['volume']))
+        return output_storage.start_capacity(root,destination,policy,active,allowance=allowance)
+    except CACHE_ERRORS:
+        return dict(fits=None,checks=[],reason='在算任务的磁盘或输入暂时无法核对，请检查原磁盘后刷新。')
+
+def retained_observation(root,plan,case,batch,state):
+    """Only the saved observation in its own historical batch, never a job-cache entry."""
+    from output_reuse import reuse
+    profile=case.get('variable_profile')
+    origin=plan.get('probe_derivation',{}).get('source')
+    if not profile or not origin or plan.get('independent_rerun'):return None
+    rows=[j for j in state['jobs'] if j['batch']==batch['id'] and j['idx']==case['index']]
+    if len(rows)!=1 or rows[0]['status']!='passed' or rows[0]['identity']!=case['identity']:return None
+    job=rows[0]
+    path=output_storage.checked_path(job['result'],root)
+    if sha(path)!=job['result_sha256']:return None
+    if read_json(path).get('retained_trial')!=dict(source=origin,calibration=profile['calibration']):return None
+    ref=dict(batch=batch['id'],index=job['idx'],sha256=job['result_sha256'])
+    proof=reuse(root,origin,ref,'variables',preview_profile=profile)
+    if not proof['reusable']:return None
+    return dict(batch=job['batch'],index=job['idx'],attempt=job['attempt'],
+                plan_sha256=batch['checksum'],result_sha256=job['result_sha256'],review_id=None,
+                scope='retained_observation',display_scope='本批次同源全量观测，不替代独立重跑')
+
 
 def estimate(root, plan, checksum):
     """Estimate a previously verified plan using current machine and sample data."""
     ident = plan['id']
     record = read_json(root/'data/execution/reviews'/ident/'record.json')
     state = queue_snapshot(root)
+    existing = [b for b in state['batches'] if b['review']==ident]
     disk_rows, disk_issues = disk_evidence(root, state)
     policy = next((json.loads(r['value']) for r in state['settings'] if r['key']=='resources'),
                   resources.settings(dict(profile='balanced')))
-    cache = {r['identity']:r for r in state['cache']}
+    cache = {} if plan.get('independent_rerun') else {r['identity']:r for r in state['cache']}
+    owners = cache_owners(state['jobs'],state['batches'])
     verified = {}
     def result(path, h, identity):
         key = (path, h, identity)
         if key not in verified:
             try: verified[key] = verified_result(root, path, h, identity)
-            except (OSError, ValueError, KeyError, TypeError): verified[key] = None
+            except CACHE_ERRORS: verified[key] = None
         return verified[key]
+    from resource_history import CheckedFiles,check_building
+    inputs=CheckedFiles()
     cases = []
     for c in plan['cases']:
         entry = cache.get(c['identity'])
-        r = result(entry['path'], entry['checksum'], c['identity']) if entry else None
-        reusable = bool(r and r.get('status')=='passed')
+        source=None
+        if existing and existing[0]['checksum']==checksum and c.get('variable_profile'):
+            try:source=retained_observation(root,plan,c,existing[0],state)
+            except CACHE_ERRORS:pass
+        if entry and not source:
+            try:
+                folder=owned(root/'data/execution/reviews'/ident,root)
+                check_building(record,read_json(owned(folder/c['model_file'],folder)),inputs.check)
+                raw=verified_cache(root,c,entry,owners)
+                source=reuse_source(c,entry,owners,raw)
+                verified[(entry['path'],entry['checksum'],c['identity'])]=raw
+            except CACHE_ERRORS:
+                verified[(entry['path'],entry['checksum'],c['identity'])]=None
+        reusable = source is not None
         cases.append(dict(index=c['index'], city=c['city'], site_id=c['site_id'], mode=c['mode'],
-            reusable=reusable, cache_invalid=bool(entry and not reusable),
-            reason='身份及结果文件核对通过' if reusable else '已有缓存未通过核验，按需算计入' if entry else '没有身份一致且核验通过的缓存'))
+            reusable=reusable, reuse_source=source, cache_invalid=bool(entry and not reusable),
+            reason='本批次已保留完整观测' if source and source['scope']=='retained_observation' else
+                   '独立重跑，不复用原结果' if plan.get('independent_rerun') else
+                   '附说明采用，保留原用途' if source and source['review_id'] else
+                   '原任务与结果文件核对通过' if reusable else '原件或复核依据未通过核验，计入需算' if entry else '没有已核验的相同结果'))
     samples = {}
+    wanted={sample_key(plan,record,c) for c in plan['cases']}
     seen = set()
     historical = {}
     for b in state['batches']:
@@ -154,24 +208,30 @@ def estimate(root, plan, checksum):
             rec = read_json(owned(root/'data/execution/reviews'/p['id']/'record.json', root))
             if digest(rec) != p['record_sha256']: continue
             historical[b['id']] = (p,rec)
-        except (OSError, ValueError, KeyError, TypeError): continue
+        except CACHE_ERRORS: continue
     excluded = 0
     for j in state['jobs']:
-        if j['status'] not in ('passed','reused') or not j['result'] or j['batch'] not in historical: continue
-        if j['result'] in seen: continue
+        if j['status'] not in ('passed','reused'):continue
+        if not j['result'] or j['batch'] not in historical:
+            excluded+=1;continue
+        if j['result'] in seen:continue
+        p,rec=historical[j['batch']]
+        try:
+            c=bound_case(p,j)
+            key=sample_key(p,rec,c)
+            if key not in wanted:continue  # Do not open unrelated results.
+            r=result(j['result'],j.get('result_sha256'),j['identity'])
+            if not r or type(r.get('elapsed_seconds')) not in (float,int) or not math.isfinite(r['elapsed_seconds']) or r['elapsed_seconds']<=0:
+                excluded+=1;continue
+            retained=retained_bytes(root,j['result'],r)
+            observation=disk_rows.get(r.get('attempt'))
+            peak=observation['peak_bytes'] if observation and observation['adequate'] and j.get('attempt')==r.get('attempt') else None
+            sample=dict(elapsed=r['elapsed_seconds'],retained=retained,peak=peak,
+                        batch=j['batch'],site_id=c['site_id'],result=j['result'])
+        except CACHE_ERRORS:
+            excluded+=1;continue
         seen.add(j['result'])
-        p,rec = historical[j['batch']]
-        c = p['cases'][j['idx']]
-        r = result(j['result'], j.get('result_sha256'), j['identity'])
-        if not r or not isinstance(r.get('elapsed_seconds'), (float,int)) or not math.isfinite(r['elapsed_seconds']) or r['elapsed_seconds']<=0:
-            excluded += 1; continue
-        try:retained = retained_bytes(root,j['result'],r)
-        except (OSError,ValueError):excluded+=1;continue
-        key = sample_key(p,rec,c)
-        observation=disk_rows.get(r.get('attempt'))
-        peak=observation['peak_bytes'] if observation and observation['adequate'] and j.get('attempt')==r.get('attempt') else None
-        samples.setdefault(key,[]).append(dict(elapsed=r['elapsed_seconds'],retained=retained,peak=peak,
-            batch=j['batch'],site_id=c['site_id'],result=j['result']))
+        samples.setdefault(key,[]).append(sample)
     groups = {}
     for c, row in zip(plan['cases'], cases):
         key = sample_key(plan,record,c)
@@ -199,7 +259,6 @@ def estimate(root, plan, checksum):
     ideal = {k:v/lanes if lanes else 0 for k,v in serial.items()} if serial is not None else None
     machine = resources.snapshot(root)
     cpu = resources.cpu_budget.admission(policy,machine,[])
-    existing = [b for b in state['batches'] if b['review']==ident]
     known=known_input_space(root,plan,cases)
     known['available_after_reserve_bytes']=max(0,int((machine['disk_free_gib']-policy['disk_reserve_gib'])*2**30))
     unknown_peaks=sum(g['needs_compute'] for g in estimates if not g['per_case_sampled_peak_bytes'])
@@ -209,18 +268,28 @@ def estimate(root, plan, checksum):
     known.update(unknown_peak_cases=unknown_peaks,historical_peak_allocation_bytes=allocation,
         observations=[dict({k:r[k] for k in ('attempt','city','peak_bytes','last_bytes','sample_count','active_sample_count','finalized','adequate')},status=r['current_status'],sampled_status=r['status']) for r in disk_rows.values() if any(b['id']==r['batch'] for b in existing)],
         excluded_disk_observations=len(disk_issues))
-    destination=output_storage.batch_destination(root,existing[0]['id']) if existing else output_storage.capture(root=root)
-    capacity=output_storage.capacity(destination,known['execution_model_copy_bytes'] or 0,0,policy['disk_reserve_gib'],root)
+    if existing:destination=output_storage.batch_destination(root,existing[0]['id'])
+    elif needed:destination=output_storage.capture(root=root)
+    else:destination=output_storage.reference_destination(root)
+    capacity=output_storage.capacity(destination,known['execution_model_copy_bytes'] or 0,0,policy['disk_reserve_gib'],root) if needed else None
     profile=plan['cases'][0].get('variable_profile') if plan['cases'] else None
-    if profile:
+    allowance=None
+    if needed and profile:
         from variable_outputs import preflight
         from variable_samples import reference
         gate=preflight(root,profile,destination=destination,policy=policy,machine=machine)
         known['variables']=dict(estimate=profile['estimate'],cost=reference(profile),preflight=gate)
-        if needed:
-            capacity=gate['capacity']
+        capacity=gate['capacity']
+        allowance=gate['allowance']
     known['destination']=destination;known['capacity']=capacity
-    known['available_after_reserve_bytes']=max(0,capacity['target_free_bytes']-capacity['reserve_bytes'])
+    known['reference_only']=not needed
+    known['startup']=None
+    if needed:
+        known['available_after_reserve_bytes']=max(0,capacity['target_free_bytes']-capacity['reserve_bytes'])
+        if any(j['status']=='running' for j in state['jobs']):
+            known['startup']=launch_check(root,destination,policy,state,{i:p for i,(p,_) in historical.items()},allowance)
+        else:
+            known['startup']=capacity if profile else output_storage.start_capacity(root,destination,policy)
     counts = {}
     for j in state['jobs']:
         if any(b['id']==j['batch'] for b in existing): counts[j['status']]=counts.get(j['status'],0)+1

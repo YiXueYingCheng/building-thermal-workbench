@@ -70,6 +70,8 @@ def finish_fixture(q,job,status='passed'):
     loads=dict(heating_kWh=2.,cooling_kWh=1.,total_kWh=3.)
     data={k:case[k] for k in ('identity','site_id','city','period','step_minutes','mode')}
     write_json(dest,dict(data,status=status,days=2,artifacts={str(q.path.parent/'reviews'/job['plan']['id']/'plan.json'):job['checksum']},
+                        checks=dict(process_exit_zero=True,err_end_success=True,sqlite_quick_check='ok',
+                                    full_period=True,monthly_reconciliation=True),
                         pending_warnings=[],loads=loads,monthly=[dict(month=1,**loads)]),q.root)
     q.finish(job,status,str(dest))
     return sha(dest)
@@ -103,6 +105,25 @@ class SiteRecalculationTests(unittest.TestCase):
         self.root=Path(self.temp.name).resolve()
         self.q,self.record,self.catalog,self.batch,self.jobs=fixture(self.root,34)
         self.attempt=self.jobs[-1]['attempt']
+
+    def test_missing_completion_check_holds_one_comparison_without_changing_original(self):
+        job = self.jobs[0]
+        path = self.root/'runs'/job['attempt'][8:]/'result.json'
+        raw = read_json(path)
+        del raw['checks']['monthly_reconciliation']
+        write_json(path, raw, self.root)
+        with self.q.db() as db:
+            db.execute('UPDATE jobs SET result_sha256=? WHERE batch=? AND idx=0',(sha(path),self.batch))
+        report = build(self.batch,self.catalog,self.root)
+        first, second = report['results'][:2]
+        self.assertFalse(first['accepted'])
+        self.assertEqual(first['loads'],raw['loads'])
+        self.assertIn('依据待核',first['pending_warnings'][-1])
+        self.assertTrue(second['accepted'])
+        self.assertEqual(read_json(path),raw)
+        with self.q.db() as db:
+            self.assertEqual(db.execute('SELECT status FROM jobs WHERE batch=? AND idx=0',
+                                        (self.batch,)).fetchone()[0],'passed')
 
     def submit(self,step=1):
         return submit(self.q,self.batch,33,self.attempt,step)['id']

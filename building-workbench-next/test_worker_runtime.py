@@ -15,7 +15,7 @@ class WorkerRuntimeTests(unittest.TestCase):
     def heartbeat(self,**kw):
         write_json(self.q.folder/'worker.json',dict(pid=123,root=str(self.root),heartbeat=now(),active=0,**kw),self.root)
     def batch(self,ident,mode,statuses):
-        plan=dict(record_id='fixture',record_name='隔离批次',revision=1,case_count=len(statuses),cases=[dict(index=i,city='test',mode='controlled',site_id='test',period=[1,1,1,2],step_minutes=5) for i in range(len(statuses))])
+        plan=dict(record_id='fixture',record_name='隔离批次',revision=1,case_count=len(statuses),cases=[dict(index=i,identity='test',city='test',mode='controlled',site_id='test',period=[1,1,1,2],step_minutes=5) for i in range(len(statuses))])
         with self.q.db() as db:
             db.execute('INSERT INTO batches VALUES(?,?,?,?,?,?)',(ident,ident,json.dumps(plan),'test',mode,now()))
             for i,s in enumerate(statuses):db.execute('INSERT INTO jobs(batch,idx,status,identity,updated) VALUES(?,?,?,?,?)',(ident,i,s,'test',now()))
@@ -57,7 +57,7 @@ class WorkerRuntimeTests(unittest.TestCase):
     def test_two_34_case_batches_only_probe_on_submission(self):
         import execution_queue
         cases=[dict(index=i,identity=str(i)) for i in range(34)]
-        with patch.object(execution_queue,'load_review',return_value=dict(cases=cases)),patch.object(storage,'writable',wraps=storage.writable) as probe:
+        with patch.object(execution_queue,'load_review',return_value=dict(case_count=len(cases),cases=cases)),patch.object(storage,'writable',wraps=storage.writable) as probe:
             for batch_no in range(2):
                 self.q.submit('review-'+str(batch_no),'checksum')
                 for _ in range(34):

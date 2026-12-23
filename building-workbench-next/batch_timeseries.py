@@ -7,8 +7,8 @@ from collections import Counter
 from foundation import digest
 from manage import current
 from record_store import Store
-from result_timeline import (HEAT, COOL, building_daily_issue, check_daily_months, control_metric,
-                             daily_points, day_number, dictionary, require, source, systems)
+from result_timeline import (HEAT, COOL, _building_days, building_daily_issue, control_metric,
+                             day_number, dictionary, require, source, systems)
 from schedule_sharing import aliases_by_source
 
 
@@ -16,6 +16,7 @@ FREQUENCIES = {'Zone Timestep': -1, 'Hourly': 1, 'Daily': 2, 'Monthly': 3, 'Run 
 GROUPS = {'loads': '系统显热冷热需求', 'temperatures': '房间温度',
           'thermal': '热阻调节状态', 'optical': '表面光学切换状态', 'schedules': '作息数值'}
 MEANINGS = {'compressed': '压缩 C 占比，0=蓬松 R，1=压缩 C',
+            'layer_state_c': '受控层 C 态时间占比，0=R 态，1=C 态',
             'face_a': 'A 面朝外占比，0=B 面，1=A 面', 'switches': '区间内热阻切换次数'}
 
 
@@ -63,7 +64,7 @@ def csv_text(value):
     return "'"+value if isinstance(value,str) and value.startswith(('=', '+', '-', '@', '\t', '\r')) else value
 
 
-def write_series(db, env, raw, variables, case, path):
+def write_series(db, env, raw, variables, case, path, selected_batch):
     """Stream and check each dictionary item's entire non-warmup calendar."""
     origin, finish = dt.date(2025,*raw['period'][:2]), dt.date(2025,*raw['period'][2:])
     days = (finish-origin).days+1
@@ -82,7 +83,7 @@ def write_series(db, env, raw, variables, case, path):
         writer = csv.writer(stream)
         writer.writerow(['算例','地点','模式','核验状态','求解步长_min','结果来源批次','来源索引_从0起',
                          '数据类别','保存频率','区间开始日期','区间结束日期','区间结束时刻','原变量','对象','统计方式',
-                         '原单位','原始数值','数值含义','状态占比_%'])
+                         '原单位','原始数值','数值含义','状态占比_%','所选批次','SQL变量编号'])
         for ident,value,simday,interval,month,day,hour,minute,length in db.execute(query,(env,)):
             group, row = variables[ident]
             freq = row['ReportingFrequency']
@@ -108,14 +109,14 @@ def write_series(db, env, raw, variables, case, path):
             require(simday==(end-origin).days+1 and end<=finish, '时序明细与算例时段不符。')
             metric = control_metric(row['Name'])
             percent = ''
-            if metric in ('compressed','face_a'):
+            if metric in ('compressed','layer_state_c','face_a'):
                 require(0<=value<=1,'材料状态占比超出范围。')
                 percent = value*100
             if metric=='switches':
                 require(value>=0 and value==int(value),'材料切换次数无效。')
             writer.writerow(prefix+[GROUPS[group],freq,start.isoformat()[5:],end.isoformat()[5:],clock,
                                     csv_text(row['Name']),csv_text(row['KeyValue']),row['Type'],row['Units'] or '无量纲',
-                                    value,MEANINGS.get(metric,''),percent])
+                                    value,MEANINGS.get(metric,''),percent,selected_batch,ident])
             counts[ident]+=1
         for ident, (_, row) in variables.items():
             freq = row['ReportingFrequency']
@@ -144,7 +145,8 @@ def inspect(data, root, selection=(), stage=None, daily_by_case=None):
     cases = []
     for case in data['results']:
         evidence = case['evidence']
-        entry = dict(index=case['index'],city=case['city'],source_batch=evidence['batch_id'],
+        entry = dict(index=case['index'],city=case['city'],selected_batch=data.get('id',''),
+                     summary_sha256=evidence.get('result_sha256'),source_batch=evidence['batch_id'],
                      source_index=evidence['index'],available=[])
         cases.append(entry)
         if case['status'] not in ('passed','reused','review'):
@@ -161,7 +163,8 @@ def inspect(data, root, selection=(), stage=None, daily_by_case=None):
                     AND COALESCE(t.WarmupFlag,0)=0''',(env,))}
                 variables = {}
                 options = set()
-                rows = dictionary(db)
+                counts = Counter()
+                rows = dictionary(db, raw)
                 for row in rows:
                     ident = row['ReportDataDictionaryIndex']
                     group = series_group(row,targets)
@@ -169,27 +172,35 @@ def inspect(data, root, selection=(), stage=None, daily_by_case=None):
                         continue
                     pair = group,row['ReportingFrequency']
                     options.add(pair)
+                    counts[pair] += 1
                     if pair in selection:
                         variables[ident] = group,row
-                entry.update(available=sorted(options),sql_sha256=proof['sql_sha256'])
+                entry.update(available=sorted(options),sql_sha256=proof['sql_sha256'],
+                             series_counts=[[g,f,counts[g,f]] for g,f in sorted(options)])
                 if ('loads','Daily') in options:
                     try:
                         daily_systems = systems(rows)
                         issue = building_daily_issue(rows,raw,daily_systems)
+                        if not issue and any(i not in present for pair in daily_systems.values() for i in pair.values()):
+                            issue = '有系统的原生逐日显热仅有字典登记，正式时段没有读数。'
                     except ValueError as error:
                         issue = str(error)
                     entry['building_daily_issue'] = issue
                     if daily_by_case is not None and ('loads','Daily') in selection and not issue:
                         writing_details = True
                         last = day_number('%02d-%02d' % tuple(raw['period'][2:]),raw['period'])
-                        points = daily_points(db,env,raw,daily_systems,1,last)
-                        check_daily_months(raw,points)
+                        # Only native Daily can enter this branch. Reuse the chart's
+                        # validation and warnings without adding derived days to the ZIP.
+                        points,info = _building_days(root,db,env,raw,proof,rows,daily_systems,1,last)
+                        require(info['kind']=='native','批次日表只接受原生逐日读数。')
+                        entry['daily_source'] = info
                         daily_by_case[case['index']] = [dict(date=p['date'],month=p['time']['Month'],day=p['time']['Day'],
+                            daily_source=info['label'],daily_warning=info.get('warning',''),
                             heating_kWh=p['heating_kWh'],cooling_kWh=p['cooling_kWh'],total_kWh=p['total_kWh']) for p in points]
                 if stage is not None and variables:
                     writing_details = True
                     name = f"case-{case['index']+1:03d}.csv"
-                    entry.update(file=name,rows=write_series(db,env,raw,variables,case,stage/name))
+                    entry.update(file=name,rows=write_series(db,env,raw,variables,case,stage/name,csv_text(entry['selected_batch'])))
                     write_schedule_names(raw,variables,stage/name.replace('.csv','-schedule-names.csv'))
             totals.update(options)
         except (OSError, ValueError) as error:
@@ -199,4 +210,4 @@ def inspect(data, root, selection=(), stage=None, daily_by_case=None):
     return dict(groups={k:v for k,v in GROUPS.items() if k in ('loads','temperatures') or k in targets or any(g==k for g,f in totals)},
                 frequencies=list(FREQUENCIES), total_cases=len(cases),
                 choices=[dict(group=g,frequency=f,cases=n) for (g,f),n in sorted(totals.items())],
-                cases=cases, inventory_sha256=digest([{k:v for k,v in c.items() if k not in ('file','rows')} for c in cases]))
+                cases=cases, inventory_sha256=digest([{k:v for k,v in c.items() if k not in ('file','rows','daily_source')} for c in cases]))

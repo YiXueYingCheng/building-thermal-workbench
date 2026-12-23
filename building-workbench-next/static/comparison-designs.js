@@ -143,15 +143,204 @@ function materialJobLink(job){
 function materialResultButton(obs){
  const d=obs.detail;
  if(!d)return '';
- return '<button type="button" data-material-result="'+esc(JSON.stringify(d))+'">查看核验结果</button>';
+ const p=obs.purpose;
+ const ref=p?{...d,purpose:{eligible:p.eligible,label:p.label,scope:p.scope,evidence_sha256:p.evidence_sha256}}:d;
+ return '<button type="button" data-material-result="'+esc(JSON.stringify(ref))+'">'+(p?.eligible===false?'查看原记录':'查看核验结果')+'</button>';
 }
 const scopeMetrics=[['供暖','heating_kWh'],['制冷','cooling_kWh'],['合计','total_kWh']];
+const scopeUseLabels=['判定','签收用途','适用范围','原警告','审阅人','签收时间','签收编号','依据 SHA-256','原结果 SHA-256'];
+function scopePurposeFields(x){
+ const p=x.purpose;
+ if(!p)return [];
+ return [p.label,p.scope,p.reason,(p.warnings||[]).join(' · '),p.reviewer,p.reviewed_at,p.id,p.evidence_sha256,p.original_result_sha256];
+}
+function scopePurposeNote(x){
+ const p=x?.purpose;
+ if(!p)return '';
+ return '<div class="sc-use'+(p.eligible?' sc-use-annual':'')+'"><strong>'+
+  esc(p.eligible?p.label:'仅供查阅 · 未计入比较')+'</strong><span>'+esc(p.scope)+'</span></div>';
+}
+function scopePurposeDetails(x){
+ if(!x?.purpose)return '';
+ const labels=scopeUseLabels;
+ const fields=scopePurposeFields(x),ref=x.source||x.batch_id,idx=x.detail?.index??x.index;
+ return '<div class="sc-use-proof">'+(ref?'<p>'+esc(ref+(idx!=null?' · #'+idx:''))+'</p>':'')+
+  fields.map((v,i)=>i>1&&v?'<p><b>'+esc(labels[i])+'</b> '+esc(v)+'</p>':'').join('')+'</div>';
+}
+function scopeUseGroup(hit,hold=[]){
+ const refs=[hit,...hold].filter(x=>x?.purpose);
+ if(!refs.length)return '';
+ return refs.map(x=>scopePurposeNote(x)+(x.purpose.eligible?'':materialResultButton(x))).join('')+
+  '<details><summary>用途与核对依据</summary>'+refs.map(scopePurposeDetails).join('')+'</details>';
+}
+function scopeHeldMessage(rows){
+ const held=new Set(rows.flatMap(x=>(x.hold||[]).map(h=>h.identity)));
+ if(!held.size)return '';
+ return '<p class="sc-held-note"><strong>'+held.size+' 份结果用途待核对</strong> 原记录仍可查看，未计入整栋显热差值，也不列为待补算项。</p>';
+}
+// Only observations are readings. Candidates, including failures, explain how the user can choose one.
+function scopeCandidates(cell,site) {
+ const all=cell.source_candidates?.[site]||[];
+ const used=cell.observations.find(r=>r.site===site);
+ const selected=used&&all.find(x=>x.selected&&x.eligible&&x.source===used.source&&x.identity===used.identity);
+ const valid=all.filter(x=>x.eligible);
+ const failed=all.filter(x=>x.status==='failed').length;
+ const blocked=!!cell.evidence_issues?.common?.length;
+ const locked=all.some(x=>x.bound);
+ const selectable=!blocked&&!locked&&valid.length>0&&all.length>1;
+ const pending=selectable&&!selected;
+ return {all,selected,valid,failed,selectable,pending,locked,blocked};
+}
+function scopeCandidateButton(cell,i,site,showCity=false) {
+ const {all,selected,valid,failed,pending}=scopeCandidates(cell,site);
+ if(!all.length||(all.length===1&&selected))return '';
+ const city=showCity?(S.boot.sites[site]?.name||site)+' · ':'';
+ const status=selected?'取值 …'+selected.source.slice(-8):pending?valid.length+' 份可选':'没有可直接取用的结果';
+ const extra=failed?'历史失败 '+failed+' 份':'共 '+all.length+' 份';
+ return `<div class="sc-pick-line"><span>${esc(city+status+' · '+extra)}</span>
+   <button type="button" class="sc-pick-trigger${pending?' primary':''}" data-pick-cell="${i}" data-pick-site="${esc(site)}">${pending?'选择来源':'查看来源记录'}</button></div>`;
+}
+function scopeCellChoices(cell,i,multiple) {
+ if(cell.shared!==undefined)return '';
+ const tiles=Object.keys(cell.source_candidates||{}).map(site=>scopeCandidateButton(cell,i,site,multiple)).filter(Boolean);
+ return tiles.length>1?`<details data-ms-detail="choices-${i}" open><summary>按地点核对来源 · ${tiles.length} 处</summary>${tiles.join('')}</details>`:tiles.join('');
+}
+function scopePendingNotice(cells,onlySite) {
+ let count=0;
+ for(const cell of cells){
+  if(cell.shared!==undefined)continue;
+  for(const site of Object.keys(cell.source_candidates||{})){
+   if((!onlySite||site===onlySite)&&scopeCandidates(cell,site).pending)count++;
+  }
+ }
+ return count?`<p class="sc-pick-notice" role="status"><strong>${count} 项待选来源</strong>选定前不计入差值，也不需要重复提交。历史记录会保留。</p>`:'';
+}
+function scopeHistoryText(cell,site){
+ const {all}=scopeCandidates(cell,site);
+ return all.filter(x=>!x.selected).map(x=>[x.source,x.index??x.detail?.index,x.label,x.reason,x.purpose?.scope,x.identity].filter(v=>v!==undefined&&v!=='').join(' | ')).join('\n');
+}
+function scopeChosenRow(cell,choice){
+ return cell?.observations.find(o=>o.site===choice.site&&o.source===choice.source&&o.identity===choice.identity&&
+  o.purpose?.eligible!==false&&!cell.evidence_issues?.common?.length&&!cell.evidence_issues?.sites?.[choice.site]?.length);
+}
+function scopeCandidateCard(o,k,canPick,selected) {
+ const passed=canPick&&o.eligible,checked=selected===o;
+ const code=o.source.slice(-8),index=o.index??o.detail?.index;
+ const name=o.name||o.source;
+ const time=name.match(/\d{4}-\d{2}-\d{2}[T ]\d\d:\d\d(?::\d\d)?/)?.[0].replace('T',' ');
+ const caption=[time,'批次尾号 '+code,Number.isInteger(index)?'算例 '+(index+1):''].filter(Boolean).map(s=>'<span>'+esc(s)+'</span>').join(' ');
+ const label=o.status==='failed'?'历史失败':o.label;
+ const radio=passed?`<input type="radio" name="selected-source" value="${k}"${checked?' checked':''}>`:'';
+ const tag=passed?'label':'div';
+ const original=/^batch_[a-f0-9]{32}$/.test(o.source)&&Number.isInteger(index);
+ const job=original?`<a href="?${esc(new URLSearchParams({panel:'case',batch:o.source,index}).toString())}" target="_blank" rel="noopener">查看批次记录 ↗</a>`:'';
+ const facts=o.eligible&&o.loads?`<span class="sc-option-values">供暖 ${format(o.loads.heating_kWh,3)} · 制冷 ${format(o.loads.cooling_kWh,3)} · 合计 <strong>${format(o.loads.total_kWh,3)} kWh</strong></span>`:'';
+ const reason=o.reason?`<span class="sc-option-reason">${esc(o.reason)}</span>`:'';
+ return `<article class="sc-option${o.eligible?'':' sc-history'}">
+   <${tag} class="sc-option-main">${radio}<span><strong>${esc(label)}${checked?' · 当前取值':''}</strong>
+   <span class="sc-option-id">${caption}</span>${facts}${reason}</span></${tag}>
+   ${o.purpose?scopePurposeNote(o):''}
+   <div class="sc-option-links">${o.detail&&o.loads&&o.eligible?materialResultButton(o):''}${job}
+   <details><summary>完整来源</summary><p>${esc(name)}</p><p>${esc(o.source)}</p>
+   ${o.identity?`<p>${o.detail?'结果摘要':'记录标识'} ${esc(o.identity)}</p>`:''}${scopePurposeDetails(o)}</details></div></article>`;
+}
+function openScopePicker(trigger,{report,cellIndex,site,confirmed,context,preview,save,apply,reload}){
+ const cell=report.cells[cellIndex],group=scopeCandidates(cell,site);
+ const {all,pending,locked,selectable,selected}=group;
+ const canPick=selectable&&(!confirmed||pending);
+ const title=canPick?'选择本格的结果来源':'本格的来源记录';
+ const panel=readingDialog(trigger,title),body=panel.querySelector('.rs-month-body');
+ panel.classList.add('sc-source-dialog');
+ const row=report.axes[0].values[Math.floor(cellIndex/2)];
+ const scope=report.cells[cellIndex+1]?.shared===cellIndex?'两格共用':report.axes[1].values[cellIndex%2]+' · '+cell.walls.length+' 面';
+ const city=S.boot.sites[site]?.name||site;
+ const note=canPick?'只选一份核验结果。其他批次保留供查阅。':selected?'仅当前来源计入本次比较。':
+    locked?'保存的来源未通过本次核对，未换用其他批次。':'未找到可用于本次比较的来源。';
+ body.innerHTML=`<p class="sc-pick-meta">${esc(row)} · ${esc(scope)}<br>${esc(city)} · ${esc(report.step)} min</p>
+   <p>${esc(note)}</p><div class="sc-pick-list">${all.map((o,k)=>scopeCandidateCard(o,k,canPick,selected)).join('')}</div>
+   <div class="sc-pick-footer"><div data-pick-status role="status"></div>
+   <div class="actions">${canPick?'<button type="button" class="primary" data-pick-apply disabled>核对所选来源</button>':''}
+   <button type="button" data-pick-cancel>返回四格</button></div></div>`;
+ body.querySelector('[data-pick-cancel]').onclick=()=>panel.close();
+ if(!canPick)return;
+ const action=body.querySelector('[data-pick-apply]'),info=body.querySelector('[data-pick-status]');
+ const inputs=[...body.querySelectorAll('input[name="selected-source"]')];
+ const list=body.querySelector('.sc-pick-list');
+ const key=JSON.stringify(['pick',report.token,cellIndex,site,confirmed,context]);
+ const pos=recentCandidate(designReadingPositions,key,{},24);
+ let ready=null,selectedIndex=pos.index;
+ const alive=()=>panel.open&&trigger.isConnected&&trigger.closest('dialog')?.open;
+ const label=confirmed?'核对所选来源':'在预览中选用';
+ function choose(i){
+  if(i!==pos.index){delete pos.check;delete pos.commit;}
+  selectedIndex=pos.index=i;ready=null;info.textContent='';
+  action.disabled=!all[i]?.eligible||all[i]===selected;
+  action.textContent=label;
+ }
+ for(const el of inputs){
+  el.onchange=()=>choose(Number(el.value));
+  if(Number(el.value)===selectedIndex){el.checked=true;choose(selectedIndex);}
+ }
+ if(!action.disabled)action.textContent=label;
+ const opened=pos.opened??=new Set();
+ body.querySelectorAll('details').forEach((el,i)=>{
+  el.open=opened.has(i);
+  el.ontoggle=()=>{if(alive()){if(el.open)opened.add(i);else opened.delete(i);}};
+ });
+ const scroll=pos.scroll||0;
+ body.scrollTop=scroll;
+ body.onscroll=()=>{if(alive()&&body.offsetHeight)pos.scroll=body.scrollTop;};
+ action.onclick=async()=>{
+  if(action.disabled)return;
+  const o=all[selectedIndex];
+  const choice={cell:cellIndex,site,source:o.source,identity:o.identity};
+  const saving=!!ready||!!pos.commit;
+  action.disabled=true;list.inert=true;
+  info.textContent=saving?'正在保存本次选择…':'正在核对批次、结果摘要和适用范围…';
+  try{
+   if(!ready){
+    pos.check??=preview(choice);
+    ready=await pos.check;
+    if(!alive())return;
+    const current=scopeChosenRow(ready.report.cells[cellIndex],choice);
+    if(!current)throw Error('核对未通过，请重新读取可选来源。');
+    if(confirmed&&!saving){
+     info.innerHTML=`<strong>选用 …${esc(o.source.slice(-8))} · 合计 ${format(current.loads.total_kWh,3)} kWh</strong>
+      <span>保存为设计 v${ready.params.expected_revision+1}，仅记录来源选择，不提交计算。</span>`;
+     action.textContent='确认保存来源';
+     if(scroll&&!body.scrollTop)body.scrollTop=scroll;
+     return;
+    }
+   }
+   // Only an explicit confirmation starts a write. A reopened dialog can join it.
+   if(confirmed)pos.commit??=save(ready);
+   const saved=confirmed?await pos.commit:null;
+   if(!alive())return;
+   designReadingPositions.delete(key);
+   panel.close();
+   await apply(ready,saved);
+  }catch(error){
+   if(!alive())return;
+   ready=null;delete pos.check;delete pos.commit;
+   info.innerHTML=`<span role="alert" class="warning">${esc(error.message)}</span> <button type="button" data-source-refresh>重新读取来源</button>`;
+   info.querySelector('button').onclick=()=>{panel.close();reload();};
+   action.textContent=saving?'重新核对后保存':'重试核对';
+  }finally{
+   if(alive()){action.disabled=false;list.inert=false;}
+  }
+ };
+ if(!action.disabled&&pos.check)void action.onclick();
+}
+
 function siteScopeEffects(report,rows){
  const counted=new Set();
  return report.axes[0].values.map((material,n)=>{
   const i=2*n,left=rows[i].hit,right=rows[i+1].hit;
   let status='可估计',delta=null,count=0;
-  if(!left||!right)status='缺少已核验的配对';
+  const held=[rows[i].hold||[],rows[i+1].hold||[]];
+  if(rows[i].pending||rows[i+1].pending)status='待选来源';
+  else if((!left&&held[0].length)||(!right&&held[1].length))status='用途待核对';
+  else if(!left||!right)status='缺少已核验的配对';
   else if(left.identity===right.identity)status='两格共用 1 份结果';
   else if(report.same_scope||report.cells[i+1].shared!==undefined||report.cells[i].input===report.cells[i+1].input)
    status='两格冻结范围相同';
@@ -160,7 +349,7 @@ function siteScopeEffects(report,rows){
    const pair=JSON.stringify([left.identity,right.identity].sort());
    if(!counted.has(pair)){count=1;counted.add(pair);}
   }
-  return {i,material,left,right,status,delta,count};
+  return {i,material,left,right,status,delta,count,held};
  });
 }
 function siteScopeDifferences(report,effects){
@@ -179,24 +368,36 @@ function exportScopeEffects(design,site,city,period,report,effects){
  const headings=['设计编号','设计版本','地点编号','地点','时段（月-日）','步长 / min','材料版本','范围 A','范围 B','判定','计入有效范围对照数',
   ...scopeMetrics.map(([label])=>label+'差值 A−B / kWh')];
  for(const side of ['A','B'])headings.push(side+' 范围墙面数',side+' 来源',side+' 算例序号（从 0 起）',side+' 结果标识');
+ const labels=scopeUseLabels;
+ for(const side of ['A','B'])headings.push(...labels.map(label=>side+' '+label),side+' 另有未计入的来源与用途');
+ headings.push('A 其他来源与状态（未计入）','B 其他来源与状态（未计入）');
  const data=effects.map(e=>{
-  const missing=e.left&&e.right?'不适用':'';
+  const missing=e.status==='用途待核对'||(e.left&&e.right)?'不适用':'';
   const row=[design.id,design.revision,site,city,period.slice(0,2).join('-')+' 至 '+period.slice(2).join('-'),report.step,e.material,
    ...report.axes[1].values,e.status,e.count,...(e.delta||scopeMetrics.map(()=>missing))];
-  for(const [col,hit] of [e.left,e.right].entries())row.push(report.wall_sets[col].length,hit?.source||'',hit?.detail?.index??'',hit?.identity||'');
+  const sides=[e.left,e.right].map((hit,i)=>hit||(e.held[i].length===1?e.held[i][0]:null));
+  for(const [col,hit] of sides.entries())row.push(report.wall_sets[col].length,hit?.source||'',hit?.detail?.index??'',hit?.identity||'');
+  for(const [col,hit] of sides.entries()){
+   const fields=hit?scopePurposeFields(hit):[];
+   row.push(...labels.map((_,i)=>fields[i]||''),e.held[col].filter(x=>x!==hit).map(x=>
+    [x.source,x.detail?.index,x.identity,...scopePurposeFields(x)].join(' | ')).join('\n'));
+  }
+  row.push(scopeHistoryText(report.cells[e.i],site),scopeHistoryText(report.cells[e.i+1],site));
   return row;
  });
  downloadResultCsv(city+'-铺设范围差值.csv',[headings,...data]);
 }
 function siteScopeConclusion(report,rows,period,counts,effects){
+ const notice=scopeHeldMessage(rows);
  if(report.same_scope){
-  return '<p class="sc-message">两种范围覆盖同一组 '+esc(report.wall_sets[0].length)+' 面外墙，无法单独判断铺设范围的影响。</p>';
+  return notice+'<p class="sc-message">两种范围覆盖同一组 '+esc(report.wall_sets[0].length)+' 面外墙，无法单独判断铺设范围的影响。</p>';
  }
  const materialRows=effects.filter(e=>e.delta).map(e=>e.i);
  if(!materialRows.length){
   const {budgets,queued,todo,blocked}=counts;
   const lines=[budgets&&budgets+' 项预算待提交',queued&&queued+' 项已登记队列',todo&&todo+' 项待准备算例',blocked&&blocked+' 项待核对'].filter(Boolean);
-  return '<p class="sc-message">'+esc(lines.join('，')||'还需同一地点、两种铺设范围的核验结果。')+'</p>';
+  if(notice&&!lines.length)return notice;
+  return notice+'<p class="sc-message">'+esc(lines.join('，')||'还需同一地点、两种铺设范围的核验结果。')+'</p>';
  }
  const lines=materialRows.map(i=>{
   const a=rows[i].hit.loads,b=rows[i+1].hit.loads,c=a.cooling_kWh-b.cooling_kWh,h=a.heating_kWh-b.heating_kWh;
@@ -213,7 +414,7 @@ function siteScopeConclusion(report,rows,period,counts,effects){
   return '<p>'+intro+'<span class="sc-clause">'+time+label+'需求'+(v<0?'减少':'增加')+
    ' <strong class="sc-delta">'+amount+' <small>kWh</small></strong>'+(bothZero?'':'，')+(bothZero?'':other+(w===0?'持平':demandChange(0,w,3)+' kWh'))+'。</span>'+support+'</p>';
  });
- return '<div class="sc-conclusion">'+lines.join('')+'</div>';
+ return notice+'<div class="sc-conclusion">'+lines.join('')+'</div>';
 }
 
 function siteScopeTable(report,rows,metric,expanded){
@@ -230,9 +431,12 @@ function siteScopeTable(report,rows,metric,expanded){
     '<strong class="sc-status">'+esc(x.state)+'</strong>';
    const share=same?'<small class="sc-share">'+(original?'原墙无附加材料，':'')+'两格共用'+(hit?'同一份结果':'同一个算例')+'</small>':'';
    const action=hit?materialResultButton(hit):x.job?materialJobLink(x.job):x.review?'<button type="button" class="sc-next" data-sc-budget>核对地点预算</button>':x.state==='缺该地点的核验结果'?'<button type="button" class="sc-next" data-sc-show-missing>查看待准备算例</button>':'';
-   const details=source.length?'<details data-sc-source="'+j+'"'+(expanded.has(j)?' open':'')+'><summary>来源</summary>'+source.map(t=>'<p>'+esc(t)+'</p>').join('')+'</details>':'';
+   const held=x.hold||[],proof=[hit,...held].map(scopePurposeDetails).join('');
+   const notice=scopePurposeNote(hit)+held.map(h=>scopePurposeNote(h)+materialResultButton(h)).join('');
+   const details=source.length||proof?'<details data-sc-source="'+j+'"'+(expanded.has(j)?' open':'')+'><summary>'+(proof?'来源与用途':'来源')+'</summary>'+source.map(t=>'<p>'+esc(t)+'</p>').join('')+proof+'</details>':'';
+   const picker=x.pin?scopeCandidateButton(report.cells[j],j,x.site):'';
    return '<td'+(same?' colspan="2"':'')+' class="'+(hit?'sc-done':'sc-todo')+'" data-site-cell="'+j+'">'+
-    '<div class="sc-body">'+value+share+'<div class="sc-actions">'+action+details+'</div></div></td>';
+    '<div class="sc-body">'+value+share+picker+notice+'<div class="sc-actions">'+(x.pending?'':action)+details+'</div></div></td>';
   }).join('');
   return '<tr><th scope="row">'+esc(report.axes[0].values[i/2])+'</th>'+cells+'</tr>';
  }).join('');
@@ -282,9 +486,11 @@ document.addEventListener('click',async event=>{
   const row=data.results.find(r=>r.index===ref.index&&r.site_id===ref.site);
   if(data.id!==ref.batch||data.record_id!==ref.pin.id||data.revision!==ref.pin.revision||
      !row?.accepted||row.evidence?.result_sha256!==ref.sha256)throw Error('原批次、地点或核验依据已变化，请重新打开设计核对。');
+  if((ref.purpose?.eligible||row.review_info)&&row.review_info?.evidence_sha256!==ref.purpose?.evidence_sha256)
+    throw Error('这份结果的签收依据已经变化，请刷新地点状态后重新核对。');
   const previous={results:S.executionResults,selected:S.batchSelected};
   S.executionResults=data;S.batchSelected=row.index;
-  openResultViewer('batch',row.index,{trigger:button,previous});
+  openResultViewer('batch',row.index,{trigger:button,previous,purpose:ref.purpose});
  }catch(error){notice(error.message,'error');}
  finally{button.disabled=false;}
 },true);
@@ -308,16 +514,19 @@ function openMaterialSiteConfirmation(trigger,target){
    }
    const r=await pendingMaterialSiteConfirmations.get(key);
    if(!dialog.open)return;
-   const stamp=JSON.stringify(r.items.map(i=>[i.checksum,i.status,i.reason]));
+   const stamp=JSON.stringify(r.items.map(i=>[i.checksum,i.status,i.reason,i.restricted,i.result?.identity,i.result?.purpose,i.source_candidates]));
    if(position.stamp!==stamp){position.opened.clear();position.scroll=0;position.stamp=stamp;}
    body.innerHTML='<h3>'+esc(r.city)+' · '+esc(r.count)+' 个唯一算例</h3><p>'+esc(r.name)+' · v'+esc(r.revision)+'</p>'+
     '<p>'+esc(referencePeriod(r.period))+' · '+esc(r.step)+' min · 温控冷热需求 · 仅含所选地点</p>'+
     r.items.map(i=>{
      const wall=i.walls.length?i.material+' · '+(i.cells.length===1?i.scope+' ':'')+i.walls.length+' 面':i.material;
      const budgetLink=i.status==='预算就绪'&&i.review?'<a data-native-budget target="_blank" rel="noopener" href="?'+esc(new URLSearchParams({panel:'budget',record:i.pin.id,revision:i.pin.revision,review:i.review,sha:i.checksum}).toString())+'">前往确认提交</a>':'';
+     const pickLink=i.status==='来源待核对'&&i.source_candidates?.some(o=>o.eligible&&!o.bound)?
+      '<p><a href="?'+esc(new URLSearchParams({panel:'material-site-grid',design:r.design,revision:r.revision,site_id:r.site_id}).toString())+'" target="_blank" rel="noopener">前往地点四格核对来源 ↗</a></p>':'';
      const details=[['方案版本',i.name+' · '+themeVersion(i.pin)],['预算编号',i.review],['原始地点编号',r.site_id],['输入清单',i.bundle],['冻结清单 SHA-256',i.checksum],['模型 SHA-256',i.model_sha256],['气象 SHA-256',i.weather_sha256]];
      return '<article><div class="confirm-item"><strong>'+esc(wall)+'</strong><span>'+esc(i.queue?materialJobState(i.queue):i.status)+'</span></div>'+
-      '<p>'+esc(themeVersion(i.pin))+' · '+(i.cells.length>1?'两格共用 · ':'')+(i.result?'已核验':i.review?'1 个算例':'待核对冻结清单')+'</p>'+
+      '<p>'+esc(themeVersion(i.pin))+' · '+(i.cells.length>1?'两格共用 · ':'')+(i.result?'已核验':i.status==='用途待核对'?'保留原记录，不补算':i.review?'1 个算例':'待核对冻结清单')+'</p>'+
+      scopeUseGroup(i.result,i.restricted)+pickLink+
       (budgetLink?'<p>'+budgetLink+'</p>':'')+(i.queue?'<p>'+materialJobLink(i.queue)+'</p>':'')+(i.result?materialResultButton(i.result):'')+(i.reason?'<p class="warning">'+esc(i.reason)+'</p>':'')+
       (i.review?'<details data-frozen="'+esc(i.review)+'"><summary>核对来源</summary><dl>'+
        details.map(([k,v])=>'<dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd>').join('')+'</dl></details>':'')+'</article>';
@@ -532,9 +741,69 @@ function openComparisonDesign(trigger,resume=null){
    next.onclick=()=>{draft.otherMaterial=second.value;materialReport(false);};
   }catch(e){if(view===seq&&dialog.open){message(e.message);box.innerHTML='<button data-retry>重新读取</button>';box.querySelector('[data-retry]').onclick=materialSetup;}}
  }
- async function materialReport(confirmed,notice='',originCell=null){
+ function sourceParams(confirmed,choices){
+  const base=confirmed?saved.base:draft.base;
+  const other_material=confirmed?saved.material_scope.other_material:draft.otherMaterial;
+  return {action:'preview-material-scope',base,other_material,
+   ...(saved?{id:saved.id,expected_revision:saved.revision}:{}),
+   ...(choices?.length?{source_choices:choices}:{})};
+ }
+ function updateDesignLink(previous){
+  const url=new URL(location.href);
+  if(url.searchParams.get('panel')!=='material-site-grid'||url.searchParams.get('design')!==saved.id||
+     Number(url.searchParams.get('revision'))!==previous)return;
+  url.searchParams.set('revision',saved.revision);
+  history.replaceState(history.state,'',url);
+ }
+ function bindScopePicker(container,report,confirmed,baseForSites=null,choices=[]){
+  container.querySelectorAll('[data-pick-cell]').forEach(trigger=>trigger.onclick=()=>{
+   const cellIndex=Number(trigger.dataset.pickCell),site=trigger.dataset.pickSite;
+   const seq=view;
+   const preview=async choice=>{
+    const params=sourceParams(confirmed,[...choices.filter(c=>c.site!==site||c.cell!==cellIndex),choice]);
+    const fresh=await cachedCandidateRead(JSON.stringify(params),()=>api('/api/reading-collections',params),true);
+    if(fresh.cells[cellIndex].input!==report.cells[cellIndex].input||
+       themeKey(fresh.cells[cellIndex].pin)!==themeKey(report.cells[cellIndex].pin))
+      throw Error('方案版本或逐墙输入已变化，请重新核对。');
+    return {report:fresh,params};
+   };
+   const resume=async(notice,previewed)=>{
+    if(view!==seq||!dialog.open)return;
+    const scroll=body.scrollTop;
+    if(baseForSites){
+     const id=saved.id,revision=saved.revision;
+     const params={action:'read-material-scope',id,revision};
+     const next=recentCandidate(designReadingPositions,JSON.stringify(params),{},24);
+     next.site=site;
+     next.metric=container.querySelector('[data-sc-metric]')?.value;
+     next.siteScroll=scroll;
+     message('正在重新读取已保存设计…');
+     try{
+      const fresh=await cachedCandidateRead(JSON.stringify(params),()=>api('/api/material-scope-design?'+new URLSearchParams({design:id,revision})),true);
+      if(dialog.open&&seq===view)showMaterialSites(baseForSites,fresh,next,notice);
+     }catch(e){if(dialog.open&&seq===view)await materialReport(true,e.message,{cell:cellIndex});}
+    }else{
+     const nextChoices=previewed?.params.source_choices||[];
+     await materialReport(confirmed,notice,{cell:cellIndex},nextChoices,previewed?.report);
+     if(dialog.open&&find('material-grid'))body.scrollTop=scroll;
+    }
+   };
+   const save=({params,report:fresh})=>api('/api/reading-collections',
+    {...params,action:'confirm-material-scope',name:saved.name,token:fresh.token});
+   const apply=(receipt,d)=>{
+    if(!confirmed)return resume('已在预览中选用。确认保存设计后生效。',receipt);
+    start(d);updateDesignLink(receipt.params.expected_revision);
+    return resume('已将来源保存到设计 v'+d.revision+'。历史记录已保留。');
+   };
+   const context=sourceParams(confirmed,choices);
+   openScopePicker(trigger,{report,cellIndex,site,confirmed,context,preview,save,apply,
+    reload:()=>resume('已重新核对来源。')});
+  });
+ }
+
+ async function materialReport(confirmed,notice='',originCell=null,choices=[],previewed=null){
   const params=confirmed?{action:'read-material-scope',id:saved.id,revision:saved.revision}:
-   {action:'preview-material-scope',base:draft.base,other_material:draft.otherMaterial};
+   sourceParams(false,choices);
   const key=JSON.stringify(params),position=recentCandidate(designReadingPositions,key,{},24);
   const readReport=()=>confirmed?api('/api/material-scope-design?'+new URLSearchParams({design:saved.id,revision:saved.revision})):api('/api/reading-collections',params);
   const baseVersion=get(draft.base);
@@ -543,7 +812,7 @@ function openComparisonDesign(trigger,resume=null){
   find('back').onclick=()=>{if(confirmed){start(null);home();}else materialSetup();};
   message('正在核对逐墙设置与结果来源…');
   try{
-   const r=await cachedCandidateRead(key,readReport);
+   const r=previewed||await cachedCandidateRead(key,readReport);
    if(view!==seq||!dialog.open)return;
    const canArrange=(cell,i)=>confirmed&&cell?.pin&&saved.cells[i]&&cell.shared===undefined&&
     themeKey(cell.pin)===themeKey(saved.cells[i])&&!cell.observations.length&&cell.status==='已有方案，缺核验结果';
@@ -552,9 +821,10 @@ function openComparisonDesign(trigger,resume=null){
     return cell.observations.filter(o=>!(cell.evidence_issues?.common||cell.notes||[]).length&&!cell.evidence_issues?.sites?.[o.site]?.length);
    });
    // A partial set of observations must never stand in for the whole design's location scope.
-   const siteIds=new Set(checked.flat().map(o=>o.site));
+   const held=r.cells.map(cell=>Object.values(cell.evidence_issues?.restricted||{}).flat());
+   const siteIds=new Set([...checked.flat(),...held.flat()].map(o=>o.site));
    const single=baseVersion.places.length===1&&siteIds.size===1&&checked.every(list=>list.length<=1);
-   const rows=checked.map(list=>({hit:single?list[0]:null}));
+   const rows=checked.map((list,i)=>({hit:single?list[0]:null,hold:held[i]}));
    const effects=single?siteScopeEffects(r,rows):[];
    const joined=new Set();
    if(single)for(const {i,left,right} of effects){
@@ -568,7 +838,9 @@ function openComparisonDesign(trigger,resume=null){
    const html=r.cells.map((cell,i)=>{
     const original=(i<2?r.axes[0].values[0]:r.axes[0].values[1])==='原墙';
     const shared=cell.shared!==undefined;
-    const heading=joined.has(i)?'两格共用 1 份核验结果':shared?(cell.observations.length?'与左格共用结果':'与左格条件相同'):cell.status;
+    const candidateButtons=scopeCellChoices(cell,i,baseVersion.places.length>1);
+    const pending=Object.keys(cell.source_candidates||{}).some(site=>scopeCandidates(cell,site).pending);
+    const heading=pending?(shared?'与左格共用，待选来源':'待选来源'):held[i].length&&!cell.observations.length?'用途待核对':joined.has(i)?'两格共用 1 份核验结果':shared?(cell.observations.length?'与左格共用结果':'与左格条件相同'):cell.status;
     const obs=cell.observations;
     const scope=original?'原墙无附加材料，铺设范围不适用。':cell.walls.length+' 面外墙';
     const details=original?'':'<details data-ms-detail="walls-'+i+'"><summary>'+esc(scope)+'</summary><small>'+esc(cell.walls.join('、')||'无')+'</small></details>';
@@ -582,24 +854,28 @@ function openComparisonDesign(trigger,resume=null){
     const derive=confirmed&&original&&!shared&&!cell.pin&&['缺匹配方案','发现匹配方案，调整设计后可确认选用'].includes(cell.status)?'<button data-original-wall="'+i+'">预览原墙方案</button>':'';
     const explanation=original?scope:shared?'两列选中了相同的 '+cell.walls.length+' 面墙。':'';
     const links=confirmed?checked[i].map(o=>materialResultButton(o)).join(''):'';
+    const usage=[...obs,...held[i]].filter(o=>o.purpose).map(o=>
+     (single?'':'<strong>'+esc(o.city)+'</strong>')+scopeUseGroup(o.purpose.eligible?o:null,o.purpose.eligible?[]:[o])).join('');
     return '<article data-material-cell="'+i+'" tabindex="-1" class="sc-overview-cell'+(arrange||derive?' matrix-actionable':'')+'"><strong class="sc-cell-state">'+esc(heading)+'</strong>'+
-     (shared?'':display)+(explanation?'<small class="sc-share">'+esc(explanation)+'</small>':'')+
-     (links?'<div class="sc-actions">'+links+'</div>':'')+cell.notes.map(n=>'<p>'+esc(n)+'</p>').join('')+alternate+details+evidence+trace+arrange+derive+'</article>';
+     (shared?'':display)+candidateButtons+usage+(explanation?'<small class="sc-share">'+esc(explanation)+'</small>':'')+
+     (links?'<div class="sc-actions">'+links+'</div>':'')+(pending?'':cell.notes.map(n=>'<p>'+esc(n)+'</p>').join(''))+alternate+details+evidence+trace+arrange+derive+'</article>';
    });
    const conclusion=baseVersion.places.length===1||r.same_scope
     ?siteScopeConclusion(r,rows,baseVersion.period,{},effects)
-    :'<p class="sc-message">本设计含 '+baseVersion.places.length+' 个地点。铺设范围和材料差值需在同一地点配对查看。</p>';
+    :scopeHeldMessage(rows)+'<p class="sc-message">本设计含 '+baseVersion.places.length+' 个地点。铺设范围和材料差值需在同一地点配对查看。</p>';
    const results=new Set(checked.flat().map(o=>o.identity)).size;
    const pairs=effects.reduce((n,e)=>n+e.count,0);
    const coverage='4 个设计格 · '+results+' 份核验结果'+(single?' · '+pairs+' 组有效范围对照':'');
    const siteAction=confirmed?'<button type="button" data-material-sites>查看地点明细与缺项</button>':'';
-   box.innerHTML=conclusion+materialContrastSummary(r,rows)+
+   const pendingNotice=scopePendingNotice(r.cells);
+   box.innerHTML=pendingNotice+(effects.some(e=>e.delta)||!pendingNotice||baseVersion.places.length>1?conclusion:scopeHeldMessage(rows))+materialContrastSummary(r,rows)+
     '<div class="sc-table-head"><h4>各格合计显热需求</h4>'+siteAction+'</div><p class="sc-coverage">'+esc(coverage)+'</p>'+
     materialOverviewMatrix(r,html,joined)+originalWallReferences(r)+
     '<div class="actions">'+(confirmed?'<button data-edit-material>调整设计</button>':'<button class="primary" data-save-material>确认并保存设计</button>')+'</div>';
    message(notice);
+   bindScopePicker(box,r,confirmed,null,choices);
    for(const el of box.querySelectorAll('[data-ms-detail]')){
-    const id=el.dataset.msDetail;el.open=!!position[id];el.ontoggle=()=>{if(el.isConnected)position[id]=el.open;};
+    const id=el.dataset.msDetail;if(id in position)el.open=!!position[id];el.ontoggle=()=>{if(el.isConnected)position[id]=el.open;};
    }
    body.scrollTop=position.scroll||0;body.onscroll=()=>{if(box.isConnected&&body.offsetHeight)position.scroll=body.scrollTop;};
    if(confirmed){
@@ -682,7 +958,7 @@ function openComparisonDesign(trigger,resume=null){
    };
   }catch(e){if(view===seq&&dialog.open){message(e.message);box.innerHTML='<button data-retry>重新核对</button>';find('retry').onclick=()=>materialReport(confirmed);}}
  }
- function showMaterialSites(base,report,position){
+ function showMaterialSites(base,report,position,notice=''){
   const scope=base.factors.scope,period=scope.period,siteName=id=>S.boot.sites[id]?.name||id;
   const ids=scope.site_ids.slice().sort((a,b)=>siteName(a).localeCompare(siteName(b),'zh-CN'));
   const duration=referencePeriod(period);
@@ -691,6 +967,7 @@ function openComparisonDesign(trigger,resume=null){
     '<span>'+esc(duration)+'</span><span>'+esc(report.step)+' min 步长</span></div><div data-site-coverage aria-live="polite"></div>'+
     '<div class="sc-back">'+backButton+'</div></section>'+note);
   find('back').onclick=async()=>{await materialReport(true);find('material-sites')?.focus({preventScroll:true});};
+  message(notice);
   const select=find('material-site'),box=find('site-coverage');
   select.value=ids.includes(position.site)?position.site:(ids[0]||'');
   const renderSite=(inventory=null)=>{
@@ -717,12 +994,18 @@ function openComparisonDesign(trigger,resume=null){
    const rows=report.cells.map((c,i)=>{
     const pin=c.pin,bound=pin&&saved.cells[i]&&themeKey(pin)===themeKey(saved.cells[i]);
     const key=JSON.stringify([site,pin?.id,pin?.revision,c.input??i]);
-    const hit=bound&&c.observations.find(o=>o.site===site);
+    const hold=bound?[...(c.evidence_issues?.restricted?.[site]||[])]:[];
+    const local=bound?c.observations.filter(o=>o.site===site):[];
+    for(const o of local)if(o.purpose?.eligible===false&&!hold.some(h=>h.identity===o.identity))hold.push(o);
+    const hit=local.find(o=>!hold.some(h=>h.identity===o.identity));
+    const pending=bound&&scopeCandidates(c,site).pending;
     const issues=c.evidence_issues?[...c.evidence_issues.common,...(c.evidence_issues.sites[site]||[])]:[...(c.notes||[])];
     if(inventory.cell_issues?.[i])issues.push(inventory.cell_issues[i]);
     const job=inventory.cell_jobs?.[i],review=inventory.cell_budgets?.[i];
     let state;
-    if(hit&&!issues.length){used.add(hit.identity);state='可复用';}
+    if(pending){blocked.add(key);state='待选来源';}
+    else if(hit&&!issues.length){used.add(hit.identity);state='可复用';}
+    else if(hold.length&&!hit)state='用途待核对';
     else if(bound&&job){queued.add(job.batch);state=materialJobState(job);}
     else if(bound&&review&&!issues.length){budgets.add(review);state='预算待提交';}
     else if(!bound||issues.length){blocked.add(key);state=bound?'来源待核对':c.status;}
@@ -731,18 +1014,20 @@ function openComparisonDesign(trigger,resume=null){
      const title=esc(c.name)+' · '+esc(themeVersion(pin)),wall=i>=2&&report.other_material==='original'?'原墙（无附加材料）':c.walls.length+' 面墙';
      const item=todo.get(key)||{title,wall,uses:0};item.uses++;todo.set(key,item);
     }
-    return {pin:bound?pin:null,name:c.name,state,job,review,issues,hit:hit&&!issues.length?hit:null};
+    return {pin:bound?pin:null,name:c.name,site,state,pending,job,review,issues:[...new Set(issues)],hold,hit:hit&&!issues.length&&!pending?hit:null};
    });
    const missing=[...todo.values()].map(item=>'<li>'+item.title+' · '+esc(item.wall)+(item.uses>1?' · 两格共用，计 1 项':'')+'</li>').join('');
     const memoryKey=JSON.stringify([saved.id,saved.revision,site,report.token]);
     const views=position.siteViews??=new Map();
-    const seen=recentCandidate(views,memoryKey,{metric:'cooling',expanded:new Set()},12);
+    const seen=recentCandidate(views,memoryKey,{metric:position.metric||'cooling',expanded:new Set()},12);
     const extra=missing?'<details data-sc-missing><summary>查看 '+todo.size+' 项待准备算例</summary><ul>'+missing+'</ul></details><button type="button" data-prepare-site>仅准备所选地点预算</button><div data-site-budget aria-live="polite"></div>':'';
     const effects=siteScopeEffects(report,rows);
     const pairs=effects.reduce((n,e)=>n+e.count,0);
     const differences='<details class="sc-differences"'+(seen.effectsOpen?' open':'')+'><summary>查看各项铺设范围差值 · '+pairs+' 组有效对照</summary>'+
-     siteScopeDifferences(report,effects)+'<button type="button" data-scope-csv>导出铺设范围差值 CSV</button></details>';
-    box.innerHTML=siteScopeConclusion(report,rows,period,{budgets:budgets.size,queued:queued.size,todo:todo.size,blocked:blocked.size},effects)+
+     siteScopeDifferences(report,effects)+'<p class="sc-export-note">'+esc(siteName(site))+' · '+esc(duration)+' · '+effects.length+' 行。含供暖、制冷、合计差值及两侧来源。未配对项只列状态，历史失败不计入。</p><button type="button" data-scope-csv>导出铺设范围差值 CSV</button></details>';
+    const pendingNotice=scopePendingNotice(report.cells,site);
+    const headline=siteScopeConclusion(report,rows,period,{budgets:budgets.size,queued:queued.size,todo:todo.size,blocked:blocked.size},effects);
+    box.innerHTML=pendingNotice+(pendingNotice&&!pairs&&!todo.size&&!budgets.size&&!queued.size?scopeHeldMessage(rows):headline)+
      '<div data-sc-table></div>'+differences+originalWallReferences(report,site)+'<section data-site-preview>'+
      '<span class="sc-count">4 个设计格'+(used.size?' · '+used.size+' 份核验结果':'')+'</span>'+extra+'</section>';
     const table=box.querySelector('[data-sc-table]');
@@ -751,6 +1036,7 @@ function openComparisonDesign(trigger,resume=null){
     box.querySelector('[data-scope-csv]').onclick=()=>exportScopeEffects(saved,site,siteName(site),period,report,effects);
     const draw=()=>{
      table.innerHTML=siteScopeTable(report,rows,seen.metric,seen.expanded);
+     bindScopePicker(table,report,true,base);
      const selector=table.querySelector('[data-sc-metric]');
      selector.onchange=()=>{seen.metric=selector.value;draw();table.querySelector('[data-sc-metric]').focus({preventScroll:true});};
      table.querySelectorAll('[data-sc-source]').forEach(el=>{el.ontoggle=()=>{if(!el.isConnected)return;const i=Number(el.dataset.scSource);if(el.open)seen.expanded.add(i);else seen.expanded.delete(i);};});
@@ -759,6 +1045,7 @@ function openComparisonDesign(trigger,resume=null){
     };
     draw();
    const target=materialSiteConfirmationQuery(saved.id,saved.revision,site);
+    if(position.siteScroll!==undefined){body.scrollTop=position.siteScroll;delete position.siteScroll;}
    const openLink=document.createElement('a');
    openLink.textContent='查看提交前确认页';openLink.href='?'+target;
    openLink.hidden=true;openLink.dataset.siteConfirmation='';
@@ -992,7 +1279,7 @@ function openComparisonDesign(trigger,resume=null){
   scope.addEventListener('change',()=>{restoring=false;position.scope=scope.value;position.scroll=0;});
   function siteResult(site){
    const loads=site.loads;
-   return '<p>'+esc(site.city)+' · '+(site.mode==='controlled'?'温控':'自然室温')+' · '+esc(site.status)+'</p>'+
+   return '<p>'+esc(site.city)+' · '+(site.mode==='controlled'?'温控':'自然室温')+' · '+esc(site.status)+'</p>'+scopeUseGroup(site.adoption,site.restricted)+
     (loads?'<p class="muted">供暖 '+format(loads.heating_kWh,2)+' · 制冷 '+format(loads.cooling_kWh,2)+' · 合计 '+format(loads.total_kWh,2)+' kWh</p>':'');
   }
   function cellReport(item,commonSite){
@@ -1012,7 +1299,7 @@ function openComparisonDesign(trigger,resume=null){
    const partial=plan&&missing<sites.length?'<p class="muted">计算安排将打开此版本的完整范围，请在预算中核对算例。</p>':'';
    return '<article class="design-slot'+(matrix&&plan?' matrix-actionable':'')+'" tabindex="-1" aria-label="'+esc(cells[item.cell].label)+'" data-report-cell="'+item.cell+'"><div>'+
     (matrix?(pin?'<small class="matrix-version">'+esc(themeVersion(pin))+'</small>':''):'<strong>'+esc(cells[item.cell].label)+'</strong>'+(pin?' · '+esc(themeVersion(pin)):''))+(sites.length!==1?'<p>'+esc(item.status||[...new Set(sites.map(s=>s.status))].join('、'))+'</p>':'')+
-    details+history+partial+'</div>'+plan+'</article>';
+     details+(matrix&&site?scopeUseGroup(site.adoption,site.restricted):'')+history+partial+'</div>'+plan+'</article>';
   }
   report.onclick=async event=>{
    const budgetButton=event.target.closest('[data-open-design-budget]');

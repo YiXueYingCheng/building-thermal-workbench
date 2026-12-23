@@ -106,7 +106,8 @@ def execution_revision(frozen,root,*,historical=False):
                     'warmup_daily_means_update', 'warmup_detail_scope_update',
                     'integrated_panel_update', 'integrated_warmup_update','shared_dispatch_update','shared_candidate_update',
                     'roof_observation_update','probe_outputs_update','variable_outputs_update','variable_window_update',
-                    'warmup_zone_step_update','variable_month_update','variable_verification_update'):
+                    'warmup_zone_step_update','variable_month_update','variable_verification_update',
+                    'variable_timestep_update','ordinary_timestep_update','dispatch_capacity_update'):
             item=contract.get(key)
             if item:edges.append((item['from'],item['to'],item['id']))
         if historical and contract.get('schema')==2:
@@ -348,11 +349,24 @@ def public(plan,root):
         output_detail=output_resolution.description(plan['output_contract'],plan['cases'][0]['period'],plan['cases'][0]['step_minutes']) if plan['cases'] else None,
         plan_sha256=sha(Path(root)/'data/execution/reviews'/plan['id']/'plan.json'))
 
+def indexed_case(plan, index):
+    """An index in a frozen manifest identifies one row, never a relative position."""
+    rows = plan.get('cases')
+    if (not isinstance(rows, list) or type(plan.get('case_count')) is not int
+            or plan['case_count'] != len(rows) or type(index) is not int or not 0 <= index < len(rows)):
+        raise ValueError('原批次的算例数量或序号不符。')
+    case = rows[index]
+    if not isinstance(case, dict) or type(case.get('index')) is not int or case['index'] != index:
+        raise ValueError('冻结清单中的算例序号不符。')
+    return case
+
+
 def load_review(root,ident,checksum,*,historical=False,only_index=None):
     if not re.fullmatch(r'review_[a-f0-9]{32}',str(ident)):raise ValueError('计算预览编号不正确。')
     folder=owned(Path(root)/'data/execution/reviews'/ident,root)
     if sha(folder/'plan.json')!=checksum:raise ValueError('待提交的计算清单变化，请重新预览。')
     plan=read_json(folder/'plan.json')
+    cases=plan['cases'] if only_index is None else [indexed_case(plan, only_index)]
     execution_revision(plan['code_hashes'],root,historical=historical)
     record=read_json(folder/'record.json')
     if digest(record)!=plan['record_sha256']:raise ValueError('方案快照变化。')
@@ -370,7 +384,6 @@ def load_review(root,ident,checksum,*,historical=False,only_index=None):
         from history_locations import engine_location
         _, files = engine_location(root,plan)
     for p,h in files.items():reader.check(dict(path=p,sha256=h))
-    cases=plan['cases'] if only_index is None else [plan['cases'][only_index]]
     if not historical and any(c.get('warmup_observer') for c in cases):
         reader.check(dict(path=str(observer_source(folder)),sha256=observer_checksum(plan['code_hashes'])))
     for c in cases:

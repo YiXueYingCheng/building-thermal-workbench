@@ -24,21 +24,45 @@ def _path(root, ref):
     return owned(root/'data/observation-samples'/('variables-v2-'+digest(ref)+'.json'),root)
 
 
+def inspect_original(db,env,case,model,raw):
+    """Check the observed grid against the source receipt, when available."""
+    actual = vo.inspect_sql(db,env,case,model=model)
+    if case.get('output_contract')=='timeseries_timestep_v1' and raw.get('time_detail'):
+        receipt = raw['time_detail']
+        for key in ('series_count','points_per_series','frequency'):
+            require(key not in receipt or receipt[key]==actual['time_detail'][key],
+                    '原库逐步清单与原批次登记不符，请先核对原件。')
+    return actual
+
+
 def _binding(model,case,plan,ref,sql):
     return dict(source=ref,identity=case['identity'],sql=sql,model=digest(model),device=vo.device(),
                 basis=costs.basis(model,case,plan['engine_files'],vo.device()),
                 engine=plan['engine'],observer=observer_checksum(plan['code_hashes']) if case.get('warmup_observer') else None)
 
 
-def trial_observer(frozen):
+def trial_observer(frozen, codes=None):
     """Only the installed observer may run. Keep the parent's checksum in binding."""
     if not frozen:
         return None
     current = Path(__file__).with_name('wb_warmup.py')
     actual = sha(current)
     if actual != frozen:
-        edge = read_json(current.parents[1]/'EXECUTOR_COMPATIBILITY.json')['warmup_zone_step_update']
-        require(edge['from']['wb_warmup.py']==frozen and edge['to']['wb_warmup.py']==actual,
+        contract = read_json(current.parents[1]/'EXECUTOR_COMPATIBILITY.json')
+        latest = contract['warmup_zone_step_update']
+        # Older observers are evidence only. Require a whole registered
+        # executor, not merely one familiar plugin hash, and an unbroken
+        # chain of the reviewed observer revisions up to the installed file.
+        if frozen != latest['from']['wb_warmup.py']:
+            named = {Path(k).name:v for k,v in (codes or {}).items()}
+            require(codes and len(named)==len(codes) and named.get('wb_warmup.py')==frozen
+                    and named in contract.get('historical_baselines',{}).values(),
+                    '原预热程序与已登记的执行版本不一致。')
+            for key in ('case_monitor_update','integrated_panel_update'):
+                edge = contract[key]
+                require(edge['from']['wb_warmup.py']==frozen, '预热记录升级链不完整。')
+                frozen = edge['to']['wb_warmup.py']
+        require(latest['from']['wb_warmup.py']==frozen and latest['to']['wb_warmup.py']==actual,
                 '预热观察程序没有已核对的升级记录。')
     return actual
 
@@ -104,7 +128,7 @@ def _read_sample(directory, summary, model, case, engine, machine, original, pro
         check = costs.measure(db,model,case,engine,machine=machine,run_bytes=size,
                               **{k:measured[k] for k in ('elapsed_seconds','peak_gib','peak_commit_gib','peak_run_bytes')})
         require(check==measured,'实测设备、气象、作息、引擎或开销不符。')
-        actual = vo.inspect_sql(db,summary['env'],case,original=original,progress=progress)
+        actual = vo.inspect_sql(db,summary['env'],case,original=original,progress=progress,model=model)
         actual['labels'] = list(db.execute("""SELECT ReportingFrequency,Name,COALESCE(KeyValue,''),Units,
                                                     Type,TimestepType FROM ReportDataDictionary"""))
     require(sha(path)==summary['sql'] and actual['version']==summary['version'], '核对期间试验来源已变化。')
@@ -128,7 +152,7 @@ def register(root, lab, *, results_sha256, machine_label, exact_trial=False, pro
     vo.scope(model,case)
     with source(root,ref['batch'],ref['index'],budget=120) as (db,_,env,info):
         require(info['view_token']==token and not info['review_info'], '原结果已变化或有用途限制。')
-        base = vo.inspect_sql(db,env,case)
+        base = inspect_original(db,env,case,model,raw)
         binding = _binding(model,case,plan,ref,info['sql_sha256'])
     # The original may not have requested an RDD. Allow only the three
     # diagnostic file switches and IDF dictionary generation on the test pair.
@@ -157,7 +181,7 @@ def register(root, lab, *, results_sha256, machine_label, exact_trial=False, pro
         require(machine_label==vo.device() and spec['added'], '校准设备不符或没有新增逐步变量。')
         trial = spec
     files = engine_location(root,plan)[1]
-    observer = trial_observer(binding['observer']) if exact_trial else binding['observer']
+    observer = trial_observer(binding['observer'],plan['code_hashes']) if exact_trial else binding['observer']
     for tier,expected in (('base',instrumented),('variables',trial['model'])):
         items = [r for r in evidence['samples'] if r['tier']==tier]
         require(len(items)==1, '请提供唯一的字典基准和全变量实测。')
@@ -177,6 +201,8 @@ def register(root, lab, *, results_sha256, machine_label, exact_trial=False, pro
     require(sample['rows']-low['cost']['rows']==actual['readings']-base['readings']>0, '新增读数与实测不符。')
     excluded = omitted if exact_trial else _exclude_unavailable(spec,model)
     projection = _project(actual,excluded)
+    if actual.get('identical_series') and not projection['excluded_series']:
+        projection['distinct_series'] = actual['distinct_series']
     payload = dict(schema=2,binding=binding,rdd=rdd.decode('utf8'),rdd_sha256=dictionary['rdd_sha256'],
                    model=digest(spec['model']),version=base['version'],excluded=excluded,
                    original=base['original'],**projection,
@@ -230,7 +256,8 @@ def prepare(root,ref,model,case,plan,raw):
         if 'trial' in item:
             observer = item.get('trial_observer',item['binding']['observer'])
             require(item['trial']['files'].get('wb_warmup.py')==observer and
-                    (observer==item['binding']['observer'] or observer==trial_observer(item['binding']['observer'])),
+                    (observer==item['binding']['observer'] or
+                     observer==trial_observer(item['binding']['observer'],plan['code_hashes'])),
                     '试跑预热记录程序与来源不符。')
             require(sample['basis']==item['binding']['basis'] and sample['model_digest']==item['model']
                     and item['excluded_series']==0 and low['basis']==item['trial']['dictionary_basis'],
@@ -247,6 +274,14 @@ def prepare(root,ref,model,case,plan,raw):
                         excluded=excluded,excluded_reason='缺排放因子，碳当量零值不可解释。' if excluded else None,
                         duplicate_groups=item['duplicate_groups'],original_rows=low['rows'],all_rows=low['rows']+added*points,
                         note='逐步非表计，按同条件实测目录估计。同名编号分列。原月度和时段汇总另保留。')
+        if 'distinct_series' in item:
+            distinct = item['distinct_series']
+            require(type(distinct) is int and total-added < distinct < total,
+                    '等值输出的核对数量与校准范围不符。')
+            estimate.update(distinct_series=distinct, distinct_readings=distinct*points,
+                            distinct_added_series=distinct-(total-added),
+                            distinct_added_readings=(distinct-(total-added))*points,
+                            note='同一对象、指标和时段逐值相同的记录合并展示，保留原始编号。空间按实际写入估算。')
         profile = {k:item[k] for k in ('version','layout','model','original','sample','rdd_sha256','reference_sql')}
         profile.update(schema=2,calibration=data['checksum'],device=vo.device(),estimate=estimate,
                        allowance=vo.allowance(sample,estimate['points_per_series']))

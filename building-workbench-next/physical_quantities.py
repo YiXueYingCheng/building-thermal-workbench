@@ -34,4 +34,6 @@ def candidates(rows, spec, target):
         valid = row['Type'] == spec['statistic'] and row['Units'] == spec['sql_unit']
         records.append(dict(variable=row['ReportDataDictionaryIndex'], frequency=row['ReportingFrequency'],
                             statistic=row['Type'], unit=row['Units'], valid=valid))
+        if row.get('source_sql_ids'):
+            records[-1]['source_sql_ids'] = row['source_sql_ids']
     return records

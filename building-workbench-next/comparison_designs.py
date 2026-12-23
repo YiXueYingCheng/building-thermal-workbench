@@ -4,6 +4,17 @@ import re
 from foundation import canonical, digest, loads, now
 from research_sets import require
 from theme_groups import valid_pin
+from design_purpose import comparison_use, reference
+
+
+def _pinned_sources(cell):
+    sources = {o['site']:dict(source=o['source'], identity=o['identity']) for o in cell['observations']}
+    # A single restricted source remains pinned for inspection, never as a new result.
+    for sid, held in cell.get('evidence_issues', {}).get('restricted', {}).items():
+        if (len(held) == 1 and sid not in sources
+                and not any(row['eligible'] for row in cell.get('source_candidates',{}).get(sid,()))):
+            sources[sid] = dict(source=held[0]['source'], identity=held[0]['identity'])
+    return sources
 
 
 def ensure(db):
@@ -49,8 +60,7 @@ def save(store, body, *, material_preview=None):
         content['material_scope'] = dict(other_material=material_preview['other_material'],
                                         walls=material_preview['wall_sets'],
                                         other_snapshot=material_preview.get('other_snapshot'),
-                                        sources=[{o['site']:dict(source=o['source'],identity=o['identity']) for o in c['observations']}
-                                                 for c in material_preview['cells']],
+                                        sources=[_pinned_sources(c) for c in material_preview['cells']],
                                         inputs=[item.get('input') for item in material_preview['cells']])
     with store.connect() as db:
         db.execute('BEGIN IMMEDIATE')
@@ -58,12 +68,26 @@ def save(store, body, *, material_preview=None):
         row=db.execute('SELECT payload FROM comparison_designs WHERE id=? ORDER BY revision DESC LIMIT 1',(ident,)).fetchone()
         old=loads(row[0]) if row else None
         require(not old or ('material_scope' in old)==('material_scope' in content), '请从这份设计原有的预览入口调整。')
+        if old and material_preview is not None:
+            before, after = old['material_scope'], content['material_scope']
+            for i, bound in enumerate(before.get('sources') or []):
+                if bound and before['inputs'][i]==after['inputs'][i]:
+                    require(cells[i]==old['cells'][i] and all(after['sources'][i].get(sid)==ref
+                            for sid,ref in bound.items()), '原绑定来源未能复核，不能删除或替换，请检查原批次。')
+            updates = material_preview.get('source_updates')
+            if updates:
+                # A source-only revision preserves holes, origins, and unrelated site pins.
+                require(cells==old['cells'] and before['inputs']==after['inputs'] and base==old['base'],
+                        '原设计的绑定版本或输入已变化，请重开设计。')
+                pins = before.get('sources', [{} for _ in cells])
+                sources = [pin | change for pin,change in zip(pins, updates)]
+                content = dict(old, material_scope=dict(before, sources=sources))
         if old and all(content[k]==old.get(k) for k in content):
             return old
         rev=old['revision'] if old else 0
         require(type(body.get('expected_revision')) is int and body['expected_revision']==rev,'这份设计已在另一窗口更新，请重新打开后核对。')
         saved=dict(content,revision=rev+1,updated=now())
-        if old and old.get('cell_origins'):
+        if old and old.get('cell_origins') and 'cell_origins' not in content:
             saved['cell_origins']={str(i):entry for i,ref in enumerate(cells)
                                    for entry in old['cell_origins'].values() if ref==entry['bound']}
         db.execute('INSERT INTO comparison_designs VALUES(?,?,?)',(ident,rev+1,canonical(saved)))
@@ -102,6 +126,58 @@ def checked_edges(records, selected, evidence):
     return edges
 
 
+def _material_coverage(store, design, selected, inspect_edges):
+    """Project the saved material preview, never reselect from the general result index."""
+    from collections import Counter
+    from material_scope_design import preview, site_reading
+    # Only this call can see the original cases. The response contains public readings.
+    cases = {} if inspect_edges else None
+    report = preview(store, dict(base=design['base'], other_material=design['material_scope']['other_material']),
+                     saved=design, edge_cases=cases)
+    counts, missing, items = Counter(), set(), []
+    records, evidence = {}, {}
+    for i in dict.fromkeys(selected):
+        cell = report['cells'][i]
+        pin = cell['pin']
+        item = dict(cell=i, status='', sites=[])
+        items.append(item)
+        if not pin:
+            item['status'] = cell['status']
+            continue
+        record = records[i] = store.study_record(pin)
+        for site in record['factors']['scope']['site_ids']:
+            weather = store.catalog['sites'][site]
+            row = dict(site=site, city=weather.get('name', site), mode='controlled')
+            item['sites'].append(row)
+            hit, held, problems = site_reading(cell, site)
+            if held:
+                row['restricted'] = held
+            if not weather.get('eligible', True):
+                state = '地点待核对'
+            elif problems:
+                state = '来源待核对'
+                row['reason'] = '；'.join(sorted(set(problems)))
+            elif hit:
+                state = '已有核验结果'
+                row.update(source=hit['source'], identity=hit['identity'], loads=hit['loads'])
+                if hit.get('purpose'):
+                    row['adoption'] = {k:v for k,v in hit.items() if k != 'loads'}
+                if inspect_edges:
+                    raw = cases[pin['id'], pin['revision'], site, hit['source'], hit['identity']]
+                    evidence.setdefault(i, {})[site] = {'': raw}
+            elif held:
+                state = '用途待核对'
+            else:
+                state = '已有方案，缺结果'
+                missing.add((pin['id'], pin['revision'], cell['input'], site))
+            row['status'] = state
+            counts[state] += 1
+    out = dict(items=items, counts=dict(counts), missing_cases=len(missing), notices=[])
+    if inspect_edges:
+        out['edges'] = checked_edges(records, selected, evidence)
+    return out
+
+
 def coverage(reader, body):
     """Inspect known results at each requested location without creating a plan or estimating run time."""
     from collections import Counter
@@ -117,11 +193,13 @@ def coverage(reader, body):
     design=loads(row[0]);require(body.get('revision')==design['revision'],'设计版本已变化，请重新打开核对。')
     cells=body.get('selected')
     require(isinstance(cells,list) and 0<len(cells)<=len(design['cells']) and all(type(i) is int and 0<=i<len(design['cells']) for i in cells),'请选择要核对的工况。')
+    inspect_edges=body.get('compare_edges') is True and len(design['axes'])==2
+    if 'material_scope' in design:
+        return _material_coverage(store, design, cells, inspect_edges)
     records={i:store.get(**dict(ident=p['id'],revision=p['revision'])) for i in dict.fromkeys(cells) if (p:=design['cells'][i])}
     index=results.choice_index(store.root,{r['id'] for r in records.values()}) if records else None
     notices=[]
     archives=pair_archives.for_members(reader,list(records.values()),notices,min_matches=1) if records else []
-    inspect_edges=body.get('compare_edges') is True and len(design['axes'])==2
     edge_evidence={}
     items=[];missing=set();counts=Counter()
     for i in dict.fromkeys(cells):
@@ -143,11 +221,23 @@ def coverage(reader, body):
             for site in scope['site_ids']:
                 observations=[(source_id,e[site]) for source_id,e in evidence if site in e and e[site].get('mode')==current]
                 hits=[h for _,h in observations]
-                accepted={h.get('evidence',{}).get('result_sha256') or digest(h) for h in hits if h.get('status') in ('passed','reused')}
+                candidates = []
+                held = {}
+                for source_id, h in observations:
+                    if h.get('status') not in ('passed','reused'):
+                        continue
+                    identity = h.get('evidence',{}).get('result_sha256') or digest(h)
+                    purpose = comparison_use(store.root, h)
+                    if purpose and not purpose['eligible']:
+                        held[identity] = reference(h, purpose)
+                    else:
+                        candidates.append((source_id, h, identity, purpose))
+                accepted = {key for _, _, key, _ in candidates} - held.keys()
                 states={h.get('status') for h in hits}
                 if not store.catalog['sites'].get(site,{}).get('eligible',True):state='地点待核对'
                 elif len(accepted)>1:state='多份结果待选'
                 elif accepted:state='已有核验结果'
+                elif held:state='用途待核对'
                 elif 'running' in states:state='计算中'
                 elif 'pending' in states:state='已排队'
                 elif 'review' in states:state='待复核'
@@ -157,13 +247,18 @@ def coverage(reader, body):
                     state='已有方案，缺结果';missing.add((recipe(record),site,current))
                 counts[state]+=1
                 row=dict(site=site,city=store.catalog['sites'].get(site,{}).get('name',site),mode=current,status=state)
+                if held:
+                    row['restricted'] = list(held.values())
                 if state=='已有核验结果' and current=='controlled':
-                    hit=next(h for h in hits if h.get('status') in ('passed','reused'))
+                    hit=next(h for _,h,key,_ in candidates if key in accepted)
+                    purpose=next((p for _,_,key,p in candidates if key in accepted and p),None)
+                    if purpose:
+                        row['adoption'] = reference(hit, purpose)
                     if hit.get('loads'):
                         row['loads']={k:results.finite(hit['loads'][k]) for k in ('heating_kWh','cooling_kWh','total_kWh')}
                         if inspect_edges:
-                            matching={source_id:case for source_id,case in observations
-                                      if case.get('status') in ('passed','reused') and case.get('loads')==hit['loads']}
+                            matching={source_id:case for source_id,case,key,_ in candidates
+                                      if key in accepted and case.get('loads')==hit['loads']}
                             edge_evidence.setdefault(i,{})[site]=matching
                 rows.append(row)
         items.append(dict(cell=i,status='',sites=rows))

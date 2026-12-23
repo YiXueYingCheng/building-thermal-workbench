@@ -22,6 +22,8 @@
   function scope(q) {
     for (const name of ['city','surface','start','end']) $(name).value = q.get(name) || '';
     $('focus').value = q.get('focus') || 'outside';
+    $('frequency').value = q.get('frequency') || 'auto';
+    $('city').required = !q.has('batch');
     $('period').value = q.has('start') ? 'range' : q.has('season') ? 'summer' : 'all';
     toggle();
   }
@@ -32,11 +34,12 @@
   }
   function title(r) {
     if (r.status === 'ready') return r.reuse ? '可复用已有结果，无需新增计算' : '原结果已能回答，无需新增计算';
+    if (r.answer?.alternative) return '所选频率有缺项，可先看已存'+r.answer.alternative.label+'记录';
     if (r.status === 'registered') return '已登记补测，等待核对结果';
     if (r.status === 'missing') return r.plan ? (r.review?'已有补测预算，等待确认':'缺少逐步记录，建议补算 1 个算例') : '现有记录不足';
     if (r.status === 'object_missing') return '找不到指定屋面';
     if (r.status === 'choose') return r.answer ? '请确认观测对象' : '请选择原算例';
-    return '本次未找到可用结果';
+    return r.choices.length ? '这些结果暂不能用于屋面问答' : '本次未找到可用结果';
   }
   function ready(a) {
     const label = a.required[0].label, unit = a.required[0].unit;
@@ -61,7 +64,7 @@
       <div class="sources">${a.required.map(d=>`<div class="source"><b>${esc(d.label)} · ${esc(d.unit)}</b>
         <p>${esc(d.object)} · ${esc(d.reason || (d.count ? d.count+' 个区间':'待核对'))}</p>
         <small>${esc(d.meaning)}</small><small>同口径登记频率　${esc(d.registered_frequencies.join('、') || '无')}</small><code>${esc(d.sql_name)}</code></div>`).join('')}</div></details>
-      <details id="trace"><summary>来源、保存档位与文件体积</summary>
+      <details id="trace"><summary>${r.files?.rows?.length?'来源、保存档位与文件体积':'来源与结果指纹'}</summary>
       <p>${esc(r.original.name)} · v${esc(r.original.revision)} · ${esc(period(r.original.period))}</p>
       <small>原批次 / ${esc(r.original.index)}</small><code>${esc(r.original.batch)} · ${esc(r.original.sha)}</code>
       <small>本次核对的原始结果 / ${esc(a.source.index)}</small><code>${esc(a.source.batch)} · ${esc(a.source.summary_sha256)}</code>
@@ -77,33 +80,54 @@
     const extra = a && r.original ? `${esc(r.original.city)}　${esc(a.start)} – ${esc(a.end)}　${esc(a.surface)}${a.zone?' / '+esc(a.zone):''}`:'查询结果';
     report.dataset.status=r.status;
     report.innerHTML=`<section class="paper hero ${ok?'':'wait'}"><div class="eyebrow">${extra}</div>
-      <h2>${esc(title(r))}</h2><p>${esc(r.message)}</p><p class="muted">${esc(r.frequency_note)}</p>
+      <h2>${esc(title(r))}</h2><p>${esc(r.message)}</p>
+      ${r.status==='unavailable' && r.choices.length?'':'<p class="muted">'+esc(r.frequency_note)+'</p>'}
       ${opts?`<div class="sources">${a.surfaces.map(s=>`<button data-wall="${esc(s.surface)}">${esc(s.surface)}<small>相邻热区 ${esc(s.zone)}</small></button>`).join('')}</div>`:''}
-      ${!a && r.choices.length?`<div class="sources">${r.choices.map((v,i)=>`<button data-pin="${i}" ${v.link?'':'disabled'}>${esc(v.name)} · v${esc(v.revision)}<small>${esc(v.city)} · ${esc(period(v.period))} · ${esc(v.status)} </small><small>${esc(v.batch)} / ${esc(v.index)}</small></button>`).join('')}</div>`:''}
+      ${!a && r.choices.length?'<div class="purpose-list" id="candidates"></div>':''}
       ${a && !ok?a.required.map(d=>`<small>${esc(d.object)}　${esc(d.label)}　${esc(d.reason || (d.count ? d.count+' 个区间':'请核对'))}</small>`).join(''):''}
-      ${ok?ready(a):r.plan && r.status==='missing'?budget(r):''}
+      ${a?.alternative?`<div class="actions"><button class="primary" id="alternative">查看${esc(a.alternative.label)}记录 · ${esc(a.alternative.count)} 对</button></div>`:''}
+      ${ok?ready(a):r.plan && r.status==='missing'?(a?.alternative?'<details id="step-budget"><summary>仍需逐步读数时，查看补测量与资源依据</summary>'+budget(r)+'</details>':budget(r)):''}
       <div class="actions">
-      ${ok?tab(r.link,'看曲线、导出与追问',true):r.plan?tab(a.links.probe,r.review?'查看已有预算与进度':'核对补测与预算',true):''}
+      ${ok?tab(r.link,'看曲线、导出与追问',true):r.plan?tab(a.links.probe,r.review?'查看已有预算与进度':'核对补测与预算',!a?.alternative):''}
       ${r.link && !ok?tab(r.link,'查看逐项依据'):''}
       <button id="again">重新核对</button><button id="ask">复制给本机 Agent</button></div>
       <div id="question" hidden><label>想继续问什么（可选）<input id="prompt" maxlength="500"></label>
       <button id="copy">复制问题与来源</button><small id="copied" role="status"></small></div>
       ${evidence(r,a)}</section>`;
     $('again').onclick = () => run(active);
+    if (a?.alternative) $('alternative').onclick=()=>{
+      const p=new URLSearchParams(active);
+      p.set('frequency',a.alternative.frequency);
+      for(const k of ['batch','index','sha'])p.set(k,r.original[k]);
+      run(p.toString());
+    };
     for(const b of report.querySelectorAll('[data-wall]')) b.onclick=()=>{
       const p = new URLSearchParams(active); p.set('surface',b.dataset.wall); run(p.toString());
     };
-    for(const b of report.querySelectorAll('[data-pin]')) b.onclick=()=>{
-      const p = new URLSearchParams(active), v=r.choices[Number(b.dataset.pin)];
-      for (const k of ['batch','index','sha']) p.set(k,v[k]);
-      run(p.toString());
-    };
+    const list = $('candidates');
+    if (list) {
+      const current = r.choices.filter(v=>v.purpose.state !== 'pending');
+      const pending = r.choices.filter(v=>v.purpose.state === 'pending');
+      const show = v => ResultPurpose.card(v,()=>{
+        const p = new URLSearchParams(active);
+        for (const k of ['batch','index','sha']) p.set(k,v[k]);
+        run(p.toString());
+      });
+      list.append(...current.map(show));
+      if (current.length && pending.length) {
+        const rest=document.createElement('details'), label=document.createElement('summary');
+        label.textContent='未完成或已取消 · '+pending.length+' 项';
+        rest.id='remaining';rest.append(label,...pending.map(show));list.append(rest);
+      } else list.append(...pending.map(show));
+    }
     $('ask').onclick=()=>{$('question').hidden=false;$('prompt').focus()};
     $('copy').onclick=async ()=>{
       const task=[$('prompt').value.trim(), '只读查询下方地址。先用一次 GET 的结果回答，证据冲突再查。不替换测点、不提交、不签收。',
         '若为 object_missing 或 choose，只列本次返回的候选并等我选。选定后仅修改 surface 或一次指定 batch、index、sha。',
+        '先看 choices[].purpose。屋面受限时说明范围，不替换来源。核对具体用途时只读对应的 evidence_url，逐项区分已签收、旧试算和未核实的记录。',
         '请区分求解步长、请求频率和各项实际记录，未配对时不要报告共同保存频率。若为 missing，用 required 的频率及 cost 说明缺项与最小补算量。ready 时列同日峰值区间、时差、日界和图表链接。',
         address('/api/research-flow?'+active), title(r), r.message, r.frequency_note,
+        a?.alternative?'已有其他保存频率，可另查。不能替代所选频率或据此还原更细的峰值。'+address(a.alternative.link):'',
         a?`${a.surface||''} ${a.zone||''} · ${a.source.batch} / ${a.source.index} · ${a.source.summary_sha256}`:'',
         r.link?address(r.link):'',ok?'区间均值的同日峰值时差仅描述先后，请标注日界。':''].filter(Boolean).join('\n');
       try {await navigator.clipboard.writeText(task);$('copied').textContent='已复制，本机使用。'}
@@ -115,11 +139,12 @@
     if (loading && key===active) return;
     remember();
     const previous=getState(), ticket=++serial;
+    ResultPurpose.reset();
     active=key;loading=true;last=null;
     scope(p);
     history.replaceState(null,'','?'+key);
     $('resume').hidden=true;
-    $('binding').textContent=p.has('batch')?'当前已指定原算例。更改查询后重新匹配。':'查询只读取结果。准备预算与提交计算分别确认。';
+    $('binding').textContent=p.has('batch')?'已指定原算例。切换频率保留来源，改地点后重新匹配。':'查询只读取结果。准备预算与提交计算分别确认。';
     notice.textContent='正在核对实际保存的序列和来源…';
     report.replaceChildren();delete report.dataset.status;
     try {
@@ -141,7 +166,12 @@
   }
   $('filter').onsubmit = e => {
     e.preventDefault();
-    const p=new URLSearchParams({city:$('city').value.trim(),focus:$('focus').value});
+    const city=$('city').value.trim(),old=new URLSearchParams(active);
+    const p=new URLSearchParams({focus:$('focus').value,frequency:$('frequency').value});
+    if(city)p.set('city',city);
+    if(old.has('batch')&&city===(old.get('city')||'')){
+      for(const k of ['batch','index','sha'])p.set(k,old.get(k));
+    }
     if($('surface').value.trim()) p.set('surface',$('surface').value.trim());
     if($('period').value==='summer'){p.set('season','summer');p.set('days','3')}
     if($('period').value==='range'){p.set('start',$('start').value.trim());p.set('end',$('end').value.trim())}

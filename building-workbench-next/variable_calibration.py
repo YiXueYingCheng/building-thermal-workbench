@@ -53,7 +53,7 @@ def _read(root, ref):
     samples.load_review(root, plan['id'], sha(folder/'plan.json'), historical=True, only_index=case['index'])
     with samples.source(root,ref['batch'],ref['index'],budget=120) as (db,_,env,info):
         require(info['view_token']==token and not info['review_info'], '原结果已变化或有用途限制。')
-        original = samples.vo.inspect_sql(db,env,case)
+        original = samples.inspect_original(db,env,case,model,raw)
         binding = samples._binding(model,case,plan,ref,info['sql_sha256'])
     engine, files = samples.engine_location(root,plan)
     require(Path(engine).name.lower()=='energyplus.exe' and sha(Path(engine))==files[str(engine)],
@@ -67,7 +67,7 @@ def _read(root, ref):
             plugins[0].get('plugin_class_name')=='DailyRoomTemperatures' and
             sha(observer)==binding['observer']),
             '仅支持已核对的工作台预热观察程序，请选用当前版本的短例。')
-    installed = samples.trial_observer(binding['observer'])
+    installed = samples.trial_observer(binding['observer'],plan['code_hashes'])
     if observer:
         observer = Path(__file__).with_name('wb_warmup.py')
     for path in {case['weather'],*(v['file_name'] for v in model.get('Schedule:File',{}).values())}:

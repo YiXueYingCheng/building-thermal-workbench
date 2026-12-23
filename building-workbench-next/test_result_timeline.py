@@ -88,6 +88,29 @@ class TimelineTests(unittest.TestCase):
             self.assertNotIn('series',one)
         self.assertEqual([r['Value'] for r in out['series'][0]['rows']],[7.2e6,14.4e6,21.6e6])
 
+    def test_verified_equivalent_ids_read_once_and_preserve_both_sources(self):
+        with closing(sqlite3.connect(self.sql)) as db,db:
+            db.execute('INSERT INTO ReportDataDictionary SELECT 4,IsMeter,Type,KeyValue,Name,ReportingFrequency,Units '
+                       'FROM ReportDataDictionary WHERE ReportDataDictionaryIndex=2')
+            db.execute('INSERT INTO ReportData SELECT TimeIndex,4,Value FROM ReportData WHERE ReportDataDictionaryIndex=2')
+        self.save()
+        # Two independent IDs without a verification receipt remain distinct.
+        pair=rt.linked_series(self.root,self.batch,0,[2,4],'01-01','01-03')
+        self.assertEqual(len(pair['series']),2)
+        self.raw['variable_outputs']=dict(identical_series=[dict(ids=[2,4],sha256='a'*64)])
+        self.save()
+        a,b=[rt.series(self.root,self.batch,0,i,'01-01','01-03') for i in [2,4]]
+        self.assertEqual(a['rows'],b['rows'])
+        self.assertEqual(len(b['rows']),3)
+        self.assertEqual(b['variable']['source_sql_ids'],[2,4])
+        with self.assertRaisesRegex(ValueError,'只选一次'):
+            rt.linked_series(self.root,self.batch,0,[2,4],'01-01','01-03')
+        with closing(sqlite3.connect(self.sql)) as db,db:
+            db.execute("UPDATE ReportDataDictionary SET Units='W' WHERE ReportDataDictionaryIndex=4")
+        self.save()
+        with self.assertRaisesRegex(ValueError,'物理量或对象不一致'):
+            rt.series(self.root,self.batch,0,4,'01-01','01-03')
+
     def test_joint_query_rejects_unknown_duplicate_mixed_and_missing(self):
         for ids in ([],[99],[1,1],[1,2,3,4,5],[1,3],[True]):
             with self.subTest(ids=ids),self.assertRaises(ValueError):

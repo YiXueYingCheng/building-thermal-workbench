@@ -51,6 +51,10 @@ def device():
     return digest([platform.node(), platform.machine(), platform.processor()])
 
 
+# Each accepted source can be verified without inventing an output interval.
+SOURCE_CONTRACTS = ('monthly_period_v1', 'envelope_probes_v1', 'timeseries_timestep_v1')
+
+
 def scope(model, case):
     _, step, points = grid(case, model)
     check_window(points, step, case['period'])
@@ -59,7 +63,7 @@ def scope(model, case):
             and len(model.get('FenestrationSurface:Detailed', {})) <= 60,
             '全变量试验限 8 个热区以内，建筑面和窗面各至多 60 面。请另选短例。')
     require(not any(k.casefold().startswith('output:meter') for k in model), '全变量试验不含表计，不会删除原表计。')
-    require(case.get('output_contract', 'monthly_period_v1') in ('monthly_period_v1','envelope_probes_v1')
+    require(case.get('output_contract', 'monthly_period_v1') in SOURCE_CONTRACTS
             and not case.get('validation_trace'), '此原输出格式尚未核对全变量兼容性，请使用原档。')
     return points
 
@@ -81,7 +85,50 @@ def _dense_start(db):
     return first[0] if first and type(first[0]) is int else None
 
 
-def inspect_sql(db, env, case, *, original=None, expected=None, progress=None, row_keys=None):
+def _identical_series(db, fingerprints):
+    """A shared name is insufficient. Keep every raw SQL ID as evidence.
+
+    Compare all dictionary fields except the local ID and the complete
+    (time slot, binary64) stream. Different row order fails closed.
+    """
+    if not fingerprints:
+        return []
+    groups = defaultdict(list)
+    cursor = db.execute('SELECT * FROM ReportDataDictionary ORDER BY ReportDataDictionaryIndex')
+    index = [d[0] for d in cursor.description].index('ReportDataDictionaryIndex')
+    for row in cursor:
+        code = row[index]
+        if code in fingerprints:
+            record = tuple(row)
+            meta = record[:index]+record[index+1:]
+            groups[meta, fingerprints[code].hexdigest()].append(code)
+    return [dict(ids=ids, sha256=checksum) for (_,checksum),ids in groups.items() if len(ids)>1]
+
+
+def distinct_series(rows, report, field='sql_id'):
+    """Use the result's own verified equivalences, never IDs from another run."""
+    groups = (report or {}).get('identical_series')
+    if not groups:
+        return rows
+    by_id = {r[field]: r for r in rows}
+    merged, skip = {}, set()
+    for item in groups:
+        ids = item['ids']
+        require(isinstance(item.get('sha256'),str) and len(item['sha256'])==64,
+                '等值记录缺少逐值核验指纹。')
+        require(len(ids)>1 and all(type(i) is int and i in by_id for i in ids)
+                and sorted(set(ids))==ids and not (set(ids) & (skip | merged.keys())),
+                '等值记录的编号与原库不一致。')
+        fields = {k:v for k,v in by_id[ids[0]].items() if k!=field}
+        require(all({k:v for k,v in by_id[i].items() if k!=field}==fields for i in ids[1:]),
+                '等值记录的物理量或对象不一致。')
+        merged[ids[0]] = ids
+        skip.update(ids[1:])
+    return [dict(r, source_sql_ids=merged[r[field]]) if r[field] in merged else r
+            for r in rows if r[field] not in skip]
+
+
+def inspect_sql(db, env, case, *, original=None, expected=None, progress=None, row_keys=None, model=None):
     """One scan. Preserve duplicate labels, check each series against exact time slots.
 
     original=None builds a baseline. Otherwise verify the retained quantities
@@ -115,10 +162,18 @@ def inspect_sql(db, env, case, *, original=None, expected=None, progress=None, r
         require(layout == expected['layout'] and version == expected['version'],
                 '全变量的引擎、对象、统计方式、单位或重复项与同条件字典不符。')
     retained = list(step.values()) if original is None else [tuple(x) for x in original['step']]
+    if case.get('output_contract')=='timeseries_timestep_v1':
+        from output_resolution import check_timestep_sources
+        check_timestep_sources(columns.values(), retained, model)
     require(all(len(labels.get(k, []))==1 for k in retained),
             '原逐步输出缺失或同名，无法确认原读数。')
     keep = {labels[k][0] for k in retained} | (columns.keys()-step.keys())
     require(all(len(labels[columns[i]])==1 for i in keep), '原有输出有重复定义，不能合并。')
+    # This additional evidence is scoped to newly appended outputs. A
+    # collision with any frozen quantity was already rejected above.
+    fingerprints = {}
+    if original is not None and case.get('output_contract')=='timeseries_timestep_v1':
+        fingerprints = {i:sha256() for codes in labels.values() if len(codes)>1 for i in codes}
     slots, times, warmup = defaultdict(list), {}, set()
     for tid, e, typ, day, month, date, hour, minute, interval, warm in db.execute("""
             SELECT TimeIndex,EnvironmentPeriodIndex,IntervalType,SimulationDays,Month,Day,
@@ -143,7 +198,9 @@ def inspect_sql(db, env, case, *, original=None, expected=None, progress=None, r
         row_keys.clear()
         # Only retain a bounded number of row keys. Unusual schemas, warmup
         # rows and larger selections keep the independent original queries.
-        if not warmup and sum(len(seen[i]) for i in keep)<=200000:
+        # For large retained sets we need indexed lookups for summaries only.
+        summary_only = sum(len(seen[i]) for i in keep)>200000
+        if not warmup and (not summary_only or case.get('output_contract')=='timeseries_timestep_v1'):
             start = _dense_start(db)
     narrow = defaultdict(list)
     scan = 'SELECT ReportDataDictionaryIndex,TimeIndex,Value FROM ReportData'
@@ -166,9 +223,11 @@ def inspect_sql(db, env, case, *, original=None, expected=None, progress=None, r
         if total==tick:
             progress('readings',total,count)
             tick += 262144
+        if code in fingerprints:
+            fingerprints[code].update(struct.pack('<Id',pos,val))
         if code in saved:
             struct.pack_into('<d',saved[code],8*pos,val)
-            if start is not None:
+            if start is not None and (code not in step or not summary_only):
                 narrow[code if code in step else 'summary'].append(start+total-1)
     for code, flags in seen.items():
         require(0 not in flags, f'全变量 SQL 编号 {code} 缺少正式期读数。')
@@ -183,7 +242,16 @@ def inspect_sql(db, env, case, *, original=None, expected=None, progress=None, r
             row_keys.update(narrow)
     if progress:
         progress('readings',total,count)
-    return dict(layout=layout,version=version,series=len(step),readings=len(step)*points,
+    detail = {}
+    if fingerprints:
+        same = _identical_series(db, fingerprints)
+        if same:
+            count = len(step) - sum(len(group['ids'])-1 for group in same)
+            detail.update(identical_series=same, distinct_series=count, distinct_readings=count*points)
+    if model is not None and case.get('output_contract')=='timeseries_timestep_v1':
+        from output_resolution import verify_retained
+        detail['time_detail'] = verify_retained(case, model, columns, saved, slots)
+    return dict(**detail,layout=layout,version=version,series=len(step),readings=len(step)*points,
                 total_rows=total,original=prior,points=points,
                 duplicates=[dict(name=k[1],key=k[2],sql_ids=v) for k,v in labels.items() if len(v)>1],
                 series_index=[dict(sql_id=i,frequency=f,name=n,key=k,unit=u,statistic=s,timestep=t)
@@ -195,7 +263,7 @@ def verify(db, env, case, model, *, progress=None, row_keys=None):
     scope(model,case)
     require(digest(model)==profile['model'], '实际模型与全变量请求不一致。')
     actual = inspect_sql(db,env,case,original=profile['original'],expected=profile,
-                         progress=progress,row_keys=row_keys)
+                         progress=progress,row_keys=row_keys,model=model)
     require(actual['series']==profile['estimate']['total_series'] and
             actual['readings']==profile['estimate']['total_readings'], '实际落盘数量与核准范围不符。')
     return actual
@@ -261,12 +329,11 @@ def preflight(root, profile, *, destination=None, policy=None, machine=None):
             row = db.execute("SELECT value FROM settings WHERE key='resources'").fetchone()
         policy = resources.settings(loads(row[0]) if row else None)
     machine = machine or resources.snapshot(root)
-    cap = output_storage.capacity(destination or output_storage.capture(root=root),
-                                  reserve['target_bytes'],reserve['workspace_bytes'],policy['disk_reserve_gib'],root)
+    cap = output_storage.start_capacity(root,destination or output_storage.capture(root=root),policy,allowance=reserve)
     need = policy['reserve_gib']+reserve['memory_gib']
     reason = None
     if not cap['fits']:
-        reason = '结果盘或工作区扣除保留空间后不足，请释放空间或核对保存位置。'
+        reason = cap['reason']
     elif not all(type(machine.get(k)) in (int,float) and isfinite(machine[k]) and machine[k]>=need
                  for k in ('available_gib','commit_available_gib')):
         reason = f'全变量试验要求可用和可提交内存均达到 {need:.2f} GiB，请稍后再核对。'
@@ -274,23 +341,3 @@ def preflight(root, profile, *, destination=None, policy=None, machine=None):
                 required_workspace_bytes=cap['workspace_required_bytes'],required_memory_gib=need,
                 available_gib=machine.get('available_gib'),commit_available_gib=machine.get('commit_available_gib'),
                 capacity=cap,allowance=reserve,month_limits=month_limits(profile))
-
-
-def dispatch_disk(root, ordinary, profile, running, policy):
-    extra = profile_allowance(profile) if profile else None
-    target, work = ordinary['target_extra_bytes'],ordinary['workspace_extra_bytes']
-    for run in [*running,None]:
-        if run is None:
-            reserve = extra
-        else:
-            other = run['job']['case'].get('variable_profile')
-            reserve = profile_allowance(other) if other else None
-        if reserve:
-            if run is None or output_storage.identity(output_storage.volume(run['folder']))==ordinary['destination']['volume']:
-                target += max(0,reserve['target_bytes']-.1*2**30)
-            work += max(0,reserve['workspace_bytes']-.02*2**30)
-    data = output_storage.capacity(ordinary['destination'],ceil(target),ceil(work),policy['disk_reserve_gib'],root)
-    data['reason'] = None if data['fits'] else '等待磁盘满足全变量试验和在途算例的启动留量'
-    if extra:
-        data['variable_allowance'] = extra
-    return data

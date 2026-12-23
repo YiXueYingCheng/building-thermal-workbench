@@ -18,7 +18,7 @@ class SingleDispatchTests(unittest.TestCase):
         temp=tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.q=Queue(Path(temp.name))
-        plan={'cases':[{'index':i,'identity':str(i),'mode':'controlled'} for i in range(3)]}
+        plan={'case_count':3,'cases':[{'index':i,'identity':str(i),'mode':'controlled'} for i in range(3)]}
         with patch('execution_queue.load_review',return_value=plan):
             self.a,self.b=[self.q.submit(review,'digest')['id'] for review in ('a','b')]
 

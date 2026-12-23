@@ -15,10 +15,15 @@ from result_timeline import registered_source, require, source
 from storage_management import safe_child
 
 def registered_input(root, ref):
+    # Other read-only consumers use the existing seven-item tuple.
+    return _registered_input(root, ref)[0]
+
+
+def _registered_input(root, ref):
     require(isinstance(ref,dict) and set(ref)=={'batch','index','sha256'} and isinstance(ref.get('batch'),str) and type(ref.get('index')) is int,
             '请选择已登记的材料结果。')
     batch,index=ref['batch'],ref['index']
-    job,raw,_,_,_,_,_,token=registered_source(root,batch,index,time.monotonic()+30)
+    job,raw,review,_,_,sql_sha,_,token=registered_source(root,batch,index,time.monotonic()+30)
     require(ref.get('sha256')==job['result_sha256'], '结果登记已更新，请重新读取批次。')
     queue=safe_child(root,Path(root)/'data/execution/queue.sqlite')
     with closing(sqlite3.connect(queue.as_uri()+'?mode=ro',uri=True)) as db:
@@ -32,7 +37,17 @@ def registered_input(root, ref):
     case=next((c for c in plan['cases'] if c['index']==index),None)
     require(case and all(raw[k]==case[k] for k in ('identity','period','step_minutes','site_id','mode')),
             '结果与所选地点、时段或模型不一致。')
-    return folder,case,record,plan,job,raw,token
+    # Use the verified review bound to this token. Do not forward local paths,
+    # reviewer details or unverified text from the client.
+    fields=('decision','label','scope','display_scope','method','reviewed_at',
+            'evidence_sha256','original_result_sha256')
+    info=None
+    if review is not None:
+        info={k:review[k] for k in fields if k in review}
+        info['acceptance_mode']=(review.get('user_decision') or {}).get('acceptance_mode')
+    receipt=dict(sql_sha256=sql_sha, review_info=info, acceptance_scope=raw.get('acceptance_scope'),
+                 pending_count=len(raw.get('pending_warnings') or []))
+    return (folder,case,record,plan,job,raw,token),receipt
 
 
 def frozen_model(folder,case):
@@ -50,7 +65,7 @@ def response_floor_plan(root,ref):
 
 
 def frozen_case(root, ref, general=False):
-    folder,case,record,plan,job,raw,token=registered_input(root,ref)
+    (folder,case,record,plan,job,raw,token),receipt=_registered_input(root,ref)
     kind=spectral_variant(record)
     if general:
         from wall_observations import walls as model_walls, exterior_zones
@@ -62,7 +77,7 @@ def frozen_case(root, ref, general=False):
                 '该算例没有保存辐射材料逐步响应。')
         m=record['factors']['materials']
         walls=[w for a in m['applications'] if a['material_id']==m['definitions'][0]['id'] for w in a['target_ids']]
-    return dict(ref=ref,record=record,case=case,raw=dict(raw,status=job['status'],weather_sha256=case['dependencies'][case['weather']]),
+    return dict(ref=ref,receipt=receipt,record=record,case=case,raw=dict(raw,status=job['status'],weather_sha256=case['dependencies'][case['weather']]),
                 token=token,version=plan['record_sha256'],walls=walls,roofs=roofs if general else {},variant=kind,folder=folder,bookmark=plan.get('observation_followup'))
 
 
@@ -194,7 +209,7 @@ def response(root, body):
     period=first['case']['period']
     step=first['case']['step_minutes']
     out=dict(view_token=token,walls=walls,period=period,step_minutes=step,city=first['raw']['city'],
-             sides=[dict(name=s['record']['name'],variant=s['variant'],status=s['raw']['status'],**s['ref']) for s in sides])
+             sides=[dict(name=s['record']['name'],variant=s['variant'],status=s['raw']['status'],**s['ref'],**s['receipt']) for s in sides])
     if 'wall' not in body:
         if general:
             from wall_observations import METRICS

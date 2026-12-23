@@ -2,7 +2,9 @@
 
 在 Windows 本机用 EnergyPlus 比较建筑方案，查看材料、作息和气象怎样影响室温与冷热需求。
 
-**[下载 v0.73.19 预览版](https://github.com/YiXueYingCheng/building-thermal-workbench/releases/download/v0.73.19/building-workbench-v0.73.19.zip)** · [安装](docs/INSTALL.md) · [升级](docs/UPGRADE_TO_0_73_19.md) · [更新说明](docs/RELEASE_NOTES.md)
+**[下载 v0.73.20 预览版](https://github.com/YiXueYingCheng/building-thermal-workbench/releases/download/v0.73.20/building-workbench-v0.73.20.zip)** · [安装](docs/INSTALL.md) · [升级](docs/UPGRADE_TO_0_73_20.md) · [更新说明](docs/RELEASE_NOTES.md)
+
+**本版新增**　[从已有逐步记录看逐日需求](docs/DAILY_BUILDING_LOADS.md) · [核对四格来源与导出范围](docs/RESULT_SOURCES.md) · [逐步原算例追加全量](docs/VARIABLE_MONTH.md)
 
 <p>
 <picture>
@@ -36,13 +38,13 @@
 ## 在自己的电脑上试
 
 - **第一次使用**　下载并解压公开预览版 ZIP。准备 Windows 和 64 位 Python 3.12。模拟还需完整安装 EnergyPlus `26.2.0-4bd7a1f26f`。[首次试用](docs/FIRST_TRIAL.md)从热阻反馈算例开始，专用模板无需 Access 驱动。导入自己的 ACCDB/MDB 建筑需 [64 位 Access ODBC 驱动](docs/DEPENDENCIES.md)。
-- **已有工作区**　将新包解压到独立目录，接好结果盘，再从新包运行 `Upgrade Workbench.cmd`。先看[支持的版本、备份与恢复](docs/UPGRADE_TO_0_73_19.md)，不要覆盖旧目录。
+- **已有工作区**　将新包解压到独立目录，接好结果盘，再从新包运行 `Upgrade Workbench.cmd`。先看[支持的版本、备份与恢复](docs/UPGRADE_TO_0_73_20.md)，不要覆盖旧目录。
 - **日常启动**　双击 `Start Workbench.cmd` 打开工作台。用 `Workbench Control Panel.cmd` 查看服务和计算队列，可右键发送快捷方式到桌面。[启动与恢复](docs/START_AND_RECOVER.md)
 
 <details>
 <summary>查看 PowerShell 安装命令和下载校验文件</summary>
 
-[下载同版本 SHA-256 校验文件](https://github.com/YiXueYingCheng/building-thermal-workbench/releases/download/v0.73.19/building-workbench-v0.73.19.zip.sha256) · [校验步骤](docs/VERIFY_DOWNLOAD.md)
+[下载同版本 SHA-256 校验文件](https://github.com/YiXueYingCheng/building-thermal-workbench/releases/download/v0.73.20/building-workbench-v0.73.20.zip.sha256) · [校验步骤](docs/VERIFY_DOWNLOAD.md)
 
 在解压后的包根目录运行以下命令。要试跑示例，可在最后一行前按[试用指南](docs/FIRST_TRIAL.md)登记引擎、气象和示例方案。
 

@@ -80,7 +80,7 @@ def estimate_job_gib(samples):
     if len(samples)<3:return .75
     return max(.5,max(samples)*1.25+.05)
 
-def dispatch_budget(policy,machine,running,per_job_gib=.75,per_job_disk_gib=.1,*,per_job_commit_gib=None,exclusive=False):
+def dispatch_budget(policy,machine,running,per_job_gib=.75,per_job_disk_gib=.1,*,per_job_commit_gib=None,exclusive=False,storage=None):
     commit_estimate=per_job_gib if per_job_commit_gib is None else per_job_commit_gib
     growing=sum(max(0,r.get('reserved_gib',per_job_gib)-r.get('working_gib',0)) for r in running)
     commit_growth=sum(max(0,r.get('reserved_commit_gib',r.get('reserved_gib',commit_estimate))-r.get('commit_gib',0)) for r in running)
@@ -94,6 +94,10 @@ def dispatch_budget(policy,machine,running,per_job_gib=.75,per_job_disk_gib=.1,*
     elif exclusive and min(machine['available_gib'],machine['commit_available_gib'])<=policy['reserve_gib']:reason='等待可用内存和系统可提交内存均高于保留线'
     elif not exclusive and machine['available_gib']<needed:reason=f'等待内存：新增一路前需可用 {needed:.2f} GiB，当前 {machine["available_gib"]:.2f} GiB'
     elif not exclusive and machine['commit_available_gib']<commit_needed:reason=f'等待系统可提交内存：需 {commit_needed:.2f} GiB，当前 {machine["commit_available_gib"]:.2f} GiB'
+    # The split-volume check already includes the workspace and all local
+    # in-flight allowances. Standalone calibration still uses its own cap.
+    elif storage is not None:
+        reason=storage['reason']
     elif machine['disk_free_gib']<disk_needed:reason='等待磁盘：剩余空间低于保留线'
     cpu = cpu_budget.admission(policy, machine, running)
     if reason is None and not exclusive and cpu['reason']:reason=cpu['reason']

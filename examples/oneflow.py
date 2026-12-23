@@ -12,13 +12,40 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 
-def interpret(question, *, city=None, surface=None, focus=None, start=None, end=None):
+def observation_text(question):
+    # A sentence can specify both "每 5 分钟求解" and "只看逐时".
+    return re.sub(r'每(?:\d+分钟|小时)(?:求解|计算)', '', re.sub(r'\s+', '', question))
+
+
+def requested_frequency(text, option=None):
+    """Do not treat solver cadence as proof of a saved observation."""
+    text = observation_text(text)
+    if re.search(r'(?:不要|不看|不用|排除|不查)(?:逐步|逐时|每小时)', text):
+        raise ValueError('请直接指定要查看的保存频率，例如“只看逐时”。')
+    cadence = set()
+    if re.search('逐步|每步|每个求解步|按求解步长', text):
+        cadence.add('Timestep')
+    if re.search('逐时|逐小时|每小时|每一小时|小时平均|小时均值', text):
+        cadence.add('Hourly')
+    intervals = {int(v) for v in re.findall(r'每(\d+)分钟', text)}
+    if intervals:
+        if len(intervals)!=1 or 0 in intervals:
+            raise ValueError('请指定唯一的保存间隔。')
+        cadence.add('Hourly' if 60 in intervals else 'Timestep')
+    if option:
+        cadence.add(option)
+    if len(cadence)>1 or not cadence <= {'auto','Hourly','Timestep'}:
+        raise ValueError('请只选逐步或逐时。未指定时优先用已有共同频率。')
+    return next(iter(cadence), 'auto')
+
+
+def interpret(question, *, city=None, surface=None, focus=None, start=None, end=None, frequency=None):
     """Bounded template, never send free text or instructions to a service."""
     text = re.sub(r'\s+', '', question)
     if not ('屋面' in text or '屋顶' in text) or not re.search('室温|房间|热区|室内', text):
         raise ValueError('本例只比较屋面与相邻房间空气温度，请明确研究对象。')
-    if re.search(r'舒适度|开窗|逐时|小时平均|逐秒|全年|冬季|春季|秋季|夏天以外|外墙|能耗|操作温度|湿度|多个房间|所有房间|全部屋面|全楼|特定房间|房间编号|R\d+-\d+', text):
-        raise ValueError('超出单面屋面与其相邻热区的逐步研究范围，不自动改换问题。')
+    if re.search(r'舒适度|开窗|逐秒|全年|冬季|春季|秋季|夏天以外|外墙|能耗|操作温度|湿度|多个房间|所有房间|全部屋面|全楼|特定房间|房间编号|R\d+-\d+', text):
+        raise ValueError('超出单面屋面与相邻热区的研究范围，不自动改换问题。')
     if not city:
         if '长沙' not in text:
             raise ValueError('请用 --city 指定地点。')
@@ -39,7 +66,7 @@ def interpret(question, *, city=None, surface=None, focus=None, start=None, end=
         requested.add(focus)
     if len(requested)>1:
         raise ValueError('请逐一指定屋面指标，以便分别核对频率与单位。')
-    p = dict(city=city, frequency='Timestep', focus=next(iter(requested),'outside'))
+    p = dict(city=city, frequency=requested_frequency(text,frequency), focus=next(iter(requested),'outside'))
     if objects:
         p['surface'] = sorted(objects)[0]
     if re.search('夏季|夏天',text):
@@ -81,24 +108,36 @@ def query(port, params):
     a=data.get('answer') or {}
     links=dict(api=host+path, task=host+'/research-flow.html?'+urlencode(params))
     for key,v in {'chart' if data['status']=='ready' else 'details':data.get('link'),
+                  'alternative':(a.get('alternative') or {}).get('link'),
                   **a.get('links',{})}.items():
         if v and v.startswith('/') and not v.startswith('//'):
             links[key]=host+v
     data['local_links']=links
-    data['interpretation']='单一屋面与相邻热区，按求解步长核对区间均值及同日峰值。未指定内外时先核对外表面。仅描述先后，不判定因果。'
+    data['interpretation']='单一屋面与相邻热区，按实际共同保存频率核对区间均值及同日峰值。未指定内外时先核对外表面。仅描述先后，不判定因果。'
     return data
+
+
+def check_interval(question, params, data):
+    answer = data.get('answer') or {}
+    if data.get('status')=='ready' and params['frequency'] not in ('auto',answer.get('frequency')):
+        raise ValueError('返回记录与指定保存频率不符。')
+    match = re.search(r'每(\d+)分钟',observation_text(question))
+    minutes = answer.get('saved_minutes') or answer.get('target_minutes')
+    if match and minutes and int(match[1])!=minutes:
+        raise ValueError(f'指定每 {match[1]} 分钟，当前核对间隔为 {minutes} 分钟。未替换频率或导出数据。')
 
 
 def chart(a):
     rows=a['series']
     ds=a['days']
+    cadence={'Timestep':'逐步','Hourly':'逐时'}[a['frequency']]
     fmt=lambda v: escape(str(v))
     parts=['<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="700" viewBox="0 0 1120 700" role="img">',
-           '<title>屋面与相邻热区 · 逐步区间均值</title><rect width="1120" height="700" fill="#ffffff"/>',
+           f'<title>屋面与相邻热区 · {cadence}区间均值</title><rect width="1120" height="700" fill="#ffffff"/>',
            '<g font-family="Microsoft YaHei UI, sans-serif" fill="#173a38">']
     def label(x,y,t,size=15,bold=400,anchor='start'):
         parts.append(f'<text x="{x}" y="{y}" text-anchor="{anchor}" font-weight="{bold}" font-size="{size}">{fmt(t)}</text>')
-    label(42,46,'屋面与相邻热区的逐步变化',26,700)
+    label(42,46,f'屋面与相邻热区的{cadence}变化',26,700)
     label(42,79,f"{a['source']['city']}　{a['start']} 至 {a['end']}　每 {a['saved_minutes']} 分钟区间均值　·　圆点为日峰值")
     def x(i):return 104+(i+.5)*965/len(rows)
     for top,d,color in zip((145,397),a['required'],('#246d59','#9a521e')):
@@ -161,14 +200,16 @@ def main():
     for key in ('city','surface','start','end','batch','index','sha'):
         parser.add_argument('--'+key)
     parser.add_argument('--focus',choices=('inside','outside','inward'))
+    parser.add_argument('--frequency',choices=('auto','Timestep','Hourly'),help='未指定时优先取两项都已保存的记录')
     parser.add_argument('--output',type=Path,help='仅有完整答案时写入新的本地文件夹')
     args=parser.parse_args()
     try:
-        params=interpret(args.question, **{k:getattr(args,k) for k in ('city','surface','focus','start','end')})
+        params=interpret(args.question, **{k:getattr(args,k) for k in ('city','surface','focus','start','end','frequency')})
         for k in ('batch','index','sha'):
             if getattr(args,k) is not None:
                 params[k]=getattr(args,k)
         data=query(args.port,params)
+        check_interval(args.question,params,data)
         if args.output:
             data['saved']=export(data,args.output)
         a=data.get('answer',{})

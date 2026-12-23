@@ -131,14 +131,68 @@ def frequencies(dictionary, requests):
     return {freq: len(selected - existing) for freq,existing in groups.items()} if selected else {}
 
 
-def full_block(entries):
+def full_block(entries, *, hourly_probe=False):
+    reasons = set()
     for freq, meter, schedule, stat in entries:
         if freq in ('Hourly','Daily'):
-            label = '逐时' if freq=='Hourly' else '逐日'
-            return f'原批次含{label}输出，全量记录暂不兼容。请选择其他原例。'
-        if meter != 0 or schedule or freq not in ('Monthly','Run Period',samples.vo.FREQ) or stat not in ('Avg','Sum'):
-            return '原例含表计、受作息限制或不支持的输出。请另选兼容的短例。'
-    return ''
+            label = '逐时测点' if hourly_probe else '逐时输出'
+            reasons.add(label if freq=='Hourly' else '逐日输出')
+        elif freq not in ('Monthly','Run Period',samples.vo.FREQ):
+            reasons.add('不支持的频率')
+        if meter != 0:
+            reasons.add('表计')
+        if schedule:
+            reasons.add('受作息限制的输出')
+        if stat not in ('Avg','Sum'):
+            reasons.add('不支持的统计方式')
+    return '含'+'、'.join(sorted(reasons))+'。全量暂不兼容。' if reasons else ''
+
+
+def full_check(model, case, entries):
+    """Explain the selected source only. The frozen executor still decides admission."""
+    vo = samples.vo
+    period, step = case['period'], case['step_minutes']
+    try:
+        require(type(step) is int and step > 0, '无效的原步长。')
+        window = vo.check_window(days(period) * (1440 // step), step, period)
+    except ValueError:
+        window = 'blocked'
+    # The selector and calibration share the list of verified source contracts.
+    geometry = {}
+    for key, name, low, high in (('zones','Zone',1,8), ('surfaces','BuildingSurface:Detailed',0,60),
+                                 ('windows','FenestrationSurface:Detailed',0,60)):
+        count = len(model.get(name, {}))
+        geometry[key] = dict(count=count, limit=high, ok=low <= count <= high)
+    oversize = any(not v['ok'] for v in geometry.values())
+    contract = case.get('output_contract','monthly_period_v1')
+    observations = case.get('wall_observations') or {}
+    hourly = any(r[0]=='Hourly' and r[1]==0 for r in entries)
+    hourly_probe = bool(hourly and observations.get('points') and observations.get('frequency')=='Hourly')
+    output = full_block(entries, hourly_probe=hourly_probe)
+    if any(k.casefold().startswith('output:meter') for k in model) and '表计' not in output:
+        output += '原模型含表计。'
+    if case.get('validation_trace'):
+        output += '原例含额外验收输出，尚未核对这些记录能否完整保留。'
+    elif contract not in vo.SOURCE_CONTRACTS and not output:
+        output += '这个版本尚未核实该档位的原输出能否完整保留。'
+    check = dict(window=window, geometry=geometry, output=output, hourly_probe=hourly_probe,
+                 dictionary=bool(entries))
+    try:
+        vo.scope(model, case)
+    except ValueError as error:
+        # Never replace a failed identity check with a suggestion about duration.
+        if window != 'blocked' and not oversize and not output:
+            check['source_error'] = str(error)
+    issues = []
+    if oversize:
+        issues.append('模型规模不符合全量要求，缩短时段也无效。')
+    if window == 'blocked':
+        issues.append('时段须满足短例限制或完整自然月的 5 分钟要求。')
+    if output:
+        issues.append(output)
+    if check.get('source_error'):
+        issues.append(check['source_error'])
+    return check, ''.join(issues)
 
 
 def detail_readings(db, case):
@@ -185,8 +239,9 @@ def reference(root, record, batch, index):
         result['resources'][contract] = resource(dict(run_bytes=raw.get('output_bytes'),
             elapsed_seconds=raw.get('elapsed_seconds'),peak_gib=raw.get('peak_gib')), 'original')
         result['detail'] = detail_readings(db,case)
-        block = full_block(db.execute('SELECT DISTINCT ReportingFrequency, IsMeter, ScheduleName, Type '
-                                      'FROM ReportDataDictionary'))
+        entries = db.execute('SELECT DISTINCT ReportingFrequency, IsMeter, ScheduleName, Type '
+                             'FROM ReportDataDictionary').fetchall()
+        result['full_check'], block = full_check(model, dict(case,output_contract=contract), entries)
         if contract=='monthly_period_v1':
             try:
                 requests = main_requests(root,plan,case,model)
@@ -214,11 +269,11 @@ def reference(root, record, batch, index):
                     result['related_timings'] = pair
     except (ValueError,KeyError,TypeError,OSError):
         result['envelope_note'] = '缺少可核对的整栋记录样本。'
-    try:
-        require(not block,block)
-        samples.vo.scope(model,dict(case,output_contract=contract))
-    except ValueError as error:
-        result['blocked'] = str(error)
+    if block:
+        result['blocked'] = block
+        return result
+    if not result['full_check']['dictionary']:
+        result['note'] = '原输出字典为空，请核对原件。'
         return result
     try:
         path = samples._path(root,ref)
@@ -227,7 +282,11 @@ def reference(root, record, batch, index):
         full = samples.prepare(root,ref,model,case,plan,raw)
         item = read_json(path)
         require(item['checksum']==full['variable_profile']['calibration'],'校准记录已变化。')
-        result['full'] = full['estimate']['total_readings']
+        estimate = full['estimate']
+        result['full'] = estimate.get('distinct_readings',estimate['total_readings'])
+        if 'distinct_series' in estimate:
+            result['full_raw'] = estimate['total_readings']
+            result['full_merged'] = estimate['total_series'] - estimate['distinct_series']
         result['resources']['variables'] = resource(full['cost'],
             'measured' if full['cost'].get('exact_trial') else 'sample')
         result['retention'] = variable_retention.describe(root,ref,item)

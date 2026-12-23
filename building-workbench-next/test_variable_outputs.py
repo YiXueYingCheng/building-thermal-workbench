@@ -143,6 +143,87 @@ class ProofTests(unittest.TestCase):
     def read(self):
         return vo.inspect_sql(self.db,1,self.c,original=self.old,expected=self.expected)
 
+    def test_main_months_are_checked_both_ways_after_append(self):
+        self.c['output_contract']='timeseries_timestep_v1'
+        model = {'Output:Variable': {
+            f:dict(variable_name='A', key_value='Z', reporting_frequency=f)
+            for f in ('Monthly','Timestep')}}
+        self.db.execute('UPDATE ReportData SET Value=0 WHERE ReportDataDictionaryIndex IN (2,3)')
+        self.db.execute('DELETE FROM ReportData WHERE ReportDataDictionaryIndex IN (4,5)')
+        self.db.execute('DELETE FROM ReportDataDictionary WHERE ReportDataDictionaryIndex IN (4,5)')
+        baseline = vo.inspect_sql(self.db,1,self.c,model=model)
+        self.assertEqual(baseline['time_detail']['series_count'],1)
+        self.db.execute("INSERT INTO ReportDataDictionary VALUES(4,0,'W','B','W','Avg','Zone Timestep',NULL,'Zone')")
+        self.db.executemany('INSERT INTO ReportData VALUES(4,?,?)',[(j,j) for j in range(1,49)])
+        result=vo.inspect_sql(self.db,1,self.c,model=model,original=baseline['original'])
+        self.assertEqual(result['series'],2)
+        self.assertEqual(result['time_detail'],baseline['time_detail'])
+        self.db.execute('UPDATE ReportData SET Value=CASE WHEN TimeIndex=49 THEN 1 ELSE -1 END WHERE ReportDataDictionaryIndex=2')
+        self.db.execute('DELETE FROM ReportData WHERE ReportDataDictionaryIndex=4')
+        self.db.execute('DELETE FROM ReportDataDictionary WHERE ReportDataDictionaryIndex=4')
+        with self.assertRaisesRegex(ValueError,'月度汇总不一致'):
+            vo.inspect_sql(self.db,1,self.c,model=model)
+
+    def test_wildcard_check_honours_the_original_summary_before_trial(self):
+        self.c['output_contract']='timeseries_timestep_v1'
+        self.db.execute('DELETE FROM ReportData WHERE ReportDataDictionaryIndex IN (4,5)')
+        self.db.execute('DELETE FROM ReportDataDictionary WHERE ReportDataDictionaryIndex IN (4,5)')
+        self.db.execute('UPDATE ReportData SET Value=0 WHERE ReportDataDictionaryIndex IN (2,3)')
+        model={'Output:Variable':{f:dict(variable_name='A',key_value='*',reporting_frequency=f)
+                                  for f in ('Monthly','Timestep')}}
+        receipt=vs.inspect_original(self.db,1,self.c,model,{})['time_detail']
+        self.assertEqual(receipt['series_count'],1)
+        vs.inspect_original(self.db,1,self.c,model,dict(time_detail=receipt))
+        for wrong in (dict(series_count=2),dict(points_per_series=49),dict(frequency='Hourly')):
+            with self.assertRaisesRegex(ValueError,'原批次登记不符'):
+                vs.inspect_original(self.db,1,self.c,model,dict(time_detail=wrong))
+
+    def test_missing_wall_not_hidden_by_another_object_or_by_total_counts(self):
+        self.c['output_contract']='timeseries_timestep_v1'
+        self.db.executescript("""
+            DELETE FROM ReportData WHERE ReportDataDictionaryIndex IN (4,5);
+            DELETE FROM ReportDataDictionary WHERE ReportDataDictionaryIndex IN (4,5);
+            INSERT INTO ReportDataDictionary VALUES(6,0,'S2','A','C','Avg','Monthly',NULL,'Zone');
+            INSERT INTO ReportDataDictionary VALUES(7,0,'S2','A','C','Avg','Run Period',NULL,'Zone');
+            INSERT INTO ReportData VALUES(6,49,0),(6,50,0),(7,51,0);
+        """)
+        with self.assertRaisesRegex(ValueError,'对象或指标不齐'):
+            vo.inspect_sql(self.db,1,self.c)
+        self.db.execute('DELETE FROM ReportData WHERE ReportDataDictionaryIndex IN (6,7)')
+        self.db.execute('DELETE FROM ReportDataDictionary WHERE ReportDataDictionaryIndex IN (6,7)')
+        model={'Output:Variable':{f:dict(variable_name='A',key_value='S2',reporting_frequency=f)
+                                 for f in ('Monthly','Timestep')}}
+        with self.assertRaisesRegex(ValueError,'逐步对象或指标缺失'):
+            vo.inspect_sql(self.db,1,self.c,model=model)
+
+    def test_only_identical_new_series_have_one_query_entry(self):
+        self.c['output_contract']='timeseries_timestep_v1'
+        self.assertNotIn('identical_series', self.read())
+        self.db.execute('UPDATE ReportData SET Value=Value-1 WHERE ReportDataDictionaryIndex=5')
+        full=self.read()
+        self.assertEqual(full['distinct_series'],2)
+        self.assertEqual(full['distinct_readings'],96)
+        self.assertEqual(full['readings'],144)
+        view=vo.distinct_series(full['series_index'], full)
+        self.assertEqual([x['sql_id'] for x in view],[1,4])
+        self.assertEqual(view[1]['source_sql_ids'],[4,5])
+        self.assertEqual(len(full['series_index']),3)
+        self.db.execute('UPDATE ReportData SET Value=Value+0.001 WHERE ReportDataDictionaryIndex=5 AND TimeIndex=48')
+        self.assertNotIn('identical_series', self.read())
+        self.db.execute('UPDATE ReportData SET Value=Value-0.001 WHERE ReportDataDictionaryIndex=5 AND TimeIndex=48')
+        self.db.execute("ALTER TABLE ReportDataDictionary ADD COLUMN IndexGroup TEXT DEFAULT 'Group1'")
+        self.db.execute("UPDATE ReportDataDictionary SET IndexGroup='Group2' WHERE ReportDataDictionaryIndex=5")
+        self.assertNotIn('identical_series', self.read())
+        with self.assertRaises(ValueError):
+            vo.distinct_series(full['series_index'],dict(identical_series=[dict(ids=[1,4],sha256='a'*64)]))
+
+    def test_timestep_originals_never_coalesced(self):
+        self.c['output_contract']='timeseries_timestep_v1'
+        self.db.execute("INSERT INTO ReportDataDictionary VALUES(6,0,'Z','A','C','Avg','Zone Timestep',NULL,'Zone')")
+        self.db.execute('INSERT INTO ReportData SELECT 6,TimeIndex,Value FROM ReportData WHERE ReportDataDictionaryIndex=1')
+        with self.assertRaisesRegex(ValueError,'原逐步输出缺失或同名'):
+            vo.inspect_sql(self.db,1,self.c,original=self.old)
+
     def test_new_database_ids_and_duplicates(self):
         for table in ('ReportDataDictionary','ReportData'):
             self.db.execute('UPDATE '+table+' SET ReportDataDictionaryIndex=ReportDataDictionaryIndex+15')
@@ -250,11 +331,11 @@ class GateTests(unittest.TestCase):
             with self.assertRaises(ValueError):vo.allowance(dict(TELEMETRY,**bad))
 
     def test_inflight_storage(self):
-        ordinary=dict(target_extra_bytes=.2*2**30,workspace_extra_bytes=.04*2**30,destination={'volume':'x'})
+        ordinary={'volume':'x'}
         with patch.object(vo.output_storage,'capacity',return_value=dict(fits=False)) as cap, \
              patch.object(vo.output_storage,'identity',return_value='x'),patch.object(vo.output_storage,'volume'):
-            data=vo.dispatch_disk(ROOT,ordinary,profile(),[dict(job=dict(case=dict(variable_profile=profile())),
-                                  folder=ROOT)],dict(disk_reserve_gib=5))
+            data=vo.output_storage.start_capacity(ROOT,ordinary,dict(disk_reserve_gib=5),
+                [dict(job=dict(case=dict(variable_profile=profile())),folder=ROOT)],allowance=vo.profile_allowance(profile()))
             self.assertTrue(data['reason'])
             self.assertGreaterEqual(cap.call_args.args[1],320*2**20)
             self.assertGreaterEqual(cap.call_args.args[2],160*2**20)

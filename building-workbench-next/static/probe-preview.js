@@ -57,11 +57,11 @@ const showProbePreview=(()=>{
  function showVariableTotal(result){
   const e=result.derivation.estimate;
   const box=find('.pp-all');
-  box.querySelector('div').innerHTML='+'+esc(count(e.added_readings))+' <span>个读数</span>';
-  box.querySelector('small').textContent='新增 '+count(e.added_series)+' 条序列';
+  box.querySelector('div').innerHTML='+'+esc(count(e.distinct_added_readings??e.added_readings))+' <span>个读数</span>';
+  box.querySelector('small').textContent='新增 '+count(e.distinct_added_series??e.added_series)+' 条序列';
   let total=box.querySelector('.pp-full-total');
   if(!total){total=document.createElement('small');total.className='pp-full-total';box.append(total);}
-  total.textContent='预计共 '+count(e.total_readings)+' 个逐步读数';
+  total.textContent='预计共 '+count(e.distinct_readings??e.total_readings)+' 个逐步读数';
  }
  function markTier(s){
   const tier=s.tier||'selected';
@@ -259,13 +259,13 @@ function calibrationPanel(a,v){
    <p data-pp-bounds>${scopeText(e)}</p>
     ${times?`<dl class="pp-timings">${parts.map((label,i)=>`<div><dt>${label}</dt><dd>${seconds[i]<.01?'不足 0.01':seconds[i].toFixed(2)} 秒</dd></div>`).join('')}</dl>`:''}
     <p>沿用原模型、气象、作息与求解步长。核对原始文件、数据库结构、每个变量的时刻和读数，再复核测点、月度与全期汇总。</p>
-    <p>同名变量按各自编号分开核对。进度中的读数包括逐步记录和汇总，不含预热。</p>
+    <p>逐个核对原始编号。原库读数含逐步记录和汇总，不含预热。</p>
     <p>原批次 <code>${esc(a.data.batch)}</code> · 算例 ${a.data.index+1}</p>
    </details>`;
  }
  function scopeText(e){
   if(!e?.total_series||!Number.isFinite(e.all_rows))return '';
-  return count(e.total_series)+' 条逐步序列，每条 '+count(e.points_per_series)+' 个时刻。另核对 '+count(e.all_rows-e.total_readings)+' 条月度与全期汇总。';
+  return '原库 '+count(e.total_series)+' 条逐步序列，每条 '+count(e.points_per_series)+' 个时刻。另核对 '+count(e.all_rows-e.total_readings)+' 条月度与全期汇总。';
  }
  function verifyHtml(a,entry){
   const keep=entry.audit?.kind==='keep';
@@ -314,7 +314,8 @@ function calibrationPanel(a,v){
     <div class="pp-eyebrow"><span>已登记 · 无需重算</span><span>全量批次 ${esc(t.batch.slice(-8))}</span></div>
     <b>${finished?(audit.kind==='keep'?'核验通过，已登记结果':'核验通过，原件与登记一致'):'全量结果可直接查看'}</b>
     ${finished?`<p class="pp-complete" role="status">本次核对 ${count(audit.checked)} 条（含汇总） · 用时 ${duration(audit.elapsed_seconds)} · ${esc(audit.finished.slice(11,19))} 完成</p>`:''}
-    <dl class="pp-summary">${[['逐步序列',e.total_series],['每条读数',e.points_per_series],['逐步读数合计',e.total_readings]].map(([text,n])=>`<div><dt>${text}</dt><dd>${count(n)}</dd></div>`).join('')}</dl>
+    <dl class="pp-summary">${[['逐步序列',e.distinct_series??e.total_series],['每条读数',e.points_per_series],['逐步读数合计',e.distinct_readings??e.total_readings]].map(([text,n])=>`<div><dt>${text}</dt><dd>${count(n)}</dd></div>`).join('')}</dl>
+    ${e.distinct_series?`<p>原库 ${count(e.total_series)} 条，合并 ${count(e.total_series-e.distinct_series)} 条逐值相同的记录。可按任一原编号查询。</p>`:''}
     ${storageReceipt(t.sql_storage)}
     <div class="pp-actions"><a class="pp-link" data-pp-saved href="${esc(link)}">查看已登记结果 ↗</a>
      <button data-pp-recheck>${finished?'再次核验原件':'只读核验原件'}</button></div>
@@ -324,7 +325,7 @@ function calibrationPanel(a,v){
   }
   const size=(t.bytes/1048576).toFixed(2)+' MiB';
   const badge=`<b>试跑结果已暂存 · 无需重算</b>
-   <p>${count(e.total_series)} 条序列 × ${count(e.points_per_series)} 步，共 ${count(e.total_readings)} 个逐步读数。暂存文件 ${size}。</p>`;
+   <p>原库 ${count(e.total_series)} 条序列 × ${count(e.points_per_series)} 步，共 ${count(e.total_readings)} 个逐步读数。暂存文件 ${size}。</p>`;
   if(choice){
    const keep=choice==='keep';
    return meta+badge+`<div class="variable-budget"><strong>${keep?'确认保留并登记这份结果？':'只保留校准样本？'}</strong>
@@ -559,8 +560,8 @@ function calibrationPanel(a,v){
     ${p.existing_batch?`<a class="pp-link" href="/?panel=case&amp;batch=${esc(p.existing_batch.id)}&amp;index=0">查看批次进度 ↗</a>`:
     '<button class="primary" data-pp-budget>查看预算与提交确认</button>'}${notes}`;
    else if(r.preflight&&!r.preflight.allowed)panel.innerHTML=help+limits+'<button data-pp-plan="variables">重新核对资源</button>';
-   else panel.innerHTML=help+limits+`<b>新增实算 1 项 · ${count(e.added_series)} 条新序列</b>
-    <p>沿用原方案、气象、作息和步长，完整重算 ${esc(monthPeriodText(a.data.period))}，补充 ${count(e.added_readings)} 个逐步读数。原方案和结果均保留。</p>
+   else panel.innerHTML=help+limits+`<b>新增实算 1 项 · ${count(e.distinct_added_series??e.added_series)} 条新序列</b>
+    <p>沿用原方案、气象、作息和步长，完整重算 ${esc(monthPeriodText(a.data.period))}，补充 ${count(e.distinct_added_readings??e.added_readings)} 个逐步读数。原方案和结果均保留。</p>
     ${limits?'':probeCostLine(r.cost)}
     <p>另存为「${esc(r.draft_name)}」v1。下一步只准备预算，提交还需单独确认。</p>
     <button data-pp-prepare class="primary">另存方案并准备预算</button>${notes}`;
@@ -745,7 +746,7 @@ function probeTarget(reuse,a,tier){
 }
 function probeBudgetOrigin(d){
  const args=new URLSearchParams({panel:'case',section:'result',batch:d.source.batch,index:d.source.index});
- return `<div class="pp-origin"><b>${probeTierName(d.tier)} · 新增 ${d.estimate.added_readings.toLocaleString('zh-CN')} 个读数</b>
+ return `<div class="pp-origin"><b>${probeTierName(d.tier)} · 新增 ${(d.estimate.distinct_added_readings??d.estimate.added_readings).toLocaleString('zh-CN')} 个可查读数</b>
  <div>${esc(d.record_name)} v${d.revision} · 原批次 ${esc(d.source.batch.slice(-8))} · 沿用气象、作息和原时段
  <a href="/?${esc(String(args))}" target="_blank" rel="noopener">核对原结果 ↗</a></div></div>`;
 }
@@ -758,16 +759,19 @@ function variableBudget(cost,gate,e){
  const mb=n=>Number.isFinite(n)?(n/1048576).toFixed(2)+' MiB':'未知';
  const gib=n=>Number.isFinite(n)?n.toFixed(2)+' GiB':'未知';
  const num=n=>Number.isFinite(n)?n.toLocaleString('zh-CN'):'未知';
+ const series=e.distinct_series??e.total_series,added=e.distinct_added_series??e.added_series;
+ const merged=e.total_series-series;
  return `<div class="variable-budget">
-  <b>预计共 ${num(e.total_readings)} 个逐步读数</b>
-  <p>原有 ${num(e.total_series-e.added_series)} 条，新增 ${num(e.added_series)} 条，共 ${num(e.total_series)} 条 × ${num(e.points_per_series)} 步。原月度与全期汇总另保留。</p>
-  ${e.excluded?.length?`<p>原字典 ${num(e.dictionary_names)} 个名称，排除 ${num(e.excluded.length)} 项。\n${esc(e.excluded_reason)}同名序列按编号分列。</p>`:''}
+  <b>预计可查 ${num(e.distinct_readings??e.total_readings)} 个逐步读数</b>
+  <p>原有 ${num(series-added)} 条，新增 ${num(added)} 条，共 ${num(series)} 条 × ${num(e.points_per_series)} 步。月度与全期汇总另保留。</p>
+  ${merged>0?`<p>原库按 ${num(e.total_series)} 条序列、${num(e.total_readings)} 个逐步读数估算空间。同一对象、指标和时段下逐值相同的 ${num(merged)} 条重复记录，查询、作图和导出只计一次。原编号均保留。</p>`:''}
+  ${e.excluded?.length?`<p>原字典 ${num(e.dictionary_names)} 个名称，排除 ${num(e.excluded.length)} 项。${esc(e.excluded_reason)}</p>`:''}
   <p>同条件参考样本${e.excluded?.length&&!cost?.exact_trial?'（排除前）':''}　结果库 ${mb(cost?.sql_bytes)} · 运行目录 ${mb(cost?.run_bytes)} · 引擎 ${Number.isFinite(cost?.elapsed_seconds)?cost.elapsed_seconds.toFixed(2)+' 秒':'未知'}<br>
   峰值驻留 ${gib(cost?.observed_peak_gib)} · 峰值提交 ${gib(cost?.observed_peak_commit_gib)}。实测值不含排队，实际用量可能变化。</p>
   <small>${esc(cost?.note||'资源数值仅供参考。')}</small>
   ${gate?.month_limits?`<p>整月运行保护 · 引擎最多 ${num(gate.month_limits.seconds)} 秒，进程内存 ${gib(gate.month_limits.memory_gib)}，运行目录 ${gib(gate.month_limits.target_bytes/1073741824)}。超限或跌破预留时停止本次运行。核验时间另计。</p>`:''}
   ${gate?`<p>本次预检含预留　${gate.capacity?.same_volume?'结果和工作区同盘共需 '+mb(gate.required_disk_bytes):'结果盘需 '+mb(gate.required_disk_bytes)+'，工作区需 '+mb(gate.required_workspace_bytes)}。可用及可提交内存均需 ${gib(gate.required_memory_gib)}，当前分别为 ${gib(gate.available_gib)} 和 ${gib(gate.commit_available_gib)}。</p>
-  ${gate.allowed?'<p>资源预检通过。提交和启动时还会复核。</p>':'<p class="warning" role="alert">'+esc(gate.reason||'资源依据不足，请重新核对。')+'</p>'}`:''}
+  ${gate.allowed?'<p>单项资源预检通过。提交时会复核，启动还取决于在算任务、共享名额和实时余量。</p>':'<p class="warning" role="alert">'+esc(gate.reason||'资源依据不足，请重新核对。')+'</p>'}`:''}
  </div>`;
 }
 function probeCostLine(cost){

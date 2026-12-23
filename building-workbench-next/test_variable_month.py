@@ -171,11 +171,11 @@ class Resources(TestCase):
             self.assertFalse(check()['allowed'])
 
     def test_disk_allowance_covers_a_second_identical_job(self):
-        data=dict(target_extra_bytes=.2*GIB,workspace_extra_bytes=.04*GIB,destination={'volume':'local'})
+        data={'volume':'local'}
         active=[dict(job=dict(case=dict(variable_profile=profile())),folder=ROOT)]
         with patch.object(vo.output_storage,'capacity',return_value={'fits':False}) as cap, \
              patch.object(vo.output_storage,'volume'),patch.object(vo.output_storage,'identity',return_value='local'):
-            actual=vo.dispatch_disk(ROOT,data,profile(),active,POLICY)
+            actual=vo.output_storage.start_capacity(ROOT,data,POLICY,active,allowance=vo.profile_allowance(profile()))
             self.assertTrue(actual['reason'])
             self.assertGreaterEqual(cap.call_args.args[1],6*GIB)
             self.assertGreaterEqual(cap.call_args.args[2],160*vo.MIB)

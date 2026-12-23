@@ -1,0 +1,27 @@
+/* Scope of the selected original. Keep the other tiers and their cost grid independent. */
+.recording-panel .rec-evidence{margin:12px 0 8px}
+.recording-panel .rec-evidence label{max-width:100%;display:flex;align-items:center;gap:8px;white-space:nowrap}
+.recording-panel .rec-evidence select{min-height:36px;padding:5px 8px;overflow:hidden;text-overflow:ellipsis}
+.rec-checks{margin:10px 0 16px;border:1px solid #cfded6;border-radius:10px;overflow-wrap:anywhere;background:#fff}
+.rec-check-head{display:flex;align-items:baseline;gap:4px 14px;flex-wrap:wrap;background:#edf5f0;border-radius:10px 10px 0 0;padding:10px 14px}
+.rec-check-head span{color:#405d51;font-size:.92rem;line-height:1.5}
+.rec-cards:has(.rec-locked [data-record-tier="full"])~.rec-checks .rec-check-head{background:#fff3df;color:#763f11}
+.rec-check-list{padding:12px 14px;display:grid;grid-template-columns:1.1fr 1.25fr 1fr 1fr;gap:12px}
+.rec-check-list>div{min-width:0;border-left:1px solid #dbe5df;padding-left:12px;font-size:.96rem}
+.rec-check-list>div:first-child{border-left:none;padding-left:0}
+.rec-check-list p{padding-top:4px}
+.rec-measure{display:flex;align-items:baseline;gap:.6em;white-space:nowrap}
+.rec-measure b{min-width:4.1em;text-align:right}
+.rec-measure:first-child b,.rec-measure:last-child b{margin-left:1em}
+.rec-measure.rec-exceeded{color:#934311}
+@media(max-width:1000px){
+ .rec-check-list{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .rec-check-list>div:nth-child(odd){border:0;padding:0}
+}
+@media(max-width:640px){
+ .rec-check-head{padding:9px 11px}
+ .rec-check-list{grid-template-columns:minmax(0,1fr);padding:10px 11px;gap:9px}
+ .rec-check-list>div{display:grid;grid-template-columns:3.4em minmax(0,1fr);border:none;padding:0;align-items:baseline}
+ .rec-check-list p{padding:0}
+ .rec-measure{gap:.4em}
+}
