@@ -7,8 +7,12 @@ function probeLayers(wall){
  const def=materials.definitions.find(d=>d.id===app.material_id);
  return {app,layers:def.layers.map((layer,i)=>({index:i+1,row:stackSource(layer)}))};
 }
+function probeExecutionDraft(){
+ const m=typeof inputFlowWindow!=='undefined'?inputFlowWindow?.model:null;
+ return m&&typeof ThermalFlow!=='undefined'?ThermalFlow.probeExecution(m):S.record.execution;
+}
 function probeSettings(){
- const ex=S.record.execution;
+ const ex=probeExecutionDraft();
  return {config:ex.wall_observations||{frequency:'Hourly',points:[]},layers:ex.stack_response||[]};
 }
 function configuredWalls(){
@@ -25,7 +29,7 @@ function probeSurfacePicker(ui){
  const kinds=[...(exterior.length?[['Wall','外墙']]:[]),...(roofs.length?[['Roof','屋面']]:[])];
  return '<label>构件 <select data-probe-kind>'+options(kinds,roof?'Roof':'Wall')+'</select></label>'+
    '<label>'+(roof?'屋面':'外墙')+'与相邻热区 <select data-wall-target>'+options(items.map(w=>[w.id,w.id+' · '+w.zone]),ui.wall)+'</select></label>'+
-   (!roof&&g.floors?.length?'<button data-wall-map>从平面图选墙</button>':'');
+   (g.floors?.length?'<button type="button" data-wall-map>'+(roof?'从平面图选屋面':'从平面图选墙')+'</button>':'');
 }
 function wallProbeRows(ui){
  const {config,layers}=probeSettings();
@@ -44,6 +48,11 @@ function wallProbeRows(ui){
      '<div class="probe-metrics">'+[...fields,...titles].map(name=>'<span>'+esc(name)+'</span>').join('')+'</div>'+
      (readonly()?'':'<button type="button" data-wall-remove="'+esc(w)+'" aria-label="移除 '+esc(w)+' 的测点">移除</button>')+'</li>';
  }).join('');
+}
+function fixedTools(ui){
+ if(readonly()||!ui.wall)return '';
+ return '<div class="tp-fixed-tools"><b>'+esc(ui.wall)+' · 固定测点</b><span><button type="button" data-probe-fields="all">全选这 4 项</button>'+
+  '<button type="button" data-probe-fields="none">清空这 4 项</button></span></div>';
 }
 function wallCrossSection(ui){
  const {config,layers:selected}=probeSettings(),wall=ui.wall,entry=probeSurfaces(ui.geometry).find(w=>w.id===wall);
@@ -84,10 +93,14 @@ function wallEditor(m){
  const building=S.record.factors.building.id;
  if(m.wallEditor?.building!==building)m.wallEditor={building,open:false,wall:null};
  const ui=m.wallEditor,walls=configuredWalls(),g=ui.geometry;
+ if(g&&!probeSurfaces(g).some(w=>w.id===ui.wall)){
+   const available=probeSurfaces(g);
+   ui.wall=available.find(w=>walls.includes(w.id))?.id||available[0]?.id;
+ }
  const changedBuilding=building!==S.saved.factors.building.id;
  const rows=wallProbeRows(ui);
  return '<details class="well" data-wall-editor'+(ui.open?' open':'')+'><summary>外墙、屋面与材料层测点'+(walls.length?' · '+walls.length+' 个表面':'')+'</summary>'+
-   (changedBuilding?'<p>请先保存已选建筑，再读取它的表面。</p>':g?'<div class="spectral-controls">'+probeSurfacePicker(ui)+'</div>'+wallCrossSection(ui)+probeTiming(ui):
+   (changedBuilding?'<p>请先保存已选建筑，再读取它的表面。</p>':g?'<div class="spectral-controls">'+probeSurfacePicker(ui)+'</div>'+fixedTools(ui)+wallCrossSection(ui)+probeTiming(ui):
    '<p>'+esc(ui.error||'正在读取外墙、屋面与热区…')+'</p>'+(ui.error?'<button data-wall-load>重新读取</button>':''))+
    (rows?'<section class="probe-selection" aria-label="已选测点"><h4>已选测点 <span>'+walls.length+' 个表面</span></h4>'+
      '<ul class="probe-configured">'+rows+'</ul></section>':'')+
@@ -100,13 +113,8 @@ async function loadProbeGeometry(m){
  const selected=configuredWalls();
  ui.loading=true;ui.error='';
  try{
-   let g=await api('/api/building-geometry/'+encodeURIComponent(m.id)+'?revision='+encodeURIComponent(m.revision));
-   if(!g.supported||g.unplotted_walls?.length){
-     const targets=await api('/api/material-library/targets',{id:m.id,revision:m.revision,changes:{}});
-     const listed=new Set((g.walls||[]).map(w=>w.id));
-     const additional=targets.filter(t=>t.type==='Wall'&&!listed.has(t.id)).map(t=>({...t,exterior:true}));
-     g={...g,walls:[...(g.walls||[]),...additional],roofs:g.roofs||targets.filter(t=>t.type==='Roof'),floors:g.floors||[]};
-   }
+   const g=await ThermalMap.read(m);
+   if(m.wallEditor!==ui)return;
    ui.geometry=g;
    const available=probeSurfaces(g);
    if(!available.some(w=>w.id===ui.wall)){
@@ -135,7 +143,7 @@ function focusChartProbe(dialog,ui){
 }
 function updateProbe(m,field,value,checked){
  if(readonly())return;
- const ui=m.wallEditor,{config,layers}=probeSettings(),wall=ui.wall,ex={...S.record.execution};
+ const ui=m.wallEditor,{config,layers}=probeSettings(),wall=ui.wall,ex={...probeExecutionDraft()};
  if(config.points.length&&config.building_id!==ui.building&&field!=='remove')throw Error('请先移除上一栋建筑的测点。');
  if(field==='frequency'){
    ui.frequency=value;
@@ -145,9 +153,10 @@ function updateProbe(m,field,value,checked){
    if(!row||row.content.model==='optical_surface_v1')throw Error('请重新核对所选材料层。');
    const keep=layers.filter(p=>p.wall!==wall||p.layer!==value);
    ex.stack_response=checked?[...keep,{wall,layer:value,sha256:row.sha256}]:keep;
- }else if(field==='wall'){
+ }else if(field==='wall'||field==='fields'){
    const existing=config.points.find(p=>p.wall===wall),fields=new Set(existing?.fields||[]);
-   if(checked)fields.add(value);else fields.delete(value);
+   if(field==='fields'){fields.clear();if(value==='all')Object.keys(wallMetrics).forEach(f=>fields.add(f));}
+   else if(checked)fields.add(value);else fields.delete(value);
    const points=config.points.filter(p=>p.wall!==wall);
    if(fields.size)points.push({wall,zone:probeSurfaces(ui.geometry).find(w=>w.id===wall).zone,fields:[...fields]});
    ex.wall_observations={building_id:ui.building,frequency:config.points.length?config.frequency:ui.frequency||config.frequency,points};
@@ -161,7 +170,7 @@ function updateProbe(m,field,value,checked){
    active?.hasAttribute('data-probe-layer')?'[data-probe-layer="'+active.dataset.probeLayer+'"]':
    active?.hasAttribute('data-rec-probe-rate')?'[data-rec-probe-rate]':
    active?.matches('[data-wall-frequency],[data-probe-align]')?'[data-wall-frequency]':'';
- if(JSON.stringify(ex)!==JSON.stringify(S.record.execution))setPath('execution',ex);
+ if(JSON.stringify(ex)!==JSON.stringify(probeExecutionDraft())&&!ThermalFlow.editProbes(m,ex))setPath('execution',ex);
  ui.message='';renderInputFlow();
  const refreshed=inputFlowDialog().querySelector('.input-flow-body');
  if(refreshed){refreshed.scrollTop=scroll;if(focus)refreshed.querySelector(focus)?.focus({preventScroll:true});}
@@ -182,7 +191,7 @@ document.addEventListener('change',e=>{
  }catch(error){ui.message=error.message;renderInputFlow();}
 },true);
 document.addEventListener('click',e=>{
- const b=e.target.closest('[data-chart-probe],[data-open-wall-probes],[data-wall-load],[data-wall-map],[data-wall-remove],[data-probe-view],[data-probe-align],[data-probe-transfer]');
+ const b=e.target.closest('[data-chart-probe],[data-open-wall-probes],[data-wall-load],[data-wall-map],[data-wall-remove],[data-probe-view],[data-probe-align],[data-probe-transfer],[data-probe-fields]');
  if(!b||b.disabled)return;
  e.preventDefault();e.stopImmediatePropagation();
  if(b.hasAttribute('data-open-wall-probes')){
@@ -199,10 +208,15 @@ document.addEventListener('click',e=>{
  }
  if(b.hasAttribute('data-wall-load'))void loadProbeGeometry(m);
  if(b.hasAttribute('data-probe-view')){ui.wall=b.dataset.probeView;ui.message='';renderInputFlow();}
- if(b.hasAttribute('data-wall-map'))openResponseFloor({key:m.key,read:async()=>ui.geometry,walls:ui.geometry.walls.filter(w=>w.exterior).map(w=>w.id),current:ui.wall,select:wall=>{
-   if(inputFlowWindow?.model===m){ui.wall=wall;ui.message='';renderInputFlow();}
- }});
+ if(b.hasAttribute('data-wall-map')){
+   const kind=ui.geometry.roofs?.some(row=>row.id===ui.wall)?'roof':'wall';
+   ThermalMap.open(m,{scope:'point',kind,trigger:b,chosen:[ui.wall],onApply:([wall])=>{
+      if(inputFlowWindow?.model===m&&m.wallEditor===ui&&wall){ui.wall=wall;ui.message='';ui.jumpTarget='wall';renderInputFlow();}
+   }});
+   return;
+ }
  try{
+   if(b.hasAttribute('data-probe-fields'))updateProbe(m,'fields',b.dataset.probeFields);
    if(b.hasAttribute('data-wall-remove'))updateProbe(m,'remove',b.dataset.wallRemove);
    if(b.hasAttribute('data-probe-align'))updateProbe(m,'frequency','Timestep');
    if(b.hasAttribute('data-probe-transfer'))openProbeTransfer(m);

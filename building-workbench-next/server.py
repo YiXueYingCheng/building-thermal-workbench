@@ -103,6 +103,21 @@ def summary(record):
 API_VERSION = 1
 
 
+def ordinary_material_preview(record, catalog, action, state_id):
+    """Validate dual controls, adapting only the legacy geometry preview."""
+    from foundation import digest
+    from g58_planning import base_record, compatible
+    from ordinary_materials import preview
+    compatible(record, catalog)
+    geometry = base_record(record)
+    result = preview(geometry, catalog, action, state_id)
+    if geometry is not record:
+        # Keep the original thermal settings in both the record and preview identities.
+        result['record_sha256'] = digest(record)
+        result['preview_sha256'] = digest({k:v for k,v in result.items() if k not in ('preview_sha256', 'checked_at')})
+    return result
+
+
 def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None,allow_retention=None):
     root=Path(root).resolve()
     recovery_copy=(root/'.recovery-copy.json').exists()
@@ -247,6 +262,13 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
             if not self.safe_host():return self.error(403,'访问主机不受支持。','host_not_allowed')
             url=urlparse(self.path);route=unquote(url.path);query=parse_qs(url.query)
             try:
+                if route in ('/thermal-flow.js','/thermal-map.js','/thermal-map.css','/thermal-outputs.js','/thermal-outputs.css','/thermal-view.js','/thermal-flow.css','/thermal-view.css','/thermal-library.js','/thermal-library.css','/thermal-ledger.js',
+                             '/room-state.css','/room-state.js',
+                             '/result-location.css','/result-location.js','/saved-field.css','/saved-field.js',
+                             '/saved-difference.css','/saved-difference.js',
+                             '/saved-study.css','/saved-study.js','/saved-plot.js','/saved-map.js','/saved-compare.js'):
+                    kind='text/javascript' if route.endswith('.js') else 'text/css'
+                    return self.send(200,(root/'static'/route[1:]).read_bytes(),kind+'; charset=utf-8')
                 if route in ('/bulk-result-review.js','/output-resolution.js','/result-series.js','/drawing-wall-scope.js','/recent-views.js','/wall-input-view.js'):
                     return self.send(200,(root/'static'/route[1:]).read_bytes(),'text/javascript; charset=utf-8')
                 match=re.fullmatch(r'/api/bulk-result-reviews/(bulk_[a-f0-9]{32})',route)
@@ -284,7 +306,7 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
                     from research_questions import handle
                     return self.send(200, handle(root, parse_qs(url.query,keep_blank_values=True)))
                 if route in ('/research-questions.html','/research-questions.js','/research-questions.css',
-                             '/research-flow.html','/research-flow.js','/research-flow.css',
+                             '/research-flow.html','/research-flow.js','/research-flow.css','/roof-query.js',
                              '/result-purpose.js','/result-purpose.css'):
                     mime={'.html':'text/html','.js':'application/javascript','.css':'text/css'}[Path(route).suffix]
                     return self.send(200,(root/'static'/route[1:]).read_bytes(),mime+'; charset=utf-8')
@@ -327,7 +349,7 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
                 if route=='/api/result-timeline/series':
                     return self.send(200,result_timeline.series(root,query.get('batch',[''])[0],int(query.get('index',['-1'])[0]),int(query.get('variable',['0'])[0]),query.get('start',[''])[0],query.get('end',[''])[0]))
                 if route=='/summary-retention.js':return self.send(200,(root/'static/summary-retention.js').read_bytes(),'text/javascript; charset=utf-8')
-                if route in ('/roof-peaks.js','/probe-preview.js','/probe-preview.css','/result-explorer.js','/result-explorer.css','/result-timeline.js','/site-load-chart.js','/result-timeline.css','/stack-response.js','/stack-response.css','/spectral-response.js','/spectral-response.css','/response-tools.js','/wall-observations.js','/wall-switches.js','/probe-transfer.js'):
+                if route in ('/observation-inventory.js','/roof-peaks.js','/probe-preview.js','/probe-preview.css','/result-explorer.js','/result-explorer.css','/result-timeline.js','/site-load-chart.js','/result-timeline.css','/stack-response.js','/stack-response.css','/spectral-response.js','/spectral-response.css','/response-tools.js','/wall-observations.js','/wall-switches.js','/probe-transfer.js'):
                     return self.send(200,(root/'static'/route[1:]).read_bytes(),'text/javascript; charset=utf-8' if route.endswith('.js') else 'text/css; charset=utf-8')
                 if route in ('/api/failed-result','/api/failed-result/download'):
                     from failed_result_diagnostics import collect
@@ -572,7 +594,8 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
                 if route.startswith('/api/workspace-docs/'):
                     docs={'todos':'规划/平台改进回顾与汇总待办_20261106.md','maintenance':'规划/当前能力与维护入口.md','readme':'README.md','recovery':'规划/存储与恢复操作说明.md','weather':'规划/新气象导入与来源更新_20261107.md','component-updates':'规划/建筑配置与材料来源更新_20261107.md','source-recovery':'规划/来源核对与缺失文件恢复_20261107.md','source-locations':'规划/来源位置登记与输入衔接_20261107.md','building-reuse':'../docs/ROOM_CONFIGURATION_REUSE.md','ordinary-materials':'规划/五层建筑ECA固定应用与构造核对_20261107.md'}
                     docs.update({'storage-management':'../docs/STORAGE_MANAGEMENT.md','workflow-management':'../docs/WORKFLOW_MANAGEMENT.md','public-examples':'../examples/README.md','public-install':'../docs/INSTALL.md','public-weather':'../examples/weather/来源说明.md','reference-materials':'../docs/REFERENCE_LIBRARY_AND_MATERIALS.md','material-semantics':'../docs/MATERIAL_INPUTS.md','material-agent':'../docs/MATERIAL_AGENT_API.md'})
-                    docs.update({'result-timeline':'../docs/RESULT_TIMELINE.md','user-guide':'../docs/USER_GUIDE.md','agent-guide':'../docs/AGENT_GUIDE.md','ask-results':'../docs/ASK_RESULTS.md','oneflow':'../docs/ONEFLOW.md'})
+                    docs.update({'result-timeline':'../docs/RESULT_TIMELINE.md','user-guide':'../docs/USER_GUIDE.md','agent-guide':'../docs/AGENT_GUIDE.md','ask-results':'../docs/ASK_RESULTS.md','oneflow':'../docs/ONEFLOW.md',
+                                 'result-explorer':'../docs/RESULT_EXPLORER.md','result-sources':'../docs/RESULT_SOURCES.md'})
                     name=docs.get(route.removeprefix('/api/workspace-docs/'))
                     if not name:return self.error(404,'没有该说明文件。','doc_not_found')
                     if not (root/name).is_file() and name.startswith('../docs/'):
@@ -864,6 +887,9 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
                 if route in ('/api/variable-calibration/start','/api/variable-calibration/status'):
                     start=route.endswith('/start')
                     return self.send(202 if start else 200,calibrations.action(body,start))
+                if route == '/api/observation-inventory':
+                    from observation_inventory import inspect_request
+                    return self.send(200, inspect_request(root, body))
                 if route in ('/api/probe-plan', '/api/probe-prepare'):
                     from probe_planning import resolve
                     if route == '/api/probe-plan':
@@ -969,9 +995,8 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
                     import building_reuse
                     return self.send(200,building_reuse.overview(body,catalog,root,store.get(body['id'],body['revision'])))
                 if route=='/api/ordinary-materials/preview':
-                    import ordinary_materials
                     record=store.update_payload(store.get(body['id'],body['revision']),body.get('changes',{}))
-                    return self.send(200,ordinary_materials.preview(record,catalog,body.get('action','inspect'),body.get('state_id','R')))
+                    return self.send(200,ordinary_material_preview(record,catalog,body.get('action','inspect'),body.get('state_id','R')))
                 if route=='/api/reference-library/save-construction':
                     import construction_library
                     construction_library.validate_content(body['content'])
@@ -1188,9 +1213,56 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
                     record=store.get(body['id'],body['revision'])
                     with preparation_slot(root):result=build_bundle(record,catalog,root)
                     return self.send(201,result)
+                if route in ('/api/thermal/available','/api/thermal/actual','/api/thermal/drawing',
+                             '/api/thermal/curve','/api/thermal/field','/api/thermal/contrast','/api/thermal/difference'):
+                    import g58_saved as saved
+                    if route=='/api/thermal/available':
+                        return self.send(200,saved.choices(root,getattr(self,'thermal_extras',lambda:())()))
+                    resolve=getattr(self,'thermal_history',lambda source:root)
+                    if route in ('/api/thermal/contrast','/api/thermal/difference'):
+                        from g58_contrast import contrast, difference
+                        lref,rref=saved.ref(body.get('left')),saved.ref(body.get('right'))
+                        query=dict(grain=body.get('grain','day'), start=body.get('start',''), end=body.get('end',''))
+                        roots=(resolve(lref),lref,resolve(rref),rref)
+                        if route=='/api/thermal/difference':
+                            return self.send(200,difference(*roots,metric=body.get('metric'),zones=body.get('zones'),
+                                                        offset=body.get('offset',0),**query))
+                        return self.send(200,contrast(*roots,zone=body.get('zone','building'),**query))
+                    source=saved.ref(body)
+                    selected_root=resolve(source)
+                    if route=='/api/thermal/drawing':
+                        return self.send(200,saved.drawing(selected_root,source))
+                    if route=='/api/thermal/curve':
+                        return self.send(200,saved.curve(selected_root,body))
+                    if route=='/api/thermal/field':
+                        return self.send(200,saved.field(selected_root,body))
+                    from g58_actual import actual
+                    return self.send(200,actual(selected_root,**source))
+                if route in ('/api/thermal/catalog','/api/thermal/series'):
+                    from g58_results import catalog as inventory,series as series_read
+                    reader_root=getattr(self,'thermal_history',lambda ref:root)(body)
+                    args=(reader_root,body['batch'],body['index'])
+                    if route.endswith('catalog'):return self.send(200,inventory(*args,sha=body.get('sha')))
+                    return self.send(200,series_read(*args,body['metric'],body['object_id'],body['grain'],
+                                                     day=body.get('day',''),sha=body.get('sha')))
+                if route=='/api/thermal/stock':
+                    from g58_stock import stock
+                    return self.send(200,stock(root,store,catalog,body))
+                if route=='/api/thermal/ledger':
+                    from g58_ledger import ledger
+                    return self.send(200,ledger(root,store,catalog,body))
+                if route=='/api/thermal/assess':
+                    from g58_arrangement import review_use
+                    return self.send(200,review_use(store,catalog,body))
+                if route=='/api/thermal/options':
+                    from g58_planning import options
+                    return self.send(200,options(store.get(body['id'],body['revision']),catalog))
+                if route=='/api/thermal/version':
+                    from g58_arrangement import save_version
+                    return self.send(200,save_version(store,catalog,body))
                 if route=='/api/input-preparations':
                     record=store.get(body['id'],body['revision'])
-                    return self.send(202,input_jobs.start(record,catalog,body.get('kind','generate'),body.get('bundle_id'),body.get('record_sha256'),body.get('output_contract','monthly_period_v1')))
+                    return self.send(202,input_jobs.start(record,catalog,body.get('kind','generate'),body.get('bundle_id'),body.get('record_sha256'),body.get('output_contract','monthly_period_v1'),body.get('thermal')))
                 if route=='/api/execution/prepare':
                     with preparation_slot(root):result=preparation_recovery.prepare(root,body['bundle_id'],store,body.get('record'),body.get('separate_from'),body.get('output_contract','monthly_period_v1'))
                     return self.send(200 if result['preparation_reused'] else 201,result)

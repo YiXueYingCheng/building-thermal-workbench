@@ -1,0 +1,23 @@
+.hx-pair,.hx-entry{--hx-ink:#1e3835;--hx-green:#2e614e;color:var(--hx-ink);min-width:0;font-variant-numeric:tabular-nums}
+.hx-entry,.hx-links{display:flex;gap:.65rem 1rem;align-items:center;flex-wrap:wrap}
+.hx-entry{padding:.85rem 1rem;background:#f0f6f3;border-left:4px solid var(--hx-green);margin:1rem 0;justify-content:space-between;border-radius:7px}
+.hx-entry p,.hx-note{color:#4c645f;font-size:.92em;line-height:1.55;margin:.35rem 0}
+.hx-sides>*,.hx-data{min-width:0}
+.hx-finding{padding:.8rem 1rem;background:#ecf5ef;line-height:1.65;border-radius:.5rem;margin:.8rem 0;color:#1f523e}
+.hx-finding strong{display:block;font-size:1.09em}
+.hx-alert{background:#fcf3de;color:#754210;border-left:4px solid #b87622}
+.hx-scroll{overflow:auto;max-width:100%}
+.hx-scroll .hx-matrix{width:100%;min-width:0;table-layout:auto;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.hx-scroll .hx-matrix :is(th,td){text-align:right;padding:.58rem .66rem;border-bottom:1px solid #d7e3dc;background:white;color:#203e37;vertical-align:middle;line-height:1.45}
+.hx-scroll .hx-matrix thead th{font-size:.9em;background:#f4f7f5;font-weight:500}
+.hx-scroll .hx-matrix th:first-child{text-align:left}
+.hx-scroll .hx-matrix td{white-space:nowrap}
+.hx-scroll .hx-matrix small{display:inline-block;color:#526560;font-size:.94em;min-width:8.5ch;margin-left:1ch}
+.hx-matrix .hx-total :is(th,td){font-weight:700;color:#20513d;background:#f0f6f2}
+.hx-links{margin-top:1rem}
+.hx-sides{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(16rem,100%),1fr));gap:1rem}
+.hx-sides p{margin:.2rem 0}
+.hx-data details{margin-top:1rem}
+@media(max-width:1060px){.hx-scroll .hx-matrix small{display:block;margin-left:0}}
+@media(max-width:640px){.hx-scroll .hx-matrix :is(th,td){font-size:.82rem;padding:.5rem .22rem}.hx-scroll .hx-matrix th{overflow-wrap:anywhere}}
+@media(max-width:480px){.hx-scroll .hx-matrix :is(th,td){font-size:.79rem;padding:.45rem .14rem}.hx-scroll .hx-matrix small{min-width:0}.hx-scroll .hx-matrix th:first-child{width:5em}}

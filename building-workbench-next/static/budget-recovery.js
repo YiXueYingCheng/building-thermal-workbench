@@ -247,6 +247,7 @@ function calculationBudgetView(p=S.executionReview,d=S.calculationBudget,standal
  ${d.reusable===1?budgetSourceLink(d.cases.find(c=>c.reusable)):d.reusable>1?'<small class="budget-stamp">展开「可复用」查看每项原件和采用范围。</small>':''}
  ${d.invalid_cache?`<p class="warning">其中 ${d.invalid_cache} 项缓存未通过核验，已计入「还要算」。</p>`:''}
  <small class="budget-stamp">核对于 ${esc(readableTime(d.created))}</small></section>${budgetAction(p,d,standalone)}</div>
+ ${ThermalLedger.summary(p,d)}
  ${p.existing_batch?'':launchSpaceView(d.storage?.startup)}
  ${d.storage?.variables?variableBudget(d.storage.variables.cost,d.storage.variables.preflight,d.storage.variables.estimate):''}
  ${diskWarning?`<p class="warning">${diskWarning} 请核对下方磁盘预算。</p>`:''}

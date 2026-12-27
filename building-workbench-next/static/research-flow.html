@@ -4,24 +4,32 @@
 <meta name="referrer" content="no-referrer">
 <title>从研究问题查结果 · 建筑热环境工作台</title>
 <link rel="stylesheet" href="/research-flow.css"><link rel="stylesheet" href="/result-purpose.css">
-<script src="/result-purpose.js" defer></script><script src="/research-flow.js" defer></script></head>
+<script src="/roof-query.js" defer></script><script src="/result-purpose.js" defer></script><script src="/research-flow.js" defer></script></head>
 <body><main>
-<nav><a href="/">← 工作台</a><div><a href="/agent-tasks.html">已有数据目录</a>　<a href="/research-questions.html">按批次选择</a></div></nav>
-<header><div class="eyebrow">围护结构研究　/　屋面与房间</div><h1>屋面变化时，房间温度怎么变？</h1>
-<p>先查同一个算例里的两条曲线。逐日比较峰值，保留原始区间和来源。</p></header>
-<section class="paper">
+<nav><a href="/">← 工作台</a><div><a href="/agent-tasks.html">查已有读数</a>　<a href="/research-questions.html">按批次选择</a></div></nav>
+<header><div class="eyebrow">用中文提问　/　屋面与相邻房间</div><h1>屋面和房间每天什么时候最热？</h1>
+<p>写上地点和日期，就能查每天的峰值和时差。不知道屋面编号，可以先看有哪些屋面。</p></header>
+<section class="paper search">
+<form id="question-search">
+  <label for="sentence">你的问题</label>
+  <div class="query-entry"><input type="search" id="sentence" required maxlength="240" autocomplete="off" placeholder="输入地点、日期和想看的屋面指标"><button type="submit" class="primary">识别并查询</button></div>
+  <div class="examples"><span>试试</span><button type="button" id="example">长沙夏季三天，屋面外表面和相邻房间何时最热？</button></div>
+  <small id="parse-note" role="status">可问屋面外表面温度、内表面温度或内表面导热流密度，与相邻房间室温对比。</small>
+</form>
+<div class="query-hint">只查本机已有结果。查某个时刻或其他指标，请用<a href="/agent-tasks.html">查已有读数</a>。需要进一步解释，可在结果下方复制问题给 Agent。</div>
+<div class="rule"><strong>查询条件</strong><span id="binding"></span><button id="unlock" hidden>重新选来源</button></div>
 <form id="filter">
 <label>地点<input id="city" required maxlength="80" placeholder="如长沙"></label>
 <label>观测对象<input id="surface" placeholder="留空列出屋面" maxlength="120"></label>
 <label>屋面指标<select id="focus"><option value="outside">外表面温度</option><option value="inside">内表面温度</option><option value="inward">内表面导热流密度</option></select></label>
-<label>时段<select id="period"><option value="summer">夏季三天（6–8 月）</option><option value="all">按原算例</option><option value="range">指定月日</option></select></label>
+<label>时段<select id="period"><option value="summer">夏季三天</option><option value="three">三天（不限季节）</option><option value="all">按原算例</option><option value="range">指定月日</option></select></label>
 <label>保存频率<select id="frequency"><option value="auto">优先用已有记录</option><option value="Timestep">只看逐步</option><option value="Hourly">只看逐时</option></select></label>
-<button type="submit" class="primary">查已有结果</button>
+<button type="submit" class="primary">按条件查</button>
 <div id="window" hidden><label>开始月日<input id="start" placeholder="07-19" maxlength="5"></label><label>结束月日<input id="end" placeholder="07-21" maxlength="5"></label></div>
 </form>
-<div class="row muted"><span id="binding">先找两项都有的逐步记录，再查逐时记录。查询不会提交计算。</span><button id="resume" hidden>回到上次查询</button></div>
+<div class="row muted"><span>自动匹配时优先查同频逐步记录，也会核对逐时记录。</span><button id="resume" hidden>回到上次查询</button></div>
 </section>
 <div id="notice" role="status" aria-live="polite"></div>
-<div id="report"></div>
+<div id="report" tabindex="-1"></div>
 <footer><a href="/api/workspace-docs/oneflow" target="_blank" rel="noopener">研究问题与 Agent 使用说明 ↗</a><br>只比较同一模拟日的峰值先后。气象、空调和内热源都会影响室温，时差不能单独证明因果关系或构件的传热延迟。</footer>
 </main></body></html>

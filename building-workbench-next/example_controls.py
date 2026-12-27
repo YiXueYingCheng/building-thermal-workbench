@@ -1,5 +1,6 @@
 """Opt-in Drawing26 controls; existing source and result records stay pinned."""
 import copy
+import re
 from pathlib import Path
 from foundation import ROOT,read_json,write_json,sha,digest,owned
 from workspace_setup import setup_lock
@@ -9,15 +10,42 @@ def has_dynamic(catalog):
     data=catalog.get('dynamic_registry',{})
     return any(data.get(k) for k in ('records','walls','policy','source_refs'))
 
+def _control_file(root, source):
+    """Read only the registered file or its verified in-workspace copy."""
+    from history_locations import locations, workspace_path
+    root = Path(root).resolve()
+    if not isinstance(source, dict) or not isinstance(source.get('path'), str):
+        raise ValueError('Drawing26 控制规则来源登记不完整。')
+    original = Path(source['path'])
+    checksum = source.get('sha256')
+    if (not isinstance(checksum, str) or not re.fullmatch('[0-9a-f]{64}', checksum)
+            or not original.is_absolute() or '..' in original.parts):
+        raise ValueError('Drawing26 控制规则来源登记不完整。')
+    if original.is_relative_to(root):
+        return owned(original, root)
+    # Never probe an old drive. The origin must have been declared by the
+    # migration, and a generic redirect cannot select a different file.
+    relative = Path(REGISTRY).parent / ('controls_' + checksum[:16] + '.json')
+    origins = locations(root).get('origins', [])
+    if (not isinstance(origins, list) or source.get('expected_sha256', checksum) != checksum
+            or not any(isinstance(prev, str) and original == Path(prev)/relative for prev in origins)):
+        raise ValueError('Drawing26 控制规则的原工作区未经迁移登记。')
+    local = workspace_path(root, original)
+    if local != root/relative or not local.is_file():
+        raise ValueError('未找到登记的 Drawing26 控制规则副本，请核对迁移清单。')
+    return local
+
+
 def merge(catalog,root):
     path=Path(root)/REGISTRY
     if not path.exists():return catalog
     saved=read_json(path);data=saved['data']
     if saved['sha256']!=digest(data) or not catalog.get('example_bundle'):raise ValueError('Drawing26 控制示例登记校验失败。')
-    source=data['source'];p=owned(source['path'],root)
+    source=data.get('source');p=_control_file(root,source)
     if sha(p)!=source['sha256']:raise ValueError('Drawing26 控制规则来源已变化。')
     controls=read_json(p)
-    if controls.get('kind')!='drawing26_controls_v1':raise ValueError('控制规则类型不匹配。')
+    if sha(p)!=source['sha256']:raise ValueError('Drawing26 控制规则读取期间发生变化。')
+    if not isinstance(controls,dict) or controls.get('kind')!='drawing26_controls_v1':raise ValueError('控制规则类型不匹配。')
     if has_dynamic(catalog):raise ValueError('已有动态来源，未覆盖。')
     catalog['dynamic_registry']=dict(records={},policy=controls['policy'],walls=controls['walls'],source_refs=[source])
     catalog['example_controls']=dict(**data,settings=controls)

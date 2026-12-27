@@ -23,7 +23,7 @@ function resultIndexMatches(row,terms){
 function resultIndexFacts(r){return `${esc(r.building)} · ${esc(periodLabel(r.period))} · ${r.step_minutes} min · ${r.site_names.length<=3?esc(r.site_names.join('、'))+' · ':''}${r.site_count} 地点 · ${esc(modes[r.mode]||r.mode)}`;}
 function resultIndexVersion(r){return `<button class="index-version" data-index-record="${esc(r.id)}" data-index-revision="${esc(r.revision)}">查看绑定方案 · ${esc(planVersionLabel(r))}</button>`;}
 function resultIndexCard(row){
- const buttons=`<button class="${row.kind!=='batch'||hasVerifiedBatchResult(row)?'primary':''}" data-index-open="${esc(row.id)}">${row.kind==='comparison'?'选择批次并读取配对结果':row.kind==='batch'?batchResultLinkText(row):'查看已迁入的 15 min 历史结果'}</button>${row.kind==='batch'?`<button data-ra-batch="${esc(row.id)}" title="检查文件是否齐全，以及可继续进行哪些分析">检查结果文件</button>`:''}${row.kind!=='historical'?`<button data-index-exports="${esc(row.id)}">查看已导出数据包</button>`:''}`;
+ const buttons=`<button class="${row.kind!=='batch'||hasVerifiedBatchResult(row)?'primary':''}" data-index-open="${esc(row.id)}">${row.kind==='comparison'?'选择批次并读取配对结果':row.kind==='batch'?batchResultLinkText(row):'查看已迁入的 15 min 历史结果'}</button>${row.archive_scope?'':row.kind==='batch'?`<button data-ra-batch="${esc(row.id)}" title="检查文件是否齐全，以及可继续进行哪些分析">检查结果文件</button>`:''}${row.kind!=='historical'&&!row.archive_scope?`<button data-index-exports="${esc(row.id)}">查看已导出数据包</button>`:''}`;
  if(row.kind==='batch'){
   const r=row.record,names=row.site_names||[],single=row.site_count===1&&names.length===1;
   const title=single?names[0]:row.name,subtitle=single?row.name:resultSitePreview(names);
@@ -34,7 +34,7 @@ function resultIndexCard(row){
   <div class="actions">${buttons}</div>
   <details class="index-source"><summary>方案与登记详情</summary><p>${esc(r.building)} · 方案时段 ${esc(periodLabel(r.period))} · 方案设定 ${r.step_minutes} min · 方案完整范围 ${r.site_count} 地点</p>
   <p>${r.material_summary.map(esc).join('；')}</p>${researchInputNoteMarkup(r.research_input_note,true)}
-  <p>${esc(batchCountSummary(row.counts))}${row.adopted_count?' · 已并入 '+row.adopted_count+' 项补算':''} · ${esc(readableTime(row.created))} · 批次 ${esc(row.id.slice(-8))}</p>${resultIndexVersion(r)}</details></article>`;
+  <p>${esc(batchCountSummary(row.counts))}${row.adopted_count?' · 已并入 '+row.adopted_count+' 项补算':''} · ${esc(readableTime(row.created))} · 批次 ${esc(row.id.slice(-8))}</p>${row.archive_scope?'<p>'+esc(row.archive_scope)+'</p>':resultIndexVersion(r)}</details></article>`;
  }
  return `<article class="index-card" id="index-${esc(row.id)}" data-index-kind="${row.kind}"><div class="row"><h3>${esc(row.name)}</h3><span class="tag">${row.kind==='historical'?'只读历史快照':esc(comparisonMetricLabels[row.metric]||row.metric)}</span></div><div class="grid2">${['left','right'].map(side=>{const r=row.sides[side];return `<div class="index-side"><strong>${side==='left'?'基准':'研究'}：${esc(r.name)}</strong><p class="muted">${esc(planVersionLabel(r))} · ${resultIndexFacts(r)}</p><p class="index-recipe">${r.material_summary.map(esc).join('；')}</p>${researchInputNoteMarkup(r.research_input_note,true)}${row.kind==='comparison'?`<p class="muted">绑定此版本的批次 ${r.batch_ids.length}${r.historical?' · 有原正式历史来源':''}</p>`:''}</div>`;}).join('')}</div>${row.kind==='comparison'?`<p class="muted">保存于 ${esc(readableTime(row.created))}。${['left','right'].every(s=>row.sides[s].batch_ids.length||row.sides[s].historical)?'双方已有登记来源，读取时再核对可配对地点。':'至少一侧尚缺登记来源，可打开查看具体情况。'}</p>`:'<p class="muted">原平台正式全球 15 min；保留原比较口径。后续 5 min 与新建筑批次列在上方。</p>'}<div class="actions">${buttons}</div></article>`;
 }
@@ -50,7 +50,7 @@ function resultIndexRows(){
 }
 function resultIndexView(){
  const d=S.resultIndex,f=S.resultIndexFilter;
- const head=`<div class="row"><h1>结果索引</h1><button data-action="refresh-result-index">刷新索引</button></div>`;
+ const head=`<div class="row"><h1>结果索引</h1><div class="row">${SavedStudy.entry()}${SavedStudy.entry(null,"map")}${SavedStudy.entry(null,"compare")}<a class="button" href="/research-flow.html">用中文提问 · 屋面与室温</a><a class="button" href="/agent-tasks.html">按对象查读数</a><button data-action="refresh-result-index">刷新索引</button></div></div>`;
  if(!d)return `<section class="section">${head}<p role="status">${esc(S.resultIndexError?'索引读取失败：'+S.resultIndexError:'正在读取索引…')}</p></section>`;
  const records=resultIndexAll().flatMap(resultIndexRecords);
  const buildings=[...new Map(records.map(r=>[r.building_id,r.building])).entries()].sort((a,b)=>a[1].localeCompare(b[1]));

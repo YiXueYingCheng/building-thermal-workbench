@@ -234,7 +234,9 @@ def coverage(reader, body):
                         candidates.append((source_id, h, identity, purpose))
                 accepted = {key for _, _, key, _ in candidates} - held.keys()
                 states={h.get('status') for h in hits}
+                issues=sorted({h['choice_error'] for h in hits if h.get('status')=='excluded' and h.get('choice_error')})
                 if not store.catalog['sites'].get(site,{}).get('eligible',True):state='地点待核对'
+                elif issues:state='来源待核对'
                 elif len(accepted)>1:state='多份结果待选'
                 elif accepted:state='已有核验结果'
                 elif held:state='用途待核对'
@@ -247,6 +249,7 @@ def coverage(reader, body):
                     state='已有方案，缺结果';missing.add((recipe(record),site,current))
                 counts[state]+=1
                 row=dict(site=site,city=store.catalog['sites'].get(site,{}).get('name',site),mode=current,status=state)
+                if issues:row['reason']='；'.join(issues)
                 if held:
                     row['restricted'] = list(held.values())
                 if state=='已有核验结果' and current=='controlled':

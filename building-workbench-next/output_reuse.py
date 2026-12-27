@@ -116,71 +116,89 @@ def _codes(plan):
     return simple
 
 
-def _compatible_codes(a, b, original=None):
+def _compatible_codes(a, b, original=None, *, root=None):
     # Only audited additions to output handling are allowed. This is
     # directional and requires the candidate to cite this precise source.
     before, after = _codes(a), _codes(b)
     derivation = b.get('probe_derivation', {})
+    if not isinstance(derivation, dict):
+        return False
+    # JSON false and 0 compare equal in Python. No implicit case-index conversion.
+    source_ref = derivation.get('source')
+    for ref in (original, source_ref):
+        if ref is not None and (not isinstance(ref, dict) or type(ref.get('index')) is not int
+                                or ref['index'] < 0):
+            return False
     timestep = a.get('output_contract')=='timeseries_timestep_v1'
     cases = b.get('cases', [])
     full = derivation.get('tier')=='variables' or any('variable_profile' in c for c in cases)
     full_step = full and (timestep or b.get('output_contract')=='timeseries_timestep_v1')
+    if full_step or (before != after and 'cases' in a):
+        if (type(b.get('case_count')) is not int or b['case_count'] != 1 or len(cases) != 1
+                or type(cases[0].get('index')) is not int or cases[0]['index'] != 0
+                or b.get('site_recalculation')):
+            return False
     if full_step:
         # Validate the source and the measured single-case profile before
         # trying either upgrade path (some historical versions match both).
         if (derivation.get('tier')!='variables' or not timestep
                 or b.get('output_contract')!=a['output_contract'] or not original
-                or derivation.get('source')!=original or b.get('case_count')!=1 or len(cases)!=1
-                or cases[0].get('index')!=0):
+                or source_ref!=original):
             return False
         profile = cases[0].get('variable_profile', {})
         if (profile.get('schema')!=2 or not profile.get('original',{}).get('step')
                 or not _hash(profile.get('calibration')) or profile['calibration']!=derivation.get('calibration')):
             return False
+    if original and source_ref == original and 'cases' in a:
+        parent = [c for c in a['cases'] if c.get('index') == original['index']]
+        if (len(parent) != 1 or type(parent[0]['index']) is not int
+                or not _hash(parent[0].get('model_sha256'))
+                or derivation.get('model_sha256') != parent[0]['model_sha256']):
+            return False
     if before == after:
         return True
-    if not original or b.get('probe_derivation', {}).get('source') != original:
+    if not original or source_ref != original:
         return False
     from foundation import ROOT, read_json
-    from execution_inputs import code_hashes
+    from execution_inputs import code_hashes, verified_output_updates
     contract = read_json(ROOT.parent/'EXECUTOR_COMPATIBILITY.json')
-    # Each approved change has a known footprint. Check both continuity
-    # and the exact files per step before considering any cross-version read.
-    audited = (
-        ('probe_outputs_update', {'output_tiers.py','execution_results.py','execution_inputs.py'}),
-        ('variable_outputs_update', {'execution_inputs.py','execution_results.py','variable_outputs.py',
-                                     'execution_queue.py','execution_worker.py','shared_dispatch.py'}),
-        ('variable_window_update', {'execution_inputs.py','variable_outputs.py'}),
-        ('warmup_zone_step_update', {'execution_inputs.py','wb_warmup.py'}),
-        ('variable_month_update', {'execution_inputs.py','variable_outputs.py','execution_worker.py'}),
-        ('variable_verification_update', {'execution_inputs.py','execution_results.py','variable_outputs.py','wall_observations.py'}),
-        ('variable_timestep_update', {'execution_inputs.py','execution_results.py','variable_outputs.py','output_resolution.py'}),
-        ('ordinary_timestep_update', {'execution_inputs.py','output_resolution.py'}),
-        ('dispatch_capacity_update', {'execution_inputs.py','execution_queue.py','execution_worker.py','resources.py',
-                                      'resource_history.py','output_storage.py','shared_dispatch.py','variable_outputs.py'}),
-    )
-    edges = []
-    for name, expected in audited:
-        edge = contract.get(name)
-        if not edge or (edges and edges[-1]['to'] != edge['from']):
-            return False
-        changed = {k for k in edge['from'].keys() | edge['to'].keys()
-                   if edge['from'].get(k) != edge['to'].get(k)}
-        if changed != expected:
-            return False
-        edges.append(edge)
-    if edges[-1]['to'] != {Path(k).name:v for k,v in code_hashes().items()}:
+    running = {Path(k).name: v for k, v in code_hashes().items()}
+    updates = verified_output_updates(contract, running)
+    if not updates:
         return False
-    # Retained trials from the preceding candidate keep their original
-    # verification and still have to cite the exact source and calibration.
-    if (full_step and before in contract.get('historical_baselines',{}).values()
-            and any(after == contract[k]['to'] for k in ('variable_timestep_update','ordinary_timestep_update','dispatch_capacity_update'))):
-        return True
-    return any(before == edge['from'] and any(after == later['to'] for later in edges[i:])
-               for i, edge in enumerate(edges))
+
+    # For real plans bind a derived observation to the original case, not
+    # just a recognized pair of executors. Keep program-only checks separate.
+    if 'cases' in a:
+        if 'batch' not in original or b.get('output_contract') != a.get('output_contract'):
+            return False
+        tier = derivation.get('tier')
+        if tier == 'variables':
+            profile = cases[0].get('variable_profile') or {}
+            if not _hash(profile.get('calibration')) or profile['calibration'] != derivation.get('calibration'):
+                return False
+        elif tier not in ('selected', 'envelope') or full or not cases[0].get('probe_requirements'):
+            return False
+        thermal = updates['thermal_recording_update']['to']
+        reviewed = updates['thermal_compatibility_update']['to']
+        for plan, codes in ((a, before), (b, after)):
+            if (codes not in (thermal, reviewed, running)
+                    and (plan.get('thermal_plan') or any(c.get('thermal_recording') for c in plan['cases']))):
+                return False
+
+    # A release may be both a historical read baseline and a chain member.
+    # For such a release the directional check wins, even for full records.
+    edges = list(updates.values())
+    retained = list(updates).index('variable_timestep_update')
+    if full_step and not any(after == edge['to'] for edge in edges[retained:]):
+        return False
+    for i, edge in enumerate(edges):
+        if before == edge['from']:
+            return any(after == later['to'] for later in edges[i:])
+    return full_step and before in contract['historical_baselines'].values()
 
 
-def _same(target, candidate, original=None):
+def _same(target, candidate, original=None, *, root=None):
     a, x, m = target
     b, y, n = candidate
     for key, title in (('site_id', '地点'), ('period', '时段'), ('mode', '运行模式'),
@@ -192,7 +210,7 @@ def _same(target, candidate, original=None):
             digest({k:v for k,v in n.items() if k != 'Output:Variable'}), '除观测请求外还有模型差异。')
     require(x['weather'] == y['weather'] and x['dependencies'] == y['dependencies'], '气象或作息依赖不一致。')
     require(a['engine'] == b['engine'] and a['engine_files'] == b['engine_files'], '冻结引擎不一致。')
-    require(_compatible_codes(a, b, original) and x.get('warmup_observer') == y.get('warmup_observer'),
+    require(_compatible_codes(a, b, original, root=root) and x.get('warmup_observer') == y.get('warmup_observer'),
             '执行程序或预热记录条件不一致。')
 
 
@@ -248,7 +266,7 @@ def reuse(root, target, candidate, tier, *, points=None, purpose='observation', 
         desired = (_frozen(root, target, reader) if isinstance(target, dict) and 'review' in target
                    else _registered(root, target, reader)[0])
         actual, token = _registered(root, candidate, reader)
-        _same(desired, actual, target)
+        _same(desired, actual, target, root=root)
         plan, case, model = actual
         # Keep ordinary workspace checks for frozen files. Relocation only
         # applies to the engine and dependency list, never to SQL identity.
@@ -293,7 +311,7 @@ def reuse(root, target, candidate, tier, *, points=None, purpose='observation', 
         return dict(reusable=False, reason='原工作区的登记、冻结输入或结果资料不完整。', series=[])
 
 
-def candidates(root, target, *, offset=0, limit=20):
+def candidates(root, target, *, offset=0, limit=20, include_review=False):
     """Cheap page of possible references, not a reuse decision. Check each with reuse."""
     require(type(offset) is int and offset >= 0 and type(limit) is int and 1 <= limit <= 100, '分页范围无效。')
     root = Path(root).resolve()
@@ -305,11 +323,11 @@ def candidates(root, target, *, offset=0, limit=20):
     with closing(sqlite3.connect(queue.as_uri()+'?mode=ro', uri=True)) as db:
         rows = db.execute("""SELECT j.batch,j.idx,j.result_sha256 FROM jobs j
             JOIN batches b ON j.batch=b.id, json_each(b.plan, '$.cases') c
-            WHERE j.status IN ('passed','reused') AND j.result IS NOT NULL
+            WHERE (j.status IN ('passed','reused') OR (? AND j.status='review')) AND j.result IS NOT NULL
               AND json_extract(c.value,'$.index')=j.idx AND json_extract(c.value,'$.site_id')=?
               AND json_extract(c.value,'$.physical_digest')=?
             ORDER BY j.updated DESC,j.batch,j.idx LIMIT ? OFFSET ?""",
-            (case['site_id'], case['physical_digest'], limit+1, offset)).fetchall()
+            (include_review, case['site_id'], case['physical_digest'], limit+1, offset)).fetchall()
     reader.unchanged()
     return dict(items=[dict(batch=b,index=i,sha256=h) for b,i,h in rows[:limit]],
                 next_offset=offset+limit if len(rows)>limit else None)

@@ -269,6 +269,12 @@ def compile_base_case(record,site_id,catalog,reader=None,operation_mode=None,ref
 
 
 def capability(record,catalog):
+    from g58_planning import base_record,compatible
+    try:
+        compatible(record,catalog)
+        record=base_record(record)
+    except (KeyError,ValueError,TypeError) as error:
+        return dict(supported=False,reasons=[str(error)])
     import surface_materials
     from drawing_wall_scope import fixed_partial
     try:record=fixed_partial(record)
@@ -289,6 +295,12 @@ def capability(record,catalog):
     except (ValueError,KeyError,TypeError,AttributeError,OSError) as error:return dict(supported=False,reasons=[str(error)])
 
 def compile_case(record,site_id,catalog,reader=None,operation_mode=None):
+    from g58_planning import base_record,apply_model
+    model,report=_compile_base_configuration(base_record(record),site_id,catalog,reader,operation_mode)
+    return apply_model(model,report,record,catalog,operation_mode)
+
+
+def _compile_base_configuration(record,site_id,catalog,reader=None,operation_mode=None):
     from inspection_io import current
     inspection=current()
     if inspection and inspection.case_started:inspection.case_started(site_id)

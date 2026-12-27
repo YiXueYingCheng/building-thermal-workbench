@@ -20,10 +20,18 @@ const title=r=>r.display?.label||(Object.hasOwn(names,r.Name)?names[r.Name]:r.Na
 const pad=n=>String(n).padStart(2,'0');
 const mmdd=(m,d)=>pad(m)+'-'+pad(d);
 const param=new URLSearchParams(location.search);
-const resumeKey='agent-catalog-v1:'+location.pathname+location.search;
+let resumeKey='agent-catalog-v1:'+location.pathname+location.search;
 let resume={};
 try{resume=JSON.parse(sessionStorage.getItem(resumeKey))||{};}catch{}
-const initial={day:param.get('day'),time:param.get('time'),...resume};
+const exact=['batch','index','sha','variable'].some(k=>param.has(k));
+const initial=exact?{batch:param.get('batch'),index:param.get('index'),sha:param.get('sha'),
+ field:param.get('variable'),day:param.get('day'),time:param.get('time'),whole:false,pinned:true}:
+ {day:param.get('day'),time:param.get('time'),...resume};
+function validLink(p){
+ return [...param.keys()].length===6 && [...param.keys()].every(k=>param.getAll(k).length===1) &&
+   /^batch_[a-f0-9]{32}$/.test(p.batch) && /^[0-9]{1,9}$/.test(p.index) && /^[0-9a-f]{64}$/.test(p.sha) &&
+   /^-?[1-9][0-9]{0,8}$/.test(p.field) && /^\d\d-\d\d$/.test(p.day) && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(p.time);
+}
 const inflight=new Map();
 let revision=0,batches=[],batch,rows=[],row,inv,objects=[],object,field,answer,position,address,restoreScroll=true;
 text('host','只读 · 本机 '+location.port);
@@ -63,6 +71,7 @@ function clearFrom(id){
 }
 function pending(message){
  revision++;answer=null;
+ $('roof-link').href='/research-flow.html';$('roof-link').textContent='研究问题 · 屋面与房间 ↗';
  $('ready').hidden=true;$('empty').hidden=false;$('warning').hidden=true;
  $('fallback').value='';$('fallback').hidden=true;text('notice','');text('task','');text('command','');
  $('position').removeAttribute('href');$('agent-probe').hidden=true;$('agent-probe').removeAttribute('href');
@@ -71,6 +80,7 @@ function pending(message){
 }
 function fail(err){
  pending('读取成功之前不会生成任务。');
+ if(requested.pinned)text('bound-notice','未能确认原来的读数，未替换指标或时刻。');
  const reason=err.name==='AbortError'?'本次读取超时。':err instanceof TypeError?'暂时无法读取本机结果。':err.message;
  text('warning',reason+' ');$('warning').hidden=false;
  const retry=document.createElement('button');
@@ -89,11 +99,17 @@ let requested=initial;
 async function loadIndex(previous){
  requested=previous;
  clearFrom('batch');
+ if(previous.pinned){
+  text('bound-notice','正在按图上位置核对原记录。');
+  $('bound-notice').hidden=false;
+  verify(validLink(previous),'读数地址不完整，请回到原图或重新选择。');
+ }
  const ticket=pending('正在读取本机结果索引…');
  const data=await request('/api/result-index');
  if(ticket!==revision)return;
  batches=data.batches.filter(b=>b.record && /^batch_[a-f0-9]{32}$/.test(b.id));
  if(!batches.length)return pending('本工作区还没有已登记的计算批次。');
+ if(previous.pinned)verify(batches.some(b=>b.id===previous.batch),'找不到图中批次，未选择其他结果。');
  choose('batch',batches.map(b=>[b.id,`${b.record.name} · v${b.record.revision} · ${b.id.slice(-8)}`]),
         previous.batch, batches.length>1||previous.batch&&!batches.some(b=>b.id===previous.batch)?'请选择已保存批次':null);
  return selectBatch(previous);
@@ -109,6 +125,7 @@ async function selectBatch(previous={}){
  verify(summary.id===batch.id&&summary.record_id===batch.record.id&&summary.revision===batch.record.revision);
  rows=summary.results;
  if(!rows.length)return pending('这份批次还没有算例结果。');
+ if(previous.pinned)verify(rows.some(r=>String(r.index)===previous.index),'原算例序号已失效，请回到批次核对。');
  choose('case',rows.map(r=>[r.index,`${r.city} · 算例 ${r.index+1} · ${r.status_label}`]),previous.index,rows.length>1?'请选择地点和算例':null);
  return selectCase(previous);
 }
@@ -160,6 +177,7 @@ async function selectCase(previous={}){
  }
  text('scope','仅列已保存数据的对象 · '+objects.length+' 个对象，'+objects.reduce((sum,g)=>sum+g.vars.length,0)+' 条序列');
  const restored=objects.find(g=>g.vars.some(v=>String(num(v))===previous.field));
+ if(previous.pinned)verify(restored,'图上的变量已无法定位，请在原结果核对。');
  choose('category',[...counts].map(([key,n])=>[key,key+'（'+n+'）']),restored?.kind);
  return selectCategory(previous,restored);
 }
@@ -187,6 +205,7 @@ function selectField(previous={}){
  text('limits','#'+num(field)+' · '+field.Name+' · '+(field.Type==='Avg'?'区间均值':'区间累计')+
   (object.kind==='屋面'&&!object.vars.some(v=>v.Name==='Surface Outside Face Temperature')?'。此屋面未保存外表面温度。':''));
  text('dayLabel',monthly||full?'实际统计时段':'模拟日期');
+ if(previous.pinned)verify(fine&&options.some(([day])=>day===previous.day),'该日期或频率不支持按时刻定位，未使用其他记录。');
  choose('date',options.map(([a,b])=>[a,a===b?a:a+' 至 '+b]),previous.day??$('date').value);
  $('date').dataset.ends=JSON.stringify(Object.fromEntries(options));
  $('allDay').hidden=$('when').hidden=!fine;
@@ -223,6 +242,12 @@ async function selectTime(){
  if(object.probe&&Date.UTC(2025,m2-1,d2)-Date.UTC(2025,m1-1,d1)<31*86400000){
   $('agent-probe').href=position+'&probe=1';$('agent-probe').hidden=false;
  }
+ if(requested.pinned)text('bound-notice','已定位到图中区间 · 指标 #'+a.variable+' · '+a.interval);
+ const focus=({'Surface Outside Face Temperature':'outside','Surface Inside Face Temperature':'inside',[heat]:'inward'})[a.name];
+ const roof=object.kind==='屋面' && focus && ['Zone Timestep','Hourly'].includes(a.frequency);
+ $('roof-link').href=roof?'/research-flow.html?'+new URLSearchParams({batch:a.batch,index:a.index,sha:a.summary_sha256,
+  city:a.city,surface:a.object,focus,frequency:a.frequency==='Hourly'?'Hourly':'Timestep',start,end}):'/research-flow.html';
+ $('roof-link').textContent=roof?'核对这面屋顶和相邻房间 ↗':'研究问题 · 屋面与房间 ↗';
  text('timing','实际覆盖 '+a.interval+' · '+a.samples+' 个原始区间');
  text('status','已核对原结果');
  text('measure',object.kind+' '+(object.key||'全局')+' · '+title(field));
@@ -270,16 +295,24 @@ async function copy(value,kind){
   const t=$('fallback');t.hidden=false;t.value=value;t.focus();t.select();
  }
 }
+function releasePosition(){
+ $('bound-notice').hidden=true;
+ if(requested.pinned)requested={};
+ if(exact && location.search){
+  history.replaceState(null,'',location.pathname);
+  resumeKey='agent-catalog-v1:'+location.pathname;
+ }
+}
 function refresh(){
- const prev=$('field').value?selected():requested;
+ const prev=requested.pinned?requested:$('field').value?selected():requested;
  attempt(()=>loadIndex(prev));
 }
 $('refresh').onclick=refresh;
 for(const [id,fn] of Object.entries({batch:selectBatch,case:selectCase,category:selectCategory,
   object:selectObject,field:selectField,date:selectTime,whole:selectTime})){
- $(id).onchange=()=>attempt(()=>fn());
+ $(id).onchange=()=>{releasePosition();attempt(()=>fn());};
 }
-$('clock').oninput=()=>attempt(selectTime);
+$('clock').oninput=()=>{releasePosition();attempt(selectTime);};
 $('extra').oninput=()=>{
  if(!answer)return;
  drafts.set(currentKey,$('extra').value);

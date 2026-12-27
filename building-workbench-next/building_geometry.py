@@ -108,7 +108,20 @@ def build(model,settings=None):
         floors.append(dict(id=i,elevation=z,room_count=len(on),bounds=[min(p[0] for p in points),min(p[1] for p in points),max(p[0] for p in points),max(p[1] for p in points)]))
     from wall_observations import exterior_zones
     roofs=[dict(id=name,zone=zone,type='Roof') for name,zone in exterior_zones(model,'roof').items()]
-    return dict(rooms=rooms,walls=walls,roofs=roofs,openings=openings,floors=floors,warnings=warnings,unplotted_walls=unplotted,
+    # A roof footprint belongs to a surface, not necessarily to its entire zone.
+    # Keep the original roster usable even where no trustworthy projection exists.
+    planes = []
+    for roof in roofs:
+        name, zone = roof['id'], roof['zone']
+        try:
+            poly = [p[:2] for p in vertices(surfaces[name])]
+            if zone not in by_zone or not math.isfinite(area(poly)) or area(poly) < 1e-8:
+                raise ValueError()
+            planes.append(dict(id=name, zone=zone, floor=by_zone[zone]['floor'],
+                               polygon=poly, label=label_point(poly), projected_area_m2=area(poly)))
+        except (ValueError, KeyError, TypeError, IndexError, OverflowError):
+            warnings.append(name+' 的屋面投影无法定位，请从清单选择。')
+    return dict(rooms=rooms,walls=walls,roofs=roofs,roof_planes=planes,openings=openings,floors=floors,warnings=warnings,unplotted_walls=unplotted,
                 counts=dict(rooms=len(rooms),floors=len(floors),exterior_walls=sum(w['exterior'] for w in walls),exterior_net_area_m2=sum(w['net_area_m2'] for w in walls if w['exterior'])))
 
 

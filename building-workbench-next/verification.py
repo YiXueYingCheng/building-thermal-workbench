@@ -78,10 +78,32 @@ def verify_catalog(catalog):
         historical_results='annual_monthly_and_climate_values_matched',new_simulations=0,
         numerical_equivalence='not_claimed_no_new_simulation')
 
+def _moved_source(ref, catalog):
+    """Locate an ordinary workspace copy without first resolving an offline origin.
+
+    Explicit per-source locations, imported copies and input overrides keep their
+    normal precedence. This mapping is only for the independent read check.
+    """
+    from pathlib import Path
+    from history_locations import locations, workspace_path
+    root = catalog.get('_migrated_workspace')
+    if not root or catalog.get('_source_locations') or catalog.get('_import_copies'):
+        return None
+    table = locations(root)
+    original = Path(ref['path'])
+    if (table.get('reference_keys') or not original.is_absolute() or '..' in original.parts
+            or not any(original.is_relative_to(origin) for origin in table.get('origins', []))):
+        return None
+    local = workspace_path(root, original)
+    if local != original:
+        return dict(ref, path=str(local))
+    return None
+
+
 def verify_standalone(catalog):
     """Check imported records and their exact dependencies, with no historical claim."""
     from model_adapter import VerifiedReader
-    reader=VerifiedReader(catalog);failures=[];checks=0;refs={}
+    reader=VerifiedReader(catalog);copies=VerifiedReader();failures=[];checks=0;refs={}
     def collect(value):
         if isinstance(value,dict):
             if isinstance(value.get('path'),str) and isinstance(value.get('sha256'),str):
@@ -97,10 +119,16 @@ def verify_standalone(catalog):
     collect(catalog.get('example_controls',{}))
     for ref in refs.values():
         checks+=1
-        try:reader.check(ref)
+        try:
+            local = _moved_source(ref, catalog)
+            if local is None:
+                reader.check(ref)
+            else:
+                copies.check(local)
         except (OSError,ValueError) as error:failures.append(str(error))
-    try:reader.unchanged()
-    except (OSError,ValueError) as error:failures.append(str(error))
+    for checked in (reader, copies):
+        try:checked.unchanged()
+        except (OSError,ValueError) as error:failures.append(str(error))
     return dict(created=now(),passed=not failures,check_count=checks,failures=failures,
         imported_records=len(catalog['records']),active_records=sum(not r['archived'] for r in catalog['records'].values()),
         legacy_roundtrips=0,global_cases=0,protected_sources=len(refs),new_simulations=0,

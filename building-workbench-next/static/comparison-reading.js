@@ -164,9 +164,16 @@ function studyTitle(entry){
  return entry.topic==='orientation'?'固定蓬松时的季节光学切换':'同一光学切换日历下的热阻调节';
 }
 
-function savedReadingTitle(comparison) {
+function savedReadingTitle(comparison,records=comparison.display) {
  const registered=(S.boot.adjacent_comparisons||[]).find(entry=>entry.id===comparison.id);
- return registered?studyTitle(registered):comparison.name;
+ if(registered)return studyTitle(registered);
+ const {left,right}=comparison;
+ // A saved comparison label can outlive the version pair it describes.
+ const name=records?.left?.name;
+ if(name&&left?.id&&left.id===right?.id&&name===records.right?.name&&
+    Number.isInteger(left.revision)&&Number.isInteger(right.revision)&&left.revision!==right.revision)
+  return name+' · 参考 v'+left.revision+' → 研究 v'+right.revision;
+ return comparison.name;
 }
 
 function adjacentButton(entry,label,reverse=false) {

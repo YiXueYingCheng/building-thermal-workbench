@@ -9,12 +9,15 @@ function readComparisonView(req,force=false){
  const key=comparisonReadKey(req);
  return recentComparisonReads.read(key,force,known=>api('/api/comparison-results',{...req,view:force?'refresh':'recent',known}));
 }
+// A user's unverified choice (including a cleared source) takes precedence over older reads.
+const editedComparisonSources=new Map();
 let comparisonReadEpoch=0;
 async function showComparisonResults(force=false){
  const epoch=++comparisonReadEpoch,req=comparisonRequest(),scope=JSON.stringify(req);
  try{
   const view=await withProgressNotice(force?'正在重新核验双方结果…':'正在检查双方结果与地点选用记录…',()=>readComparisonView(req,force));
   if(epoch!==comparisonReadEpoch||!S.resultComparison||JSON.stringify(comparisonRequest())!==scope)return;
+  editedComparisonSources.delete(req.id);
   S.comparisonData=view.summary;S.comparisonReceipt=view;S.comparisonExport=null;initializeComparisonView(view.summary);rememberPairRead(req.id,view.summary);
   if(comparisonClimateView(view.summary)&&view.summary.normalized&&!S.mapAssets)S.mapAssets=await api('/api/comparison-map');
   if(epoch!==comparisonReadEpoch||!S.resultComparison||JSON.stringify(comparisonRequest())!==scope)return;
@@ -162,16 +165,18 @@ function comparisonFinding(d){
 }
 function comparisonResultsView(){
  const c=S.resultComparison;if(!c)return '';
+ const title=savedReadingTitle(c.comparison,c.record_details);
  const reading=recentComparisonReads.pending.has(comparisonReadKey(comparisonRequest()));
  const d=S.comparisonData,metric=S.mapMetric,unit=d?.normalized?'MJ_m2':'kWh',unitLabel=d?.normalized?'MJ/m²':'kWh';
  const choices=side=>options([['','请选择结果来源'],...c[side].map(x=>[x.id,x.name])],S.comparisonSources[side]);
  const exportLink=(name,label)=>`<a class="button" download="${esc(name)}" href="/api/comparison-exports/${esc(S.comparisonExport.id)}/${encodeURIComponent(name)}">${label}</a>`;
  if(!S.showFullCoverage&&d?.wall_coverage&&d.paired_sites===1&&d.left.kind==='observed'&&d.right.kind==='observed'){
   const site=d.sites.find(s=>s.status==='paired');
-  return `<section class="section" id="comparison-results"><div class="row"><h2>${esc(savedReadingTitle(c.comparison))}</h2><div class="actions">${comparisonEstimateShortcut(d)}${canPlotComparisonMap(d)?'<button class="primary" data-action="coverage-charts">查看图表</button>':''}<button data-action="full-coverage-results">结果来源与完整对照</button><button data-action="return-coverage">${S.coverageOrigin==='research-sets'?'返回研究对比集':'返回对照总览'}</button></div></div><p>参考 · ${esc(d.records.left.name)} v${d.records.left.revision}<br>研究 · ${esc(d.records.right.name)} v${d.records.right.revision}</p><p class="muted">已核对独立实算 · ${d.paired_sites} / ${d.selected_sites} 个方案地点有配对结果</p>${sourceComparisonDetail(d,site.site_id)}${estimateSitesView(d)}</section>`;
+  return `<section class="section" id="comparison-results"><div class="row"><h2>${esc(title)}</h2><div class="actions">${comparisonEstimateShortcut(d)}${canPlotComparisonMap(d)?'<button class="primary" data-action="coverage-charts">查看图表</button>':''}<button data-action="full-coverage-results">结果来源与完整对照</button><button data-action="return-coverage">${S.coverageOrigin==='research-sets'?'返回研究对比集':'返回对照总览'}</button></div></div><p>参考 · ${esc(d.records.left.name)} v${d.records.left.revision}<br>研究 · ${esc(d.records.right.name)} v${d.records.right.revision}</p><p class="muted">已核对独立实算 · ${d.paired_sites} / ${d.selected_sites} 个方案地点有配对结果</p>${sourceComparisonDetail(d,site.site_id)}${estimateSitesView(d)}</section>`;
  }
- return `<section class="section" id="comparison-results"><div class="row"><h2>${esc(savedReadingTitle(c.comparison))} · 结果与图表</h2><div class="actions">${comparisonEstimateShortcut(d)}<button data-action="close-comparison-results">关闭结果</button></div></div>
- ${comparisonFinding(d)}${d?'<details class="pair-sources"><summary>核对或更换双方来源</summary>':''}
+ return `<section class="section" id="comparison-results"><div class="row"><h2>${esc(title)} · 结果与图表</h2><div class="actions">${comparisonEstimateShortcut(d)}<button data-action="close-comparison-results">关闭结果</button></div></div>
+ ${comparisonFinding(d)}${d?.sites?.length===1?ThermalLibrary.pair(d.sites[0],d):""}${d?'<details class="pair-sources"><summary>核对或更换双方来源</summary>':''}
+ ${title!==c.comparison.name&&c.comparison.name?'<p class="muted">保存时的对照名称为「'+esc(c.comparison.name)+'」。本次按双方绑定的方案版本核对。</p>':''}
  <p class="muted">选择参考和研究的计算批次，读取已核验的负荷或室温。${c.material_estimate_available&&S.comparisonSources.mode==='controlled'?'有配对显热结果时，可继续估算节电与运行减排。':''}</p>
  <div class="grid2 result-source-cards">${resultSourceCard("left",c)}${resultSourceCard("right",c)}</div>
  ${!c.left.length||!c.right.length?'<p class="warning">至少一侧没有对应版本的计算结果。修改后的方案不会沿用旧版本结果。</p>':''}
@@ -207,6 +212,15 @@ async function comparisonResultAction(button){
   const selected=await api('/api/comparisons/'+button.dataset.comparisonResults+'/sources');await alignResultComparison(selected);S.resultComparison=selected;S.comparisonData=null;S.comparisonExport=null;
   for(const side of ['left','right'])S.comparisonSources[side]=S.resultComparison[side].length===1?S.resultComparison[side][0].id:'';
   S.comparePage='results';S.comparisonSources.mode=S.resultComparison.comparison.metric==='temperature'?'natural':'controlled';S.climateFilter='';S.comparisonReceipt=null;
+  const edited=editedComparisonSources.get(selected.comparison.id);
+  if(edited){
+   S.comparisonSources={mode:edited.mode,left:'',right:''};
+   for(const side of ['left','right']){
+    if(selected[side].some(x=>x.id===edited[side]))S.comparisonSources[side]=edited[side];
+   }
+   if(recentComparisonReads.pending.has(comparisonReadKey(comparisonRequest())))readComparisonInBackground();
+   return true;
+  }
   const keys=[...recentComparisonReads.entries.keys(),...recentComparisonReads.pending.keys()];
   const previous=keys.reverse().map(key=>JSON.parse(key)).find(([id,left,right])=>id===selected.comparison.id&&selected.left.some(x=>x.id===left)&&selected.right.some(x=>x.id===right));
   if(previous){
@@ -251,7 +265,12 @@ document.addEventListener('change',event=>{
   S.comparisonExport=null;render();return;
  }
  const id=event.target.id,side=id==='comparison-source-left'?'left':id==='comparison-source-right'?'right':id==='comparison-operation'?'mode':null;
- if(side){resetComparisonDetails();S.comparisonSources[side]=event.target.value;S.comparisonData=null;S.comparisonExport=null;render();}
+ if(side){
+  ++comparisonReadEpoch;
+  resetComparisonDetails();S.comparisonSources[side]=event.target.value;
+  editedComparisonSources.set(S.resultComparison.comparison.id,{...S.comparisonSources});
+  S.comparisonData=null;S.comparisonReceipt=null;S.comparisonExport=null;render();
+ }
 });
 function comparisonColorLimit(d){const vals=d.classes.flatMap(c=>['heating','cooling','total'].map(m=>Math.abs(c[m+'_saved_MJ_m2_mean']||0)));return Math.max(1,Math.ceil(Math.max(1,...vals)/5)*5);}
 function comparisonColor(value,limit){if(value===null||!Number.isFinite(value))return [209,213,219];const t=Math.min(1,Math.abs(value)/limit),to=value<0?[33,102,172]:[178,24,43];return [247,247,247].map((c,i)=>Math.round(c+(to[i]-c)*t));}

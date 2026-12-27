@@ -41,6 +41,8 @@ def sample_key(plan, record, case):
         numerics=record['numerics'], mode=case['mode'], period=case['period'],
         step_minutes=case['step_minutes'], engine=plan['engine_files'],
         code=plan['code_hashes'], output=plan['output_contract'])
+    if case.get('thermal_recording'):
+        sample['thermal_requests']=case['model_sha256']
     if case.get('variable_profile'):
         sample['variables'] = case['variable_profile']['calibration']
     if case.get('probe_requirements'):
@@ -153,6 +155,22 @@ def retained_observation(root,plan,case,batch,state):
     return dict(batch=job['batch'],index=job['idx'],attempt=job['attempt'],
                 plan_sha256=batch['checksum'],result_sha256=job['result_sha256'],review_id=None,
                 scope='retained_observation',display_scope='本批次同源全量观测，不替代独立重跑')
+
+
+def thermal_summary(plan,record):
+    """Describe only frozen instructions, never the mutable editor selection."""
+    operation=record['factors']['condition']['operation']
+    control=operation.get('thermal_control')
+    spec=plan.get('thermal_plan')
+    if not (control or spec):
+        return {}
+    schedule='always' if (control or {}).get('availability')=='always' else 'inherit'
+    if schedule=='inherit' and any('available' in value for value in operation.get('overrides',{}).values()):
+        schedule='custom'
+    receipts=[c.get('thermal_recording') or {} for c in plan['cases']]
+    return {'thermal_summary':dict(control=control,schedule=schedule,plan=spec,
+        both=operation['mode']=='both',natural=operation['mode']=='natural',
+        recording={k:sum(int(r.get(k,0)) for r in receipts) for k in ('count','added','points')})}
 
 
 def estimate(root, plan, checksum):
@@ -293,7 +311,7 @@ def estimate(root, plan, checksum):
     counts = {}
     for j in state['jobs']:
         if any(b['id']==j['batch'] for b in existing): counts[j['status']]=counts.get(j['status'],0)+1
-    return dict(created=now(),id=ident,plan_sha256=checksum,case_count=len(cases),reusable=len(cases)-needed,
+    return dict(**thermal_summary(plan,record),created=now(),id=ident,plan_sha256=checksum,case_count=len(cases),reusable=len(cases)-needed,
         needs_compute=needed,invalid_cache=sum(c['cache_invalid'] for c in cases),cases=cases,groups=estimates,
         unknown_estimate_cases=unknown,excluded_history=excluded,serial_seconds=serial,
         ideal_parallel_seconds=ideal,assumed_parallel=lanes,additional_retained_bytes=retained,cpu=cpu,

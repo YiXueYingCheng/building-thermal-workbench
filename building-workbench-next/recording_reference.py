@@ -228,6 +228,9 @@ def reference(root, record, batch, index):
         contract = plan.get('output_contract','monthly_period_v1')
         result = dict(source=ref, city=case['city'], mode=case['mode'], period=case['period'],
                       step=case['step_minutes'], contract=contract, resources={})
+        from observation_inventory import choices
+        result['observation_surfaces'] = choices(model, dict(case, output_contract=contract))
+        result['view_token'] = token
         if case.get('variable_profile') or plan.get('probe_derivation'):
             result['derived'] = True
             return result

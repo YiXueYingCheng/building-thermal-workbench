@@ -9,9 +9,10 @@
 </head>
 <body>
 <main>
-<header><a href="/?panel=queue">← 计算队列</a><a href="/research-flow.html">研究问题 · 屋面与房间 ↗</a><span id="host"></span></header>
+<header><a href="/?panel=queue">← 计算队列</a><a id="roof-link" href="/research-flow.html">研究问题 · 屋面与房间 ↗</a><span id="host"></span></header>
 <div class="bar"><h1>从已有结果提问</h1><button id="refresh">刷新目录</button></div>
 <p class="sub">选取实际保存的读数，复制任务给能访问本机的 Agent。此页只读，不会提交计算或自动发送。</p>
+<p id="bound-notice" hidden class="sub">正在按图上位置核对原记录。</p>
 <div id="warning" role="alert" hidden></div>
 <div class="grid">
 <section id="fields" aria-label="筛选已保存的数据">

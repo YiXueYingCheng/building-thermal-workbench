@@ -30,6 +30,10 @@ TASKS = [
 TASK_DOCUMENTS = [
     dict(id='user-guide', name='从导入建筑到计算出图'),
     dict(id='agent-guide', name='Agent 调用指南'),
+    dict(id='ask-results', name='用中文查读数与方案对照'),
+    dict(id='oneflow', name='查屋面与相邻房间的峰值'),
+    dict(id='result-explorer', name='按对象或指标查原始记录'),
+    dict(id='result-sources', name='核对实际来源和导出范围'),
 ]
 
 def guide(version,catalog,root):

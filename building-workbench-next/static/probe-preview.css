@@ -1,3 +1,23 @@
+wb-observation-check{display:block;min-width:0;background:#f6f9f6;border:1px solid #ccded4;border-radius:12px;padding:16px;margin:14px 0;color:#21443b;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+wb-observation-check :is(.oi-heading,.oi-controls,.oi-answer,li,li>div:last-child){display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px}
+wb-observation-check :is(.oi-heading,.oi-answer) strong{font-size:16px;font-weight:650}
+wb-observation-check small,wb-observation-check details{display:block;font-size:13px;color:#52675e}
+wb-observation-check details{margin-bottom:6px}
+wb-observation-check details div{font-size:12px;margin:8px 0}
+wb-observation-check :is(summary,a){color:#145f4b;cursor:pointer}
+wb-observation-check .oi-controls{margin:12px 0;align-items:end}
+wb-observation-check .oi-controls label{display:grid;gap:3px;min-width:0;flex:1 1 155px;color:#34574b;font-size:13px}
+wb-observation-check .oi-controls label:has([data-oi=frequency]){flex-basis:82px}
+wb-observation-check .oi-controls :is(button,select){margin:0;min-height:38px;border:1px solid #b2cbbf;border-radius:8px;background:white;padding:7px;font-size:14px;max-width:100%;min-width:0}
+wb-observation-check .oi-controls button{background:#27614e;color:white;padding:7px 14px;text-align:center;justify-content:center;align-self:flex-end}
+#probe-preview wb-observation-check .oi-controls button{min-height:38px}
+wb-observation-check .oi-result{font-variant-numeric:tabular-nums}
+wb-observation-check ul{padding:0;margin:8px 0}
+wb-observation-check ul li{padding:9px 0;border-top:1px solid #dbe6df}
+wb-observation-check ul li:last-child{border-bottom:1px solid #dbe6df}
+wb-observation-check li span{color:#16624a}
+wb-observation-check li :is(.oi-missing,.oi-restricted,.oi-unverified){color:#895019}
+@media(max-width:540px){wb-observation-check{padding:12px}wb-observation-check .oi-controls label:first-child{flex-basis:100%}wb-observation-check .oi-controls button{flex:auto}}
 #probe-preview{width:min(660px,96vw);max-width:96vw;max-height:94dvh;margin:auto;padding:0;border-radius:16px;border:1px solid #c8d8d0;background:#fff;color:#183932;font-size:15px;line-height:1.55;overflow:hidden}
 #probe-preview[open]{display:flex;flex-direction:column}
 #probe-preview::backdrop{background:rgba(16,38,31,.36)}
@@ -136,3 +156,20 @@
  #probe-preview .pp-meter>div{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;padding:6px 8px}
  #probe-preview .pp-meter strong{font-size:14px}
 }
+#probe-preview .pp-where{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:10px 0 4px}
+#probe-preview .pp-where strong{font-size:14px}
+#probe-preview .pp-where button{background:#27614e;border-color:#27614e;color:white;font-weight:600}
+wb-observation-check:has(.oi-found) .oi-controls button{background:white;color:#27614e}
+wb-observation-check .oi-answer{padding:14px 16px;background:#e5f0e9;border-radius:8px;color:#134f3b;gap:12px}
+wb-observation-check .oi-answer div{flex:1 1 244px}
+wb-observation-check .oi-answer span{display:block;margin-top:4px;font-size:14px}
+wb-observation-check .oi-answer a{display:inline-block;padding:10px 16px;background:#205943;color:white;border-radius:8px;font-size:15px;font-weight:650;line-height:1.5;text-decoration:none;text-align:center}
+wb-observation-check .oi-answer a:hover,#probe-preview .pp-where button:hover{background:#154432}
+wb-observation-check .oi-result li a{margin-left:12px;text-underline-offset:3px}
+wb-observation-check .oi-check,wb-observation-check .oi-absent{background:#fbf2df;color:#764319}
+wb-observation-check .oi-origin{font-size:13px;color:#285342;margin:8px 0 0}
+wb-observation-check .oi-result:has(.oi-answer){margin-top:12px}
+wb-observation-check .oi-result li>div:first-child{min-width:0;flex:1 1 192px}
+wb-observation-check .oi-result li>div:last-child{margin-left:auto}
+wb-observation-check .oi-controls label:first-child{flex-grow:1.5}
+@media(max-width:540px){wb-observation-check .oi-answer{padding:12px}wb-observation-check .oi-answer a{flex:1 1 100%}wb-observation-check .oi-controls{gap:8px}wb-observation-check .oi-controls label:first-child{flex-basis:100%}}

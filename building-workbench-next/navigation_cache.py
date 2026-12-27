@@ -116,7 +116,7 @@ def geometry(record,catalog,root):
     import building_geometry
     building={k:v for k,v in record['factors']['building'].items() if k not in ('usage_profile','envelope_overrides')}
     context=[building,record['provenance']['adapter'],catalog.get('ordinary_buildings'),catalog.get('snapshot_id')]
-    value=cached(root,['geometry_with_roofs',building['id']],digest(context),lambda:[Path(root)/'data/current.json'],lambda:building_geometry.describe(record,catalog))
+    value=cached(root,['geometry_roof_planes_v1',building['id']],digest(context),lambda:[Path(root)/'data/current.json'],lambda:building_geometry.describe(record,catalog))
     return dict(value,record_id=record['id'],revision=record['revision'])
 def queue_state(queue,root):
     from output_storage import batch_destination

@@ -25,6 +25,7 @@ async function recoverInputFlow(m){
    finally{m.observingDaily=false;m.job=null;}
    return true;
   }
+  if(!await ThermalFlow.recover(m,job))return;
   if(m.lastRecovered===job.id&&job.state==='ready'){
    if(m.prepared&&m.prepared.id===job.result?.id){m.prepared=job.result;m.job=job;m.message=job.lifecycle?.label||m.message;}
    return;
@@ -59,6 +60,7 @@ function inputFlowDialog(){
 }
 function closeInputFlow(returnToOrigin=true){
  const v=inputFlowWindow;if(!v)return;
+ ThermalMap.dismiss();
  const dialog=inputFlowDialog();rememberInputFlowPlace(dialog);dialog.flowPlace=null;
  inputFlowWindow=null;inputFlowDialog().close();S.planningOpen=false;
  if(!returnToOrigin)return;
@@ -110,7 +112,7 @@ async function readInputFlowPreview(m){
 async function generateInputFlow(m){
  if(S.dirty)throw Error('请先返回方案并保存版本，再生成输入。');
  await inputFlowTask(m,'正在生成并核对模型输入…可以关闭窗口，稍后从“计算安排”回来查看。',async()=>{
-  const job=await api('/api/input-preparations',{id:m.id,revision:m.revision,kind:'generate'});
+  const job=await api('/api/input-preparations',{id:m.id,revision:m.revision,kind:'generate',thermal:ThermalFlow.request(m)});
   m.generated=await pollInputPreparation(m,job);m.lastRecovered=job.id;m.inspection=null;m.prepared=null;m.showInspection=false;m.caseReading=null;
   m.message=m.generated.reused?'已核对并复用本版本输入；没有启动计算。':'模型输入已保存；没有启动计算。';
   if(inputFlowCurrent(m)&&!S.dirty)S.generated=m.generated;
@@ -148,6 +150,7 @@ async function showInputFlowBudget(m){
  });
 }
 function rememberInputFlowPlace(d){
+ ThermalFlow.rememberPlace(d,inputFlowWindow?.model);
  const page=d.querySelector('.input-flow-body'),place=d.flowPlace;
  if(!page||!place)return;
  place.scroll=page.scrollTop;
@@ -199,10 +202,11 @@ function renderInputFlow(){
   body=`<details class="input-flow-settings"><summary>求解步长 ${S.record.numerics.step_minutes} 分钟 · ${esc(periodLabel(S.record.factors.scope.period))}</summary>${!S.record.factors.condition.controls?.length?materialControlSummary(S.record,S.dirty):''}${select('求解步长 / min','numerics.step_minutes',[1,2,5,10,15,30,60].map(x=>[x,String(x)]),S.record.numerics.step_minutes)}<p>修改步长后需返回方案保存版本。设备投入在计算队列中统一管理。</p>${ordinaryTimeBasis()}</details>`;
   if(v.design)body='<p class="muted">'+esc(v.design.label)+' · '+esc(periodLabel(S.saved.factors.scope.period))+' · '+esc(S.saved.numerics.step_minutes)+' min</p>';
   const editor=!v.design&&!full?wallEditor(m):'';
-  body+=outputResolutionMarkup(m,editor);
+  body=ThermalFlow.before(m)+body+ThermalFlow.work(m)+outputResolutionMarkup(m,editor)+ThermalFlow.summary(m);
   if(!S.dirty)body+=stackPlanSummary(S.saved);
   if(S.dirty)body+='<p class="warning">当前有未保存修改，请先返回方案保存版本。已有模型仍属于原保存版本。</p>';
   if(!full&&g){body+=`<section class="input-flow-result"><h3>模型输入已就绪</h3><p>${g.case_count} 个算例 · 已保存 v${m.revision} · 尚未由此操作提交计算。</p><p class="muted">下表为已生成模型；变化数相对源模型，不是相对上一次编辑，也不是错误数量。</p>${caseListView('generated')}<button data-input-flow="inspect"${m.pending?' disabled':''}>查看模型差异与实际参数</button><details><summary>来源与完整记录</summary><a href="/api/model-inputs/${esc(g.id)}/manifest.json" target="_blank" rel="noopener">差异与来源清单 ↗</a> · <a href="/api/model-inputs/${esc(g.id)}/record.json" target="_blank" rel="noopener">绑定方案版本 ↗</a><p><button data-input-flow="generate"${m.pending?' disabled':''}>重新核对并生成输入</button></p></details></section>`;}
+  else if(!full&&ThermalFlow.pendingPreview(m))body+=ThermalFlow.pendingPreview(m);
   else if(!full&&p){
    const issues=new Set([...(p.errors||[]),...(p.requirements||[]),...(p.generation?.reasons||[])]);
    body+='<h3>待生成的算例</h3>';
@@ -215,6 +219,7 @@ function renderInputFlow(){
  const phase=m.prepared||m.job?.kind==='prepare'?3:g||m.job?.kind==='generate'?2:1;
  const next=m.prepared?'budget':g?'prepare':'generate',label={budget:m.prepared?.existing_batch?'查看已有计算批次':'前往预算与提交',prepare:'准备计算清单（不计算）',generate:'生成模型输入（不计算）'}[next];
  d.innerHTML=`<header class="viewer-head"><div><p class="muted">${esc(m.name)} · 已保存 v${m.revision}</p><h2 id="input-workflow-title">计算安排与输入核对</h2></div><button data-input-flow="close">返回方案</button></header><div class="input-flow-steps" aria-label="输入准备进度"><span class="${phase===1?'current':''}">1 核对算例</span><span class="${phase===2?'current':''}">2 生成与检查输入</span><span class="${phase===3?'current':''}">3 预算与提交</span></div><div class="input-flow-body">${v.detail&&m.inspection?(m.inspection.record.id===S.saved.id&&m.inspection.record.revision===S.saved.revision?materialControlSummary(S.saved):''):S.record.factors.condition.controls?.length||v.design?materialControlSummary(S.record,S.dirty):''}${body}</div><footer class="viewer-foot input-flow-footer"><div id="input-flow-status" role="status" aria-live="polite" class="${m.error?'warning':m.pending?'input-flow-pending':''}"><strong>${esc(!v.detail&&S.dirty?'修改尚未保存。请先返回方案保存，再核对输入和预算。':full?'核对原件不会启动计算。':m.error||m.message||'生成输入与准备清单均不启动计算。')}</strong><div id="input-flow-progress">${full?'':inputProgressMarkup(m)}</div>${m.pending?'<p>可翻页、关闭后返回；生成完成后仍需明确提交计算。</p>':''}</div><div class="actions">${full?recordingAction(m):v.detail?'<button data-input-flow="back">返回输入摘要</button>':`<button class="primary" data-input-flow="${next}"${m.pending||m.recovering||S.dirty||(!g&&!p?.generation?.supported)?' disabled':''}>${S.dirty?'保存后可继续':label}</button>`}<button data-input-flow="close">返回方案</button></div></footer>`;
+ ThermalFlow.connect(d,m,v);
  if(full){
   const steps=d.querySelector('.input-flow-steps');
   steps.setAttribute('aria-label','全量记录核对流程');
@@ -233,6 +238,7 @@ function renderInputFlow(){
 }
 async function inputFlowButton(b){
  const m=inputFlowWindow?.model;if(!m)return;
+ if(b.dataset.thermAction)return ThermalFlow.click(m,b);
  const op=b.dataset.inputFlow;if(op==='close'){closeInputFlow();return;}
  if(op==='choose-daily'){selectRecording(m,'custom','timeseries_daily_v1');inputFlowDialog().querySelector('[data-rec-rate]:checked')?.focus();return;}
  if(op==='use-compact'){selectRecording(m,'compact');inputFlowDialog().querySelector('[data-record-tier]:checked')?.focus();return;}
@@ -249,6 +255,7 @@ async function inputFlowButton(b){
  if(b.dataset.action==='close-input-detail'&&m.caseReading){m.caseReading.visible=false;renderInputFlow();return;}
  if(recordScope(m).active==='full'&&!inputFlowWindow.detail)return;
  if(op==='preview')return readInputFlowPreview(m);
+ if(['generate','prepare','budget'].includes(op)&&!ThermalFlow.ready(m))return;
  if(op==='generate')return generateInputFlow(m);
  if(op==='inspect'||b.dataset.inspectInput)return inspectInputFlow(m,b.dataset.inspectInput||m.generated.id);
  if(op==='prepare')return prepareInputFlow(m,m.generated.id);

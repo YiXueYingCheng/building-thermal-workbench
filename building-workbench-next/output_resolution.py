@@ -96,7 +96,7 @@ def check_timestep_sources(columns, retained, model=None, *, optional_period=fro
             require((name,key) in available, '原模型指定的逐步对象或指标缺失，请核对 '+key+' · '+name+'。')
 
 
-def _ordinary_timestep(db, model, dictionary):
+def _ordinary_timestep(db, model, dictionary, extra_monthly=()):
     """Match the ordinary main list, without assigning summaries to extra probes."""
     requested = _requested_frequencies(model)
     def frequencies(row):
@@ -114,7 +114,7 @@ def _ordinary_timestep(db, model, dictionary):
         freqs = frequencies(row)
         # An hourly wall observation or a RunPeriod-only warmup handle
         # does not imply a Timestep request. Unknown rows still need a match.
-        if 'timestep' not in freqs and (freqs & {'hourly','daily'} or freqs == {'runperiod'}):
+        if ('timestep' not in freqs and (freqs & {'hourly','daily'} or freqs == {'runperiod'})) or (row['Name'].casefold(), (row['KeyValue'] or '').casefold()) in extra_monthly:
             continue
         summaries.append(label(row))
 
@@ -211,9 +211,18 @@ def verify(db, case, model):
     require(len(keys)==len(dictionary), '明细变量／对象重复或包含非预期表计。')
     extra = set()
     if contract=='timeseries_timestep_v1':
-        extra = _ordinary_timestep(db, model, dictionary)
+        thermal_rows=(case.get('thermal_recording') or {}).get('requests')
+        monthly_only=()
+        if thermal_rows:
+            from g58_check import unpaired_monthly_keys
+            monthly_only=unpaired_monthly_keys(model,thermal_rows)
+        extra = _ordinary_timestep(db, model, dictionary, monthly_only)
     else:
         _required(model, keys)
+        thermal_rows=(case.get('thermal_recording') or {}).get('requests')
+        if thermal_rows:
+            from g58_check import detail_only_ids
+            extra=detail_only_ids(model,thermal_rows,dictionary)
     grouped={}
     for part in db.execute('''SELECT r.ReportDataDictionaryIndex,t.Month, COUNT(*) n,COUNT(DISTINCT r.TimeIndex) unique_n,
             MIN(t.Interval) min_interval, MAX(t.Interval) max_interval,

@@ -95,6 +95,25 @@ async function openPanelDestination(params){
  }
  const batch=S.execution.batches.find(b=>b.id===params.get('batch'));
  const raw=params.get('index'),job=batch&&/^\d+$/.test(raw||'')&&batch.jobs.find(j=>j.idx===Number(raw));
+ // Archived, indexed results have no active job. Open only an exact pinned
+ // reading, never a retry, an adoption, or an unverified fallback.
+ if(!batch&&kind==='case'&&params.get('section')==='result'&&params.has('explorer')&&
+    !['selected_batch','selected_index','probe','fromBudget','thermal','compareOutputs'].some(k=>params.has(k))&&
+    [...params.keys()].every(k=>params.getAll(k).length===1)&&/^\d+$/.test(raw||'')){
+  const id=params.get('batch'),index=Number(raw),pin=explorerPin(params);
+  await loadResultIndex();
+  if(S.view!=='execution')return;
+  const archived=S.resultIndex?.batches.filter(r=>r.id===id&&r.archive_scope);
+  if(archived?.length===1){
+   S.view='result-index';render();
+   if(!await loadBatchResults(id,true,false,{index,sha:pin.sha}))return;
+   const d=S.executionResults,row=d?.results.find(r=>r.index===index);
+   if(!d?.archive_scope||d.id!==id||!row?.accepted||!batchCanExplore(d,row)||
+      row.evidence.result_sha256!==pin.sha)throw Error('原结果标识不符，已停止定位。');
+   batchLocationPicks.set(d,index);drawQueueResult();
+   await openExplorer(row.evidence,null,pin);return;
+  }
+ }
  if(!job)throw Error('这条算例已不在当前队列，请核对批次或地点。');
  revealPanelBatch(batch,job);
  const section=params.get('section');
@@ -156,6 +175,15 @@ async function openPanelDestination(params){
  const adopted=adoptedResultPin(job,params.get('sha'));
  if(section==='result'&&(adopted||['passed','reused','review'].includes(job.status))){
   const source=params.get('fromBudget')==='1'?{index:job.idx,sha:params.get('sha')}:adopted;
+  if(params.get('thermal')==='1'){
+   if(!await loadBatchResults(batch.id,true,false,source)||S.executionResults?.id!==batch.id)return;
+   const row=S.executionResults.results.find(r=>r.index===job.idx),ev=row?.evidence;
+   if(!ev?.result_sha256||params.getAll('sha').length!==1||params.get('sha')!==ev.result_sha256||row.accepted!==true||!['passed','reused'].includes(row.status))
+     throw Error('热湿记录的来源或状态已变化，请从原批次重新核对。');
+   const location={batch:ev.batch_id,index:ev.index,sha:ev.result_sha256};
+   for(const key of ['metric','room','grain','day'])if(params.has(key))location[key]=params.get(key);
+   ThermalView.open(location);return;
+  }
   if(await loadBatchResults(batch.id,true,false,source)&&S.executionResults?.id===batch.id&&S.executionResults.results.length>1){
    await openQueueCase(S.queueResultWindow,job.idx);
   }
@@ -252,7 +280,7 @@ function drawQueueResult(){
  const v=S.queueResultWindow;if(!v||v.suspended)return;
  const d=queueResultDialog();
  const receipt=v.verified&&!v.error&&!v.pending?`<p class="muted" data-batch-read-status>${v.reused?'已读取最近核验的结果 · 登记与文件状态一致':'本次已完成内容核验'} · ${esc(readableTime(v.verified))}</p>`:'';
- d.innerHTML=`<header class="viewer-head"><h2 id="queue-result-title">计算结果与核验</h2><button data-action="close-execution-results">${S.view==='result-index'?'关闭并返回索引':'关闭并返回任务'}</button></header><div class="focused-body">${v.error?'<p class="warning" role="alert">'+esc(v.error)+'</p>':''}${v.pending?(v.preview?'<p role="status">正在确认上次核验后有无变化…</p><div inert>'+navigationResultsMarkup()+'</div>':'<p role="status">正在核验批次文件。可以先关闭窗口。</p>'):receipt+navigationResultsMarkup()}</div>`;
+ d.innerHTML=`<header class="viewer-head"><h2 id="queue-result-title">计算结果与核验</h2><button data-action="close-execution-results">${S.view==='result-index'?'关闭并返回索引':v.trigger?.closest?.('#comparison-results')?'关闭并返回对照':'关闭并返回任务'}</button></header><div class="focused-body">${v.error?'<p class="warning" role="alert">'+esc(v.error)+'</p>':''}${v.pending?(v.preview?'<p role="status">正在确认上次核验后有无变化…</p><div inert>'+navigationResultsMarkup()+'</div>':'<p role="status">正在核验批次文件。可以先关闭窗口。</p>'):receipt+navigationResultsMarkup()}</div>`;
  if(v.restore&&!v.pending){
   for(const [selector,open] of [['.batch-one-filter',v.restore.filtersOpen],['.batch-basis',v.restore.basisOpen]]){
    const details=d.querySelector(selector);if(details)details.open=!!open;
@@ -302,6 +330,7 @@ loadBatchResults=async function(id,reset=false,force=false,source=null){
     }
    }
    if(d.dataset_sha256!==S.executionResults?.dataset_sha256)S.batchExport=null;
+   keepBatchLocation(S.executionResults,d);
    S.executionResults=d;v.verified=read.verified;v.reused=read.reused;
    return true;
  }catch(e){
@@ -367,6 +396,9 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
  }
  if(b.dataset.queueFollowup){
   e.stopImmediatePropagation();void openStepFollowup(b);return;
+ }
+ if(b.dataset.sourceBatch&&b.closest('#comparison-results')){
+  e.stopImmediatePropagation();b.focus({preventScroll:true});void loadBatchResults(b.dataset.sourceBatch,true);return;
  }
  if(b.dataset.batchResults){e.stopImmediatePropagation();void loadBatchResults(b.dataset.batchResults,true);return;}
 },true);

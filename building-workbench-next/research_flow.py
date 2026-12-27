@@ -15,7 +15,7 @@ from result_purpose import preview
 
 
 def filters(query):
-    allowed = {'city', 'surface', 'start', 'end', 'focus', 'batch', 'index', 'sha', 'frequency', 'days', 'season'}
+    allowed = {'city', 'surface', 'start', 'end', 'focus', 'batch', 'index', 'sha', 'frequency', 'days', 'season', 'minutes', 'brief'}
     require(isinstance(query,dict) and set(query)<=allowed, '研究范围只能包含地点、来源、屋面、时段及指标。')
     f = {}
     for k,v in query.items():
@@ -32,6 +32,13 @@ def filters(query):
     require(f.setdefault('focus','outside') in ('outside','inside','inward')
             and f.setdefault('frequency','auto') in ('auto','Timestep','Hourly')
             and f.get('season','summer')=='summer','请核对观测量、保存频率或季节。')
+    require(f.get('brief','1')=='1', '精简返回请使用 brief=1。')
+    if 'minutes' in f:
+        require(re.fullmatch(r'[1-9][0-9]?',f['minutes']) and int(f['minutes'])<=60,
+                '请填写 1 至 60 的整数分钟。逐日或更粗的值无法回答日内峰值。')
+        wanted = 'Hourly' if f['minutes']=='60' else 'Timestep'
+        require(f['frequency'] in ('auto',wanted), '指定的分钟数与保存频率不一致。')
+        f['frequency'] = wanted
     require('days' not in f or f['days'].isdigit() and 1<=int(f['days'])<=31, '请指定 1 至 31 天。')
     require(('start' in f)==('end' in f),'请选择完整日期范围。')
     if 'start' in f:
@@ -138,7 +145,10 @@ def _answer(root,store,query):
         p=r['parent'] or {}
         if (p.get('batch'),p.get('index'),p.get('sha256')) not in refs:
             originals.append(r)
-        r['link']='/research-questions.html?'+urlencode(_params(f,r))
+        if 'minutes' in f and f['frequency']=='Timestep' and r.get('step_minutes')!=int(f['minutes']):
+            r['frequency_mismatch']=True
+        else:
+            r['link']='/research-questions.html?'+urlencode(_params(f,r))
     if any(r not in eligible and r['status'] in ('passed','reused','review') for r in sources):
         return dict(result,message='有的来源用途受限。请选择要核对的原算例，不会自动换用另一份结果。')
     if len(originals)!=1:
@@ -146,6 +156,11 @@ def _answer(root,store,query):
     primary=originals[0]
     if primary.get('purpose',{}).get('state') == 'unexamined':
         return dict(result,message='请先选定这份汇总，再核对用途与记录。')
+    if primary.get('frequency_mismatch'):
+        step = primary.get('step_minutes') or '未核实'
+        return dict(result, status='unavailable', original=primary, reason='frequency_mismatch',
+                    message=f"指定每 {f['minutes']} 分钟。该算例求解步长为 {step} 分钟，逐步与逐时均不匹配。"
+                            '请明确改选保存频率或另选来源。未替换记录，也未估计补算量。')
     if 'start' not in f and days(primary['period'])>31:
         primary.pop('link',None)
         return dict(result,message='请选择原时段内连续 1 至 31 天，再核对屋面和房间的记录。')
@@ -204,12 +219,39 @@ def _answer(root,store,query):
 
 def resolve(root,store,query):
     result=_answer(root,store,query)
+    original=result.get('original')
+    scope=result['scope']
+    if original:
+        scope={**scope, **{k:original[k] for k in ('batch','index','sha')}}
+    result['query_url']='/api/research-flow?'+urlencode(scope)
+    full={k:v for k,v in scope.items() if k!='brief'}
+    result['question_url']='/research-flow.html?'+urlencode(full)
+    if result.get('reason')=='frequency_mismatch':
+        result['frequency_note']='未读取其他频率的峰值。'
+        return result
     if result['status']=='unavailable' and result['choices'] and not result.get('answer'):
         result['frequency_note']='用途登记不代表测点齐全。核对依据只读原件，不会签收或提交。'
         return result
     result['frequency_note'] = (result.get('answer') or {}).get(
         'frequency_note', '尚未确定唯一来源，不能确认模型求解步长或实际保存频率。')
     answer = result.get('answer') or {}
+    if result['status']=='ready':
+        # Locations always follow the measured source, including a proven derivative.
+        ref=answer['source']
+        if 'minutes' in scope:
+            require(answer['saved_minutes']==int(scope['minutes']), '实际记录与指定分钟数不符，请重新核对来源。')
+        for day in answer['days']:
+            for key, variable in zip(('surface_peak','air_peak'),answer['required'],strict=True):
+                peak=day[key]
+                where=dict(batch=ref['batch'],index=ref['index'],sha=ref['summary_sha256'],
+                           variable=variable['variable'],time=peak['start'])
+                peak['reading_url']='/api/result-timeline/reading?'+urlencode(
+                    dict(where,start=day['date'],end=day['date']))
+                peak['catalog_url']='/agent-tasks.html?'+urlencode(dict(where,day=day['date']))
+                peak['chart_url']=result['link']+'&point='+str(peak['point'])
+    if 'brief' in scope and answer:
+        answer['intervals_returned_in_full']=len(answer.pop('series',[]))
+        result['full_url']='/api/research-flow?'+urlencode(full)
     other = answer.get('alternative')
     if other and result['status'] in ('missing', 'unavailable'):
         requested = '逐步' if answer['frequency']=='Timestep' else '逐时'

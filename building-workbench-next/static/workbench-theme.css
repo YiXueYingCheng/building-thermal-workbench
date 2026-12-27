@@ -2135,3 +2135,13 @@ label.sc-option-main{cursor:pointer}
  .sc-option-main{gap:8px}
  .sc-pick-footer button{padding:.48rem .6rem;font-size:.9rem}
 }
+.topbar .phase-line{display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:0;align-items:center}
+.topbar .phase-line a{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:8px 14px;min-height:40px;border-radius:9px;font-size:14px;line-height:1.45;font-weight:600;white-space:nowrap;text-decoration:none;color:#245542;border:1px solid #ccdcd3;background:white}
+.topbar .phase-line a:first-child{color:white;background:#235e4c;border-color:#235e4c}
+.topbar .phase-line a:hover{background:#eef5f0}
+.topbar .phase-line a:first-child:hover{background:#174635}
+.topbar .phase-line a:focus-visible{outline:3px solid #bd8533;outline-offset:3px}
+@media(max-width:680px){.topbar .phase-line{width:100%}.topbar .phase-line a{flex:1 1 auto;padding:8px}}
+.cm-report .cm-adopted{display:flex;align-items:baseline;gap:6px 14px;flex-wrap:wrap;padding:10px 14px;border-radius:8px;background:#f5f7f4;border-left:3px solid #699181;font-size:14px;line-height:1.5;color:#3a5049;margin:8px 0;overflow-wrap:anywhere}
+.cm-report .cm-adopted b{color:#244a3c;font-weight:650}
+.cm-report .cm-adopted>div{flex:1 1 24rem}

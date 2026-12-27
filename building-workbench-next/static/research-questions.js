@@ -50,6 +50,7 @@ function showPurpose(v) {
 async function batches(){
   ResultPurpose.reset();showPurpose(null);
   clear();source=null;savedChoice={};requested=null;
+  $('from-question').href='/research-flow.html';
   $('change').hidden=true;$('scope').open=true;
   $('scope-label').textContent='选择已计算的方案与地点';
   $('batch').parentElement.hidden=$('case').parentElement.hidden=false;
@@ -102,18 +103,18 @@ function selectCase(){
 }
 function applyQuestion(event){
   event.preventDefault();
-  const text=$('question').value.trim();
-  const ids=text.match(/\bS_[0-9]+\b/gi)||text.match(/S_[0-9]+/gi)||[];
-  const candidates=[
-    ['outside',/外表面|屋面外温|屋顶外温/],
-    ['inside',/内表面(?!导热|热流)|屋面内温|屋顶内温/],
-    ['inward',/导热|热流/]
-  ].filter(([,re])=>re.test(text));
-  if(!/屋面|屋顶/.test(text)||!/温|热|峰/.test(text)||/提交|重算|删除|导入|预算|能耗|负荷|用电|舒适度|相位|操作温度|墙面|湿度/.test(text)
-     ||ids.length>1||candidates.length>1){
-    $('intent').textContent='未切换问题。请只提一项屋面指标和一面屋面，或直接在下方选择。';return;
+  let target;
+  try {
+    const text=$('question').value;
+    target=RoofQuery.target(text);
+    const freq=RoofQuery.frequency(text);
+    if(freq.minutes && freq.frequency==='Timestep' && current?.source?.step_minutes!==Number(freq.minutes))
+      throw Error('无法按指定分钟数定位。请在“从问题查找”核对保存频率和批次。');
+    if(freq.frequency!=='auto')$('frequency').value=freq.frequency;
   }
-  const key=candidates[0]?.[0]||'outside';
+  catch(error){ $('intent').textContent=error.message;return; }
+  const key=target.focus;
+  const ids=target.surface?[target.surface]:[];
   $('focus').value=key;
   $('scope').open=true;
   $('intent').textContent=`按「${focusTitles[key]}与相邻热区空气均温」理解。请确认批次、地点和日期。分析仅说明同时段变化与峰值先后。`;
@@ -149,9 +150,11 @@ async function read(params=null,point=null){
     $('focus').value=r.focus;$('start').value=r.start;$('end').value=r.end;
     $('frequency').value=p.frequency||'auto';
     $('scope').open=!r.surface||r.status==='choose';
+    $('from-question').href='/research-flow.html?'+query({...source,...controls()});
     position=point==null?(r.days[0]?.surface_peak.point||0):Number(point);
     pinned=point!=null;
     paint();
+    if(point!=null) $('plot')?.scrollIntoView({block:'center'});
   }catch(e){if(serial===sequence)invalid(e,()=>read(p,point));}
 }
 function hint(d){
@@ -244,6 +247,7 @@ function mark(j,save=true){
   const line=$('cursor');
   line.setAttribute('x1',x);line.setAttribute('x2',x);
   for(const [i,d] of chart.metrics.entries()){
+    $('lookup-'+i).href='/agent-tasks.html?'+query({...source,variable:d.variable,day:v.date,time:v.start});
     $('read-'+i).textContent=`${v[d.key].toFixed(4)} ${d.unit}`;
     $('dot-'+i).setAttribute('cx',x);
     $('dot-'+i).setAttribute('cy',chart.ys[i](v[d.key]));
@@ -276,8 +280,8 @@ function draw(){
       ys[i]=y;
       const pts=rows.map((v,j)=>x(j).toFixed(2)+','+y(v[d.key]).toFixed(2)).join(' ');
       const air=d.key==='air';
-      svg+=`<polyline fill="none" stroke="var(--${air?'air':'main'})" stroke-width="2.1"
-        ${air?'stroke-dasharray="7 3"':''} stroke-linejoin="round" points="${pts}"/>`;
+      svg+=`<polyline fill="none" stroke="var(--${air?'air':'main'})" stroke-width="${rows.length>width?1.4:2.1}"
+        stroke-linejoin="round" points="${pts}"/>`;
     }
   }
   const per=1440/current.target_minutes;
@@ -295,7 +299,7 @@ function draw(){
 function setupChart(){
   const plot=$('plot');
   $('lineup').innerHTML=current.required.filter(d=>d.state==='available').map((d,i)=>
-    `<b class="${d.key==='air'?'air':'roof'}">${esc(d.object)} · ${d.label}　<span id="read-${i}"></span></b>`).join('');
+    `<b class="${d.key==='air'?'air':'roof'}">${esc(d.object)} · ${d.label}　<span id="read-${i}"></span>　<a id="lookup-${i}" target="_blank" rel="noopener" aria-label="核对${esc(d.object)} 的${esc(d.label)}读数">查读数 ↗</a></b>`).join('');
   draw();
   $('slider').oninput=e=>{pinned=true;mark(Number(e.target.value));};
   $('follow').onchange=e=>{

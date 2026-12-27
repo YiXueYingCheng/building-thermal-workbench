@@ -327,8 +327,22 @@ async function startWorkbench(){
   return;
  }
  const target=new URLSearchParams(location.search);
- if(target.get('panel')==='editor'&&target.get('arrange')==='1'&&S.saved?.id===target.get('record')
-    &&String(S.saved.revision)===target.get('revision')){
+ if(target.get('panel')==='result-index'){
+  S.view='result-index';render();
+  const pending=loadResultIndex();
+  if(target.has('study'))SavedStudy.fromURL(target);
+  await pending;
+  if(S.view==='result-index'){
+   render();
+   // A batch link opens the location selector. It never guesses a case or an adopted run.
+   if(target.has('batch')&&!target.has('study')&&!target.has('index')&&!S.queueResultWindow){
+    const matches=S.resultIndex?.batches?.filter(item=>item.id===target.get('batch'));
+    if(target.getAll('batch').length===1&&matches?.length===1)await loadBatchResults(matches[0].id,true);
+    else notice('未能在本工作台定位该批次，请从结果索引选择。','error');
+   }
+  }
+ }else if(target.get('panel')==='editor'&&target.get('arrange')==='1'&&S.saved?.id===target.get('record')
+    &&(!target.has('revision')||String(S.saved.revision)===target.get('revision'))){
   S.view='editor';render();openInputFlow(true);
  }else if(target.get('panel')==='material-site-grid'){
   openComparisonDesign(document.body,{id:target.get('design'),revision:Number(target.get('revision')),materialSite:target.get('site_id')});
@@ -347,6 +361,10 @@ async function startWorkbench(){
  }else if(target.get('panel')==='compare'){
   S.view='compare';S.comparePage='overview';S.comparisonSearch=target.get('q')||'';S.comparisonLibraryPage=0;
   render();
+  if(target.getAll('thermal').some(v=>v==='archive'||v==='proof')){
+   notice('此链接来自隔离体验，当前工作区未附带该组资料。请自行选择已有对照。','error');
+   return;
+  }
   if(target.has('comparison')){
    try{
     await openSavedComparison(target.get('comparison'),true);

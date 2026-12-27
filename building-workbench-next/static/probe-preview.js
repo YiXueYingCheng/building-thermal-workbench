@@ -35,7 +35,7 @@ const showProbePreview=(()=>{
   const body=find('.pp-body');
   if(!active?.data||!body)return;
   active.state.top=active.restoreTop??body.scrollTop;
-  active.state.open=!!find('details')?.open;
+  active.state.open=!!find('[data-pp-building]')?.open;
   const details=find('[data-pp-evidence]');
   if(details)active.state.more=details.open;
   place(active,true);
@@ -76,6 +76,12 @@ const showProbePreview=(()=>{
  }
  function selection(a,changed=false){
   const {data:p,state:s,where:w}=a,t=total(p),n=s.picks.size,delta=t.target-t.saved;
+  if(typeof observationCheck==='function' && find('.pp-inventory')){
+   const fields=changed?[...new Set([...(a.question?.fields.filter(k=>w.fields[k]!=null)||[]),...s.picks])]:
+    (s.inventoryFields||a.question?.fields||[]);
+   s.inventoryFields=fields;
+   find('.pp-inventory').innerHTML=observationCheck(p,[{wall:a.surface,zone:w.zone,kind:w.kind}],fields);
+  }
   const base=a.inv.dictionary.filter(r=>!r.IsMeter&&!r.SourceDictionaryIndex&&r.ReportingFrequency==='Zone Timestep').length;
   const selected=stats('只补所选',n,p.points,Object.values(w.fields).every(id=>id!=null)?'无需补测':'未选缺项',n>0);
   if(changed)find('.pp-counts').firstElementChild.outerHTML=selected;
@@ -112,25 +118,27 @@ const showProbePreview=(()=>{
   const list=Object.entries(w.fields).map(([k,id])=>{
    const name=labels[k]+' <small>'+units[k]+'</small>';
    if(id!=null)return `<div class="pp-line"><span>${name}</span><button data-pp-read="${Number(id)}">查看已存曲线 ↗</button></div>`;
-   return `<label class="pp-line"><span><input type="checkbox" data-pp-field="${k}" ${s.picks.has(k)?'checked':''}>${name}</span><span>未保存</span></label>`;
+   return `<label class="pp-line"><span><input type="checkbox" data-pp-field="${k}" ${s.picks.has(k)?'checked':''}>${name}</span><span>原批次未保存</span></label>`;
   }).join('');
   const rows=Object.entries(p.totals).map(([k,v])=>`<tr><th scope="row">${labels[k]}</th><td>${v.saved} / ${v.target}</td><td>${count((v.target-v.saved)*p.points)}</td></tr>`).join('');
   const full=monthPeriodText(p.period);
   const windowInfo=variableWindow(p.points*p.step_minutes/1440,p.step_minutes,p.period);
   find('.pp-body').innerHTML=`
    <div class="pp-source">${esc(p.city)} · ${esc(full)} · 每 ${p.step_minutes} 分钟<br>${esc(p.record_name)} v${p.revision} · 算例 ${p.index+1} · 批次尾号 ${esc(p.batch.slice(-8))}</div>
+   <div class="pp-where"><strong>相对原批次的读数增量</strong><button type="button" data-pp-inventory>先查已有数据 ↓</button></div>
    <div class="pp-counts" aria-live="polite"></div>
-   <div class="pp-rule">上方增量相对原批次。若可复用，实际新增计算为 0 项。沿用原算例完整时段，每条序列 ${count(p.points)} 个读数。图上截取的日期只影响查看范围。</div>
+   <div class="pp-rule">点「先查已有数据」，有同条件记录就能直接看图。上方按原算例完整时段计，每条 ${count(p.points)} 个读数。图上截取的日期只影响查看范围。</div>
    <h3>${w.kind==='roof'?'屋面':'外墙'} ${esc(a.surface)} <small>相邻热区 ${esc(w.zone)}</small></h3>
    <p class="pp-status" aria-live="polite"></p>
    <div class="pp-list">${list}</div>
-   <details ${s.open?'open':''}><summary>整栋范围 · 已存 ${t.saved} / ${t.target} 条逐步序列</summary>
+   <div class="pp-inventory"></div>
+   <details data-pp-building ${s.open?'open':''}><summary>整栋范围 · 已存 ${t.saved} / ${t.target} 条逐步序列</summary>
     <p>${p.walls} 面外墙、${p.roofs} 个屋面、${p.zones} 个热区${p.systems?'和 '+p.systems+' 个理想负荷系统':'，未计冷热需求'}。同一房间只计一次室温。</p>
     <table><thead><tr><th>指标</th><th>已有 / 目标</th><th>新增读数</th></tr></thead><tbody>${rows}</tbody></table>
     <p>不含门窗、材料层节点、表计及其他引擎变量。月度和整段汇总不计入逐步读数。仅比较记录量，不能据此推算文件大小和计算耗时。</p>
    </details>
    <section class="pp-next">
-    <h3>下一步 · 先查可复用结果</h3>
+    <h3>核对完整补测清单</h3>
     <div class="pp-actions"><button class="primary" data-pp-plan="selected">核对所选补测</button>
     <button data-pp-plan="envelope">核对整栋详细记录</button>
     <button data-pp-plan="variables" ${windowInfo.limit?'disabled':''}>核对全变量试验</button></div>
@@ -138,6 +146,13 @@ const showProbePreview=(()=>{
     <div class="pp-proposal" aria-live="polite"></div>
    </section>`;
   selection(a);
+  const jump=find('[data-pp-inventory]');
+  if(!find('wb-observation-check'))jump.hidden=true;
+  jump.onclick=()=>{
+   const box=find('wb-observation-check');
+   if(!box)return;
+   box.showCheck();
+  };
   if(windowInfo.limit){
    find('.pp-all div').textContent='超出范围';
    find('.pp-all small').textContent='按原例完整时段核对';

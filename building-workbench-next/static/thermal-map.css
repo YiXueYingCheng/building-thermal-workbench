@@ -1,0 +1,131 @@
+/* Spatial scopes in the calculation plan. */
+#input-workflow-dialog .tp-row,.tp-title,.tp-bulk,.tp-fixed-tools,.th-review,.tp-fixed-tools>span{
+ display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;min-width:0
+}
+.tp-title,.tp-fixed-tools,.th-review{justify-content:space-between}
+#input-workflow-dialog .tp-map{display:inline-flex;align-items:center;gap:6px;border:1px solid #9cbcac;background:white;color:#17553d;font-weight:600;min-height:35px;font-size:.91rem;padding:6px 11px}
+#input-workflow-dialog .tp-map:hover{background:#e0f1e8;border-color:#296349}
+#input-workflow-dialog .tp-map svg{width:18px;height:18px;flex-basis:18px}
+#input-workflow-dialog .tp-bulk button,#input-workflow-dialog .tp-fixed-tools button{font-size:.88rem;min-height:30px;padding:4px 9px;background:#fff;color:#275a49}
+.tp-bulk span{font-size:.87rem;color:#465e55;font-variant-numeric:tabular-nums}
+.tp-bulk button:disabled{opacity:.52}
+.tp-pair,.tp-scopes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+.tp-pair{margin-bottom:14px}
+.tp-pair div{padding:10px 14px;border-left:3px solid #458568;background:#edf6f1;align-self:stretch}
+.tp-pair div+div{border-color:#5a8496;background:#f0f5f8}
+.tp-pair span{display:block;color:#3c544e;font-size:.92rem;line-height:1.6;margin-top:2px}
+.tp-scopes{margin-top:14px}
+.tp-scopes:has(.tp-list:only-child),.tp-scopes:has(.th-more[open]),.tp-scopes:has(.tp-rooms .tp-list){grid-template-columns:minmax(0,1fr)}
+.tp-scope:only-child{grid-column:1/-1}
+.tp-range{font-style:normal;font-size:.84rem;line-height:1.5;align-self:flex-start;padding:2px 8px;background:#dbebe1;border-radius:5px;color:#28543e;font-weight:600}
+.th-goal[data-goal-key=roof] .tp-range{background:#dce9ee;color:#254f65}
+.th-goal:is([data-goal-key=sensible],[data-goal-key=supply]) .tp-range{background:#e8ebdc;color:#475333}
+.tp-scope{border:1px solid #d7e4db;border-left:4px solid #548b72;border-radius:10px;background:#f6faf7;padding:12px 15px;min-width:0;align-self:stretch}
+.tp-faces{background:#f4f8fa;border-color:#d5e2e8;border-left-color:#60879b}
+.tp-scope>.tp-row{margin-top:8px;font-size:.94rem}
+.tp-scope .tp-row>strong{color:#234f40}
+.tp-scope p,#input-workflow-dialog .tp-scope p{margin:6px 0 0;font-size:.89rem;color:#455c54;line-height:1.58}
+#input-workflow-dialog .tp-faces .th-more{margin:7px 0 0;padding:0}
+#input-workflow-dialog .tp-scope .th-more>summary{font-weight:600;color:#29586d}
+#input-workflow-dialog .tp-list{margin-top:10px;padding:10px 12px;background:white;border:1px solid #dbe7de;border-radius:9px}
+#input-workflow-dialog .tp-list .th-pick{margin:8px 0 0}
+.tp-fixed-tools{padding:9px 0 3px}
+#input-workflow-dialog .tp-proposed,#input-workflow-dialog p.tp-shared{color:#78511b;padding:7px 10px;border-left:3px solid #ba904a;background:#fff8e9;margin:8px 0 0;font-size:.88rem}
+#input-workflow-dialog .th-review{padding:9px 13px;background:#f3f6f4;color:#35594c;border-radius:9px;margin-top:8px;font-size:.92rem}
+#input-workflow-dialog .th-review button{min-height:33px;padding:5px 10px;font-size:.9rem}
+@media(max-width:1000px){.tp-scopes{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:690px){
+ .tp-pair{grid-template-columns:1fr;gap:5px}
+ #input-workflow-dialog .tp-scope{padding:9px 10px}
+ #input-workflow-dialog .tp-row,.tp-title,.tp-bulk,.tp-fixed-tools,.th-review,.tp-fixed-tools>span{gap:7px}
+ #input-workflow-dialog .tp-list{padding:7px}
+ #input-workflow-dialog .tp-map{font-size:.87rem;padding:6px 8px}
+ .tp-range{font-size:.78rem}
+}
+#thermal-plan-map,#thermal-plan-map *{box-sizing:border-box}
+#thermal-plan-map{
+ padding:0;border:1px solid #c6d9ce;border-radius:17px;width:min(1020px,96vw);max-width:96vw;max-height:94dvh;color:#1b3a30;
+ box-shadow:0 16px 95px #162d263d;background:white;overflow:hidden;font:inherit;margin:auto
+}
+#thermal-plan-map[open]{display:flex;flex-direction:column}
+#thermal-plan-map::backdrop{background:rgba(21,42,35,.44)}
+#thermal-plan-map :is(header,footer,.tm-toolbar,.tm-toolbar>div,.tm-tools,.tm-tools>div){display:flex;align-items:center;justify-content:space-between;gap:7px 12px;flex-wrap:wrap}
+#thermal-plan-map header,#thermal-plan-map footer{padding:13px 21px;background:#f6faf7;border-bottom:1px solid #d8e5dd;flex:none}
+#thermal-plan-map header span{font-size:.84rem;color:#486b5b}
+#thermal-plan-map h2{font-size:1.2rem;letter-spacing:.02em;line-height:1.4;margin:2px 0 0}
+#thermal-plan-map footer{border-top:1px solid #d8e5dd;border-bottom:none;padding-block:12px}
+#thermal-plan-map .tm-main{padding:12px 21px 10px;overflow-y:auto;overscroll-behavior:contain;min-width:0;min-height:0}
+#thermal-plan-map :is(.tm-help,.tm-hover){font-size:.94rem;line-height:1.5;color:#49665b;margin:0}
+#thermal-plan-map .tm-hover{margin-top:9px;color:#235342;min-height:1.5em}
+#thermal-plan-map .tm-toolbar{margin:12px 0}
+#thermal-plan-map .tm-toolbar>div,#thermal-plan-map .tm-tools>div{gap:5px;justify-content:flex-start}
+#thermal-plan-map button{min-height:35px;padding:6px 12px;border-radius:8px;font-size:.92rem;font-weight:550;border:1px solid #c2d5ca;background:white;color:#214d3d;cursor:pointer}
+#thermal-plan-map button:hover{background:#e6f2eb}
+#thermal-plan-map button[aria-pressed=true],#thermal-plan-map button.primary{background:#265f4b;border-color:#265f4b;color:white}
+#thermal-plan-map button.primary{min-height:41px;padding:8px 20px;font-size:1rem}
+#thermal-plan-map .tm-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(292px,34%);gap:15px;align-items:stretch}
+#thermal-plan-map .tm-layout>section{margin:0;padding:0;min-width:0}
+#thermal-plan-map .tm-sheet{
+ border:1px solid #d6e2dc;border-radius:12px;background-color:#fbfcfa;
+ background-image:radial-gradient(#e1e9e3 .8px,transparent .9px);background-size:15px 15px;
+ display:flex;align-items:center;justify-content:center
+}
+#thermal-plan-map svg.tm-plan{display:block;width:100%;height:clamp(270px,51dvh,455px);touch-action:manipulation}
+#thermal-plan-map .tm-guide{display:flex;align-items:center;flex-wrap:wrap;gap:5px 12px;padding:7px 3px 1px;font-size:.85rem;color:#54685e}
+.tm-key{display:inline-flex;align-items:center;gap:6px}
+.tm-key:before{content:'';width:16px;height:12px;border-radius:3px;background:#286b50}
+.tm-footprint{fill:#edf2ee;stroke:#a4b8aa;stroke-width:1.25}
+.tm-plan text{font:600 13px/1.3 system-ui,sans-serif;fill:#243b34;text-anchor:middle}
+.tm-plan .tm-sub{font-weight:450;fill:#445c50;font-size:12px}
+.tm-plan .tm-callout path{stroke:#71857c;stroke-width:1.5;pointer-events:none}
+.tm-plan [data-tm-object] .tm-callout text{fill:#243b34!important;pointer-events:auto!important}
+.tm-plan [aria-pressed=true] .tm-callout text{fill:#133c2d!important;font-weight:800}
+.tm-plan .tm-neighbor{font-weight:450;fill:#4d6459}
+.tm-plan g[data-tm-object]{cursor:pointer;outline:none}
+.tm-plan g[aria-disabled=true]{opacity:.45;cursor:default}
+.tm-zone{fill:#fdfefb;stroke:#7e9d8a;stroke-width:1.5}
+.tm-line,.tm-hit{fill:none;stroke:#789384;stroke-width:7}
+.tm-hit{stroke:transparent;stroke-width:19;pointer-events:stroke}
+.tm-plan g[aria-pressed=true] .tm-zone{fill:#286b50;stroke:#d4e7dc;stroke-width:2}
+.tm-plan g[aria-pressed=true] .tm-line{stroke:#146446;stroke-width:10}
+.tm-plan g[aria-pressed=true]:has(.tm-zone) text{fill:white}
+.tm-plan g[aria-pressed=true]:has(.tm-line) text{font-weight:750;fill:#105838;text-decoration:underline}
+.tm-plan g:is(.tm-on,:focus-visible):not([aria-disabled=true]) :is(.tm-zone,.tm-line){stroke:#be7123;stroke-width:4}
+.tm-plan g:is(.tm-on,:focus-visible) .tm-line{stroke-width:10!important}
+#thermal-plan-map .tm-index{display:flex;flex-direction:column;gap:8px;height:calc(clamp(270px,51dvh,455px) + 29px)}
+#thermal-plan-map .tm-tools{padding:1px 0}
+#thermal-plan-map .tm-tools button{font-size:.86rem;padding:4px 7px;min-height:30px}
+#thermal-plan-map .tm-list{overflow:auto;min-height:0;display:flex;flex-direction:column;gap:5px;padding:0 4px 4px 0}
+#thermal-plan-map .tm-list label{display:flex;align-items:center;gap:12px;background:#fff;border:1px solid #d5e1da;border-radius:8px;min-height:53px;cursor:pointer;padding:7px 12px;flex:none}
+#thermal-plan-map .tm-list label:has(input:checked){background:#e7f4ec;border-color:#67947a}
+#thermal-plan-map .tm-list label:is(.tm-on,:focus-within){box-shadow:inset 4px 0 #c07c30}
+#thermal-plan-map .tm-list label:has(input:disabled){cursor:default;color:#62736a}
+#thermal-plan-map .tm-list input{width:18px;height:18px;accent-color:#245940;margin:0;flex:none}
+#thermal-plan-map .tm-list label span{display:grid;line-height:1.35;gap:2px;overflow-wrap:anywhere}
+#thermal-plan-map .tm-list small{font-size:.84rem;color:#486356}
+#thermal-plan-map .tm-unmapped{padding:42px 21px;line-height:1.7}
+@media(max-width:735px){
+ #thermal-plan-map{max-height:96dvh;width:97vw;max-width:97vw}
+ #thermal-plan-map header,#thermal-plan-map footer{padding:9px 12px}
+ #thermal-plan-map .tm-main{padding:10px 12px}
+ #thermal-plan-map .tm-layout{grid-template-columns:minmax(0,1fr);gap:10px}
+ #thermal-plan-map .tm-index{height:auto;max-height:320px}
+ #thermal-plan-map svg.tm-plan{height:auto;max-height:375px}
+ #thermal-plan-map :is(header,footer,.tm-tools,.tm-toolbar){gap:6px;font-size:.9rem}
+ #thermal-plan-map :is(.tm-help,.tm-hover,.tm-guide){font-size:.83rem}
+ #thermal-plan-map :is(button,button.primary){font-size:.85rem;padding:5px 8px}
+ #thermal-plan-map .tm-list{padding:0}
+ #thermal-plan-map h2{font-size:1.05rem}
+}
+#thermal-plan-map .tm-compass{display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin:0 0 10px}
+#thermal-plan-map .tm-compass b{font-size:.89rem;padding-right:8px;color:#3c594c}
+#thermal-plan-map .tm-compass button{min-height:31px;font-size:.85rem;padding:4px 10px;border-radius:6px}
+#thermal-plan-map .tm-compass button[aria-pressed=mixed]{background:#e5f0e9;border-color:#86a995;box-shadow:inset 3px 0 #397a5f}
+#thermal-plan-map .tm-plan g.tm-on[aria-pressed=true] .tm-line{stroke:#136749!important;stroke-width:12!important}
+#thermal-plan-map .tm-plan g:focus-visible .tm-line{outline:2px dashed #a15d0e;outline-offset:5px}
+@media(max-width:735px){
+ #thermal-plan-map .tm-compass b{width:100%}
+ #thermal-plan-map .tm-compass button{min-height:30px;font-size:.82rem;padding:4px 8px}
+ #thermal-plan-map .tm-plan text{font-size:15px}
+ #thermal-plan-map .tm-plan .tm-sub{font-size:13px}
+}

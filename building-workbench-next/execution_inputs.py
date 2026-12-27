@@ -15,7 +15,7 @@ from model_adapter import VerifiedReader
 OUTPUT_CONTRACT = 'monthly_period_v1'
 ENVELOPE = 'envelope_probes_v1'
 DAILY_CONTRACT = 'daily_sensible_reference_v1'
-CODE_FILES = ('execution_inputs.py','execution_results.py','execution_queue.py','execution_worker.py','resources.py','cpu_budget.py','worker_runtime.py','daily_reference.py','resource_history.py','output_storage.py','output_resolution.py','wb_warmup.py','site_recalculation.py','schedule_sharing.py','history_locations.py','stack_response.py')
+CODE_FILES = ('g58_check.py','g58_outputs.py','g58_planning.py','g58_control.py','execution_inputs.py','execution_results.py','execution_queue.py','execution_worker.py','resources.py','cpu_budget.py','worker_runtime.py','daily_reference.py','resource_history.py','output_storage.py','output_resolution.py','wb_warmup.py','site_recalculation.py','schedule_sharing.py','history_locations.py','stack_response.py')
 
 OBSERVER = {'WB Daily Warmup': {'run_during_warmup_days':'Yes',
             'python_module_name':'wb_warmup','plugin_class_name':'DailyRoomTemperatures'}}
@@ -84,54 +84,195 @@ CODE_FILES += ('wall_observations.py','shared_dispatch.py','output_tiers.py','va
 def code_hashes():
     return {str(ROOT/n):sha(ROOT/n) for n in CODE_FILES}
 
-def execution_revision(frozen,root,*,historical=False):
-    actual=code_hashes()
-    if frozen==actual:return dict(kind='frozen',code_hashes=actual)
-    # A frozen parent may be inspected at a new location. Only exact named
-    # file sets from the running program or an explicit upgrade are accepted.
-    def names(values):
-        by_name={Path(name).name:checksum for name,checksum in values.items()}
-        if len(by_name)!=len(values):raise ValueError('冻结执行程序包含重复文件名。')
-        return by_name
-    if historical:
-        if names(frozen)==names(actual):return dict(kind='relocated_frozen',code_hashes=actual)
-    contract_path=ROOT.parent/'EXECUTOR_COMPATIBILITY.json'
-    edges=[]
-    historical_baselines={}
-    if contract_path.is_file():
-        contract=read_json(contract_path)
-        for key in ('history_location_update', 'schedule_sharing_update', 'scheduling_update',
-                    'output_storage_update', 'control_panel_update', 'case_monitor_update',
-                    'timestep_preflight_update', 'warmup_observation_update', 'warmup_review_update',
-                    'warmup_daily_means_update', 'warmup_detail_scope_update',
-                    'integrated_panel_update', 'integrated_warmup_update','shared_dispatch_update','shared_candidate_update',
-                    'roof_observation_update','probe_outputs_update','variable_outputs_update','variable_window_update',
-                    'warmup_zone_step_update','variable_month_update','variable_verification_update',
-                    'variable_timestep_update','ordinary_timestep_update','dispatch_capacity_update'):
-            item=contract.get(key)
-            if item:edges.append((item['from'],item['to'],item['id']))
-        if historical and contract.get('schema')==2:
-            historical_baselines=contract.get('historical_baselines',{})
-            item=contract.get('integrated_history_read')
-            if item:edges.append((item['from'],item['to'],item['id']))
-    path=Path(root)/'data/execution/runtime-compatibility.json'
-    if path.is_file():
-        for row in read_json(path).get('upgrades',[]):
-            if not row.get('historical_only') or historical:
-                edges.append((names(row['from_code_hashes']),names(row['to_code_hashes']),row['id']))
-    local_names=all(Path(p).parent==ROOT for p in frozen)
-    if historical or local_names:
-        known=[names(actual)]
-        for current in known:
-            if historical_baselines and current==contract['to_code_hashes']:
-                for version, checksums in historical_baselines.items():
-                    if checksums and names(frozen)==checksums:
-                        return dict(kind='audited_historical_result_read',id=version,code_hashes=actual)
-            for before,after,ident in edges:
-                if after!=current or not before:continue
-                if names(frozen)==before:return dict(kind='audited_scheduling_update',id=ident,code_hashes=actual)
-                if before not in known:known.append(before)
+# Only named, audited executor changes can bridge an older budget. Output
+# lookup and recovery of a previous preparation use the same ordered suffix.
+BUDGET_UPDATES = (
+    'history_location_update', 'schedule_sharing_update', 'scheduling_update',
+    'output_storage_update', 'control_panel_update', 'case_monitor_update',
+    'timestep_preflight_update', 'warmup_observation_update', 'warmup_review_update',
+    'warmup_daily_means_update', 'warmup_detail_scope_update', 'integrated_panel_update',
+    'integrated_warmup_update', 'shared_dispatch_update', 'shared_candidate_update',
+    'roof_observation_update',
+)
+RELEASE_OUTPUT_UPDATES = (
+    ('probe_outputs_update', {'output_tiers.py','execution_results.py','execution_inputs.py'}),
+    ('variable_outputs_update', {'execution_inputs.py','execution_results.py','variable_outputs.py',
+                                 'execution_queue.py','execution_worker.py','shared_dispatch.py'}),
+    ('variable_window_update', {'execution_inputs.py','variable_outputs.py'}),
+    ('warmup_zone_step_update', {'execution_inputs.py','wb_warmup.py'}),
+    ('variable_month_update', {'execution_inputs.py','variable_outputs.py','execution_worker.py'}),
+    ('variable_verification_update', {'execution_inputs.py','execution_results.py','variable_outputs.py','wall_observations.py'}),
+    ('variable_timestep_update', {'execution_inputs.py','execution_results.py','variable_outputs.py','output_resolution.py'}),
+    ('ordinary_timestep_update', {'execution_inputs.py','output_resolution.py'}),
+    ('dispatch_capacity_update', {'execution_inputs.py','execution_queue.py','execution_worker.py','resources.py',
+                                  'resource_history.py','output_storage.py','shared_dispatch.py','variable_outputs.py'}),
+)
+OUTPUT_UPDATES = RELEASE_OUTPUT_UPDATES + (
+    ('thermal_recording_update', {'execution_inputs.py', 'execution_results.py', 'output_resolution.py',
+                                  'g58_check.py', 'g58_outputs.py', 'g58_planning.py', 'g58_control.py'}),
+    ('thermal_compatibility_update', {'execution_inputs.py'}),
+    ('thermal_room_scope_update', {'execution_inputs.py', 'g58_planning.py'}),
+)
+
+# Pin the reviewed predecessor data, never this file's own installed digest.
+# Both are foundation.digest() values, independent of JSON layout and paths.
+# Reviewed 0.73.20 upgrade records, read baselines and local receipt digests.
+_PRIOR_REGISTRY = '243addce346a2b76cbc46830fedbb93aab13daa36e0c2a0fcc69819d09e48450'
+# Named files of the G58 builds that produced the two control trials.
+_RECORDING_EXECUTOR = 'c70ec1addf2f3ac758c1995bad0355e198206f3e8cd14882a40633092977d021'
+
+
+# Last checked executor before the explicit multi-room selection fix.
+_ROOM_SCOPE_PREDECESSOR = '8891b465121734d2c051f9543a89b038b3f30739ef2b427e25f846e387a539c8'
+
+
+def verified_output_updates(contract, running):
+    """Return the ordered output upgrades only for an intact installed chain."""
+    if (not isinstance(contract, dict) or contract.get('schema') != 2 or not running
+            or contract.get('to_code_hashes') != running):
+        return {}
+    previous = BUDGET_UPDATES + ('integrated_history_read', 'historical_baselines', 'local_scheduling_receipts')
+    previous += tuple(key for key, _ in RELEASE_OUTPUT_UPDATES)
+    if digest({key: contract.get(key) for key in previous}) != _PRIOR_REGISTRY:
+        return {}
+    chain = {}
+    last = None
+    for key, expected in OUTPUT_UPDATES:
+        edge = contract.get(key)
+        if not isinstance(edge, dict) or not edge.get('id'):
+            return {}
+        old, new = edge.get('from'), edge.get('to')
+        if not isinstance(old, dict) or not isinstance(new, dict) or (last is not None and old != last):
+            return {}
+        changed = {name for name in old.keys() | new.keys() if old.get(name) != new.get(name)}
+        if changed != expected:
+            return {}
+        chain[key] = edge
+        last = new
+    if (last != running or chain['thermal_recording_update']['id'] != 'thermal-recording-v1'
+            or chain['thermal_compatibility_update']['id'] != 'verified-thermal-history-v1'
+            or chain['thermal_room_scope_update']['id'] != 'thermal-room-scope-v1'
+            or digest(chain['thermal_compatibility_update']['to']) != _ROOM_SCOPE_PREDECESSOR
+            or chain['dispatch_capacity_update']['to'] != contract['historical_baselines']['0.73.20']
+            or digest(chain['thermal_recording_update']['to']) != _RECORDING_EXECUTOR):
+        return {}
+    return chain
+
+
+def _named_files(values):
+    if not isinstance(values, dict) or not values:
+        raise ValueError('冻结执行程序缺少文件清单。')
+    by_name = {Path(name).name: checksum for name, checksum in values.items()}
+    if len(by_name) != len(values):
+        raise ValueError('冻结执行程序包含重复文件名。')
+    return by_name
+
+
+def _local_updates(path, historical, approved):
+    """Read-only registrations must never become scheduling approvals by omission."""
+    if not path.is_file():
+        return
+    metadata = read_json(path)
+    rows = metadata.get('upgrades') if isinstance(metadata, dict) else None
+    if not isinstance(rows, list):
+        return
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        ident = row.get('id')
+        if not isinstance(ident, str) or not ident.strip():
+            continue
+        kind = row.get('kind')
+        read_only = row.get('historical_only', False)
+        exact = 'exact_historical' in row
+        if type(read_only) is not bool:
+            continue
+        if exact:
+            if not (historical and read_only and row['exact_historical'] is True
+                    and kind in (None, 'audited_historical_result_read')):
+                continue
+        elif read_only:
+            if not historical:
+                continue
+        elif kind not in ('audited_scheduling_update', 'audited_reference_path_update'):
+            # Older installers explicitly name executable upgrades. Missing
+            # historical_only on a read entry does not grant execution.
+            continue
+        try:
+            old = _named_files(row.get('from_code_hashes'))
+            new = _named_files(row.get('to_code_hashes'))
+        except (ValueError, TypeError):
+            continue
+        if not read_only:
+            # A self-declared kind or a copied id is never an approval. Only
+            # the installer’s original path migration and reviewed legacy
+            # receipts can supply edges beyond the installed static registry.
+            if kind == 'audited_reference_path_update':
+                versions = approved.get('historical_baselines', {})
+                if (ident != 'public-0.73.11-to-0.73.12' or old != versions.get('0.73.11')
+                        or new != versions.get('0.73.12')):
+                    continue
+            elif digest(row) not in approved.get('local_scheduling_receipts', ()):
+                continue
+            if not historical and any(Path(p).parent != ROOT for key in ('from_code_hashes', 'to_code_hashes')
+                                      for p in row[key]):
+                continue
+        yield old, new, ident, exact, read_only
+
+
+def _predecessors(root, running, *, historical=False):
+    """Walk only the approved incoming edges of this installation."""
+    edges = []
+    path = ROOT.parent/'EXECUTOR_COMPATIBILITY.json'
+    contract = read_json(path) if path.is_file() else {}
+    updates = verified_output_updates(contract, running)
+    if updates:
+        for key in (*BUDGET_UPDATES, *updates):
+            item = contract[key]
+            edges.append((item['from'], item['to'], item['id'], False))
+        if historical:
+            for version, checksums in contract['historical_baselines'].items():
+                yield checksums, version, True
+            item = contract['integrated_history_read']
+            edges.append((item['from'], item['to'], item['id'], True))
+    path = Path(root)/'data/execution/runtime-compatibility.json'
+    for old, new, ident, exact, read_only in _local_updates(path, historical, contract if updates else {}):
+        if exact:
+            # A directly checked pair cannot be extended to a later revision.
+            if new == running:
+                yield old, ident, True
+        else:
+            edges.append((old, new, ident, read_only))
+    known = [running]
+    for current in known:
+        for old, new, ident, read_only in edges:
+            if new == current and old and old not in known:
+                yield old, ident, read_only
+                known.append(old)
+
+
+def prior_local_executors(root, actual):
+    """Nearest eligible local executor first, excluding historical read grants."""
+    for old, _, _ in _predecessors(root, _named_files(actual)):
+        yield {str(ROOT / name): checksum for name, checksum in old.items()}
+
+
+def execution_revision(frozen, root, *, historical=False):
+    actual = code_hashes()
+    if frozen == actual:
+        return dict(kind='frozen', code_hashes=actual)
+    before, running = _named_files(frozen), _named_files(actual)
+    if historical and before == running:
+        return dict(kind='relocated_frozen', code_hashes=actual)
+    # A relocated copy may be inspected, never silently rebound for execution.
+    if not historical and any(Path(p).parent != ROOT for p in frozen):
+        raise ValueError('执行程序目录与冻结记录不一致，请在当前位置重新准备计算。')
+    for old, ident, read_only in _predecessors(root, running, historical=historical):
+        if before == old:
+            kind = 'audited_historical_result_read' if read_only else 'audited_scheduling_update'
+            return dict(kind=kind, id=ident, code_hashes=actual)
     raise ValueError('计算程序已更新，请重新准备计算。')
+
 
 def portable_reference(root,path,checksum,suffix):
     """Only Unicode/long external paths need small content-addressed local copies."""
@@ -263,6 +404,8 @@ def bundle(root,ident,expected=None,output_contract=OUTPUT_CONTRACT,*,observe_wa
     record=read_json(folder/'record.json')
     if digest(record)!=manifest['identity']['record']:raise ValueError('绑定的方案快照变化。')
     validate_output(record,output_contract)
+    from g58_planning import guard_contract
+    guard_contract(manifest,output_contract)
     reader=VerifiedReader()
     for ref in manifest['verified_sources']:reader.check(ref)
     engine_files=manifest.get('engine_files') or record['numerics'].get('engine_files')
@@ -273,6 +416,8 @@ def bundle(root,ident,expected=None,output_contract=OUTPUT_CONTRACT,*,observe_wa
     cases=[]
     for row in manifest['cases']:
         model=reader.json(dict(path=str(owned(folder/row['model_file'],folder)),sha256=row['model_sha256']))
+        import g58_planning as planning
+        model=planning.base_model(model,row)
         if row['step_minutes']>3:
             check_condfd_step(row,condfd_step_scope(model))
         if output_contract==DAILY_CONTRACT:
@@ -285,6 +430,7 @@ def bundle(root,ident,expected=None,output_contract=OUTPUT_CONTRACT,*,observe_wa
         from wall_observations import attach as attach_walls
         observations=attach_walls(prepared,record,output_contract)
         extended=add_envelope(prepared,row,record,output_contract)
+        climate=planning.finalize(prepared,row)
         # Verify every external schedule is already registered, never implicit cwd search.
         refs={str(Path(r['path']).resolve()):r['sha256'] for r in manifest['verified_sources']}
         weather=row['weather']['path'] if isinstance(row['weather'],dict) else row['weather']
@@ -308,6 +454,7 @@ def bundle(root,ident,expected=None,output_contract=OUTPUT_CONTRACT,*,observe_wa
         if observations:identity['wall_observations']=observations
         cases.append(dict(site_id=row['site_id'],city=row['city'],mode=mode,period=row['period'],step_minutes=row['step_minutes'],
             weather=weather,dependencies=required,model=prepared,physical_digest=digest(physical),identity=digest(identity)))
+        if climate:cases[-1]['thermal_recording']=climate
         if extended:cases[-1]['probe_requirements']=extended
         if observer:cases[-1]['warmup_observer']=observer
         if probes:cases[-1]['stack_response']=probes
@@ -330,11 +477,15 @@ def prepare(root,ident,output_contract=OUTPUT_CONTRACT):
         record_name=record['name'],record_id=record['id'],revision=record['revision'],record_sha256=digest(record),
         engine=engine,engine_files=engine_files,cases=cases,case_count=len(cases),code_hashes=codes,
         output_contract=output_contract,conditioned_area_m2=record['factors']['building'].get('conditioned_area_m2'))
+    if manifest.get('identity',{}).get('thermal'):plan['thermal_plan']=manifest['identity']['thermal']
     write_json(folder/'record.json',record,root);write_json(folder/'plan.json',plan,root)
     return public(plan,root)
 
 def public(plan,root):
     extras={}
+    if plan.get('thermal_plan'):extras['thermal_plan']=plan['thermal_plan']
+    if any(c.get('thermal_recording') for c in plan['cases']):
+        extras['thermal_recording']=[{k:v for k,v in (c.get('thermal_recording') or {}).items() if k not in ('new_ids','requests')} for c in plan['cases']]
     if plan.get('probe_derivation'):
         extras['probe_derivation']=plan['probe_derivation']
     if plan['output_contract']==ENVELOPE:

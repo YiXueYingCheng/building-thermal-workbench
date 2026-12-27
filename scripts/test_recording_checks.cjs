@@ -10,7 +10,8 @@ const output=process.argv[2];
 const read=file=>fs.readFileSync(path.join(root,'static',file),'utf8');
 const base='http://127.0.0.1:19172';
 const batch=examples.july.source.batch;
-const assets=['style.css','workbench-theme.css','recording-checks.css','output-resolution.js','input-workflow.js'];
+const assets=['style.css','workbench-theme.css','recording-checks.css','thermal-flow.css','thermal-map.css','thermal-outputs.css',
+ 'output-resolution.js','input-workflow.js','thermal-ledger.js','thermal-map.js','thermal-outputs.js','thermal-flow.js'];
 const html='<!doctype html><html lang="zh-CN"><meta charset="utf-8">'+
  '<meta name="viewport" content="width=device-width,initial-scale=1">'+
  assets.map(f=>f.endsWith('.css')?'<link rel="stylesheet" href="/'+f+'">':'<script defer src="/'+f+'"></script>').join('')+
@@ -25,7 +26,7 @@ function initialize({example,batch,key,count}){
  const blank=()=>'';
  Object.assign(window,{S:{record,saved:record,dirty:false,view:'editor',planActivity:{record_id:record.id,revision:1,
    batches:[{id:batch,case_count:count,counts:{passed:count}}],inputs:[]}},
-  unchanged:()=>JSON.stringify({settings,record})===original,
+  copy:structuredClone,unchanged:()=>JSON.stringify({settings,record})===original,
   esc:v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;'),
   inputInspectionView:blank,planningPanel:blank,render:blank,action:blank,workflowDispatch:blank,
   wallEditor:blank,materialControlSummary:blank,select:blank,ordinaryTimeBasis:blank,stackPlanSummary:blank,
@@ -55,6 +56,8 @@ function initialize({example,batch,key,count}){
      }
      if(assets.includes(file))return route.fulfill({contentType:file.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8',body:read(file)});
      if(file==='api/input-preparations/latest')return route.fulfill({contentType:'application/json',body:'null'});
+     // Keep the live input workflow, with a separate empty thermal selection per fixture.
+     if(file==='api/thermal/options')return route.fulfill({json:{rooms:[],faces:[],record_sha256:current}});
      if(file==='api/recording-reference'){
       const index=Number(url.searchParams.get('index'));
       assert.equal(url.searchParams.get('batch'),batch);
@@ -72,7 +75,7 @@ function initialize({example,batch,key,count}){
    const panel=page.locator('.rec-checks'),full=page.locator('[data-record-tier="full"]');
    const open=async()=>{
     await page.locator('[data-action=preview]').click();
-    await page.waitForFunction(()=>!!inputFlowWindow&&!inputFlowWindow.model.recovering);
+    await page.waitForFunction(()=>!!inputFlowWindow&&!inputFlowWindow.model.recovering&&!!inputFlowWindow.model.thermo?.draft);
    };
    const close=()=>page.locator('.viewer-head [data-input-flow="close"]').click();
    const loaded=()=>page.waitForFunction(()=>inputFlowWindow.model.recordReference?.busy===false);

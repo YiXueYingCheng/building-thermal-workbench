@@ -1,29 +1,23 @@
-# v0.73.20 建筑热环境工作台公开预览版
+# 建筑热环境工作台 v0.73.21
 
-已有计算结果时，可以先查清它能回答什么问题，再决定是否补算。升级会保留原方案、预算和结果。
+## 计算前选好温控和要保存的量
 
-## 选结果时看清来源
+- 普通建筑可按模型条件选用启停温控、双设定点或自然室温。双设定点可以单独设置相对湿度上限目标。
+- 温控与固定测点随方案版本保存。室内温湿度、出力、送风显热与潜热等附加记录按本次计算选择。保存除湿数据不会自动启用控湿。
+- 从平面图选择房间、外墙或屋面，在生成输入前核对原有、新增和共用的记录。
 
-- 四格对照中，同一个格子有成功结果和历史失败时，可以查看失败原因并选择符合用途的结果。重新打开时保留已选来源。如果原件变化，工作台会提示核对。
-- 从其他批次复用结果时，可以追溯到实际计算的批次与算例。仅签收室温的记录仍能查看，不能据此计算冷热需求差值。
-- 预算区分可复用和待计算的算例。工作区和结果目录共用磁盘时只扣一次预留空间，开始计算前会重新检查。
+## 计算后从平面图读结果
 
-## 用已有记录画图
+- 在结果索引核对计划与实存频率、数量和缺项。按楼层选对象，查看曲线、数值分布与时段变化。
+- 结果首页可切换地点。两批对照可以查看共同范围和房间差值，点房间能分清实际零值、不适用、未保存和待核对。
+- 分别核对房间冷热、送风显热、潜热和总量。保留气象、温控与来源差异，帮助判断两个结果能否比较。
 
-- 在「结果索引」打开温控算例的「查看冷热图」。原来只按步保存的整栋显热需求，通过完整性和能量核对后也能看逐日图。只有月度合计时，无法还原每天的变化。
-- 图表、单变量和批次数据包会说明导出范围。需要一张图里的日值时从图上导出，需要各系统的原始明细时从批次导出。
-- 查已有测点时优先使用相互匹配的细记录。明确指定保存频率或变量编号时，缺项会如实显示。
+## 查已有数据
 
-## 逐步原算例可核对追加全量
+中文查询可以带上已选对象和来源，先用已保存的记录。核对不同保存档位的可用记录，区分原始值和汇总值。月图对照可追溯实际版本、失败来源和已采用的补算。
 
-符合条件的逐步主输出现在可以进入全量核对。保留原结果，逐项检查原曲线和新增记录。经逐值核实相同的辐射温度曲线只显示一次，仍可用原来的两个编号查找。
+[温控与平面图指南](https://github.com/YiXueYingCheng/building-thermal-workbench/blob/v0.73.21/docs/THERMAL_RESULTS.md) · [中文查询](https://github.com/YiXueYingCheng/building-thermal-workbench/blob/v0.73.21/docs/ASK_RESULTS.md) · [升级与回退](https://github.com/YiXueYingCheng/building-thermal-workbench/blob/v0.73.21/docs/UPGRADE_TO_0_73_21.md)
 
-全量记录适用于符合规模和资源条件的短例，或每 5 分钟求解的单个完整自然月。原主输出按天或按小时保存等尚未覆盖的情况，页面会说明原因。
+## 安装与升级
 
-## 下载与升级
-
-下载下方的 `building-workbench-v0.73.20.zip` 和同名 `.zip.sha256` 文件。运行环境为 Windows 和 64 位 Python 3.12，建筑模拟还需 EnergyPlus 26.2.0-4bd7a1f26f。
-
-已有工作区请先将新包解压到独立目录，接好已登记的结果盘，从新包运行 `Upgrade Workbench.cmd`。如需退回，先保留升级后的新增资料，再恢复原程序及同时备份的数据。旧版可能无法正确处理新选定的来源和用途限制。
-
-[首次试用](https://github.com/YiXueYingCheng/building-thermal-workbench/blob/v0.73.20/docs/FIRST_TRIAL.md) · [升级与回退](https://github.com/YiXueYingCheng/building-thermal-workbench/blob/v0.73.20/docs/UPGRADE_TO_0_73_20.md) · [查来源和导出范围](https://github.com/YiXueYingCheng/building-thermal-workbench/blob/v0.73.20/docs/RESULT_SOURCES.md) · [逐日需求](https://github.com/YiXueYingCheng/building-thermal-workbench/blob/v0.73.20/docs/DAILY_BUILDING_LOADS.md) · [全量记录的条件](https://github.com/YiXueYingCheng/building-thermal-workbench/blob/v0.73.20/docs/VARIABLE_MONTH.md)
+请将新包解压到独立目录。使用已有工作区时，先保存编辑、等计算结束并接好结果盘，再从新包启动升级助手。升级前的资料与恢复时保留的新版现场需分开使用。[安装说明](https://github.com/YiXueYingCheng/building-thermal-workbench/blob/v0.73.21/docs/INSTALL.md) · [校验方法](https://github.com/YiXueYingCheng/building-thermal-workbench/blob/v0.73.21/docs/VERIFY_DOWNLOAD.md)

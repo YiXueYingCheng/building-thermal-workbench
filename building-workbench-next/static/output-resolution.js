@@ -100,6 +100,7 @@ function selectRecording(m,tier,value){
   }
   m.outputContract=next;
  }
+ if(typeof ThermalFlow!=='undefined')ThermalFlow.tier(m,tier);
  renderInputFlow();
 }
 function recordingHistory(m){
@@ -143,7 +144,8 @@ function recordingSourcePicker(m){
  const index=b?.case_count>1?`<label>算例 <select id="record-index"><option value="">请选择</option>${Array.from({length:b.case_count},(_,i)=>`<option value="${i}"${m.recordIndex===i?' selected':''}>第 ${i+1} 项</option>`).join('')}</select></label>`:'';
  const entry=b&&m.recordReference;
  const tail=entry?.busy?'核对原件中，可收起':entry?.error?esc(entry.error):
-  entry?.result?esc(entry.result.city)+' · '+(entry.result.mode==='controlled'?'温控':'自然室温'):b?'请选择算例':'选定后只核对这一项';
+  entry?.result?esc(entry.result.city)+' · '+(entry.result.mode==='controlled'?'温控':'自然室温'):b?'请选择算例':
+  '选一项已算结果，可核对原件。31 天内的短例可查表面与相邻热区已有数据。';
  return `${list} ${index} <span>${tail}</span> ${entry&&!entry.busy?'<button data-input-flow="reload-scope">'+(entry.error?'重试':'重新核对')+'</button>':''}`;
 }
 function recIcon(kind){
@@ -172,7 +174,7 @@ function recordingProbes(m,s,locked){
  const {config,layers}=probeSettings(),{active,step,steps,days}=s;
  const ui=m.wallEditor;
  const full=active==='full',detail=active==='detail';
- const title=`<h4>${recIcon('point')}测点设置</h4>`;
+ const title=`<h4>${recIcon('point')}${!full&&ThermalFlow.active(m)?'方案固定测点':'测点设置'}</h4>`;
  if(full)return `<div class="rec-points">${title}<strong>按模型的可用变量记录</strong>
   <p>先查已有结果。表计和材料剩余潜热不在此范围内。</p></div>`;
  const walls=configuredWalls(),first=walls[0],point=config.points.find(p=>p.wall===first);
@@ -183,7 +185,7 @@ function recordingProbes(m,s,locked){
  const action=inputFlowWindow?.design?'':`<button type="button" class="rec-edit" data-chart-probe="${target}" aria-expanded="${!!ui?.open}"${locked?' disabled':''}>${readonly()?'查看测点':choice}</button>`;
  let desc='';
  if(mismatch)desc='<p class="warning">已有测点属于其他建筑，请先核对。</p>';
- else if(!first)desc='<p>'+(detail?'已包含室外墙面、屋面和各热区，可另选材料层。':'可选外墙、屋面、相邻房间或材料层。')+'</p>';
+ else if(!first)desc='<p>'+(detail?'已包含室外墙面、屋面和各热区，可另选材料层。':ThermalFlow.active(m)?'想长期跟踪某一项或材料层，在这里添加。仅这一次要看四项，可在 02 选「屋面与外墙」。':'可选外墙、屋面、相邻房间或材料层。')+'</p>';
  else{
   const kinds=s.data?.surface_kinds||{};
   const type=ui?.geometry?.roofs?.some(r=>r.id===first)?'Roof':ui?.geometry?.walls?.some(r=>r.id===first)?'Wall':kinds[first];
@@ -340,10 +342,13 @@ function outputResolutionMarkup(m,editor=''){
  return `<section class="recording-panel" aria-labelledby="rec-title"><div class="rec-top"><h3 id="rec-title">保存哪些数据</h3><span>${days} 天 · 每 ${step} 分钟求解 · ${steps.toLocaleString('zh-CN')} 步</span></div>
  <div class="rec-cards" role="radiogroup" aria-labelledby="rec-title">${cards}</div>
  <div class="rec-evidence">${recordingSourcePicker(m)}</div>
+ ${data?.observation_surfaces?.length && data.step===step && JSON.stringify(data.period)===JSON.stringify(period)
+    && data.source.batch===m.recordBatch && typeof observationCheck==='function'
+    ?observationCheck(data,data.observation_surfaces,[],contract):''}
  ${isFull||s.limit||s.source?check.html:''}
  <div class="rec-config">${recordingFrequency(s,noChange)}${recordingProbes(m,s,noChange)}</div>
  ${note}${editor}
- ${recordingStats(s)}
+ ${ThermalFlow.stats(m,s)}
  <section class="rec-charts" aria-label="本次出图预览"><h4>这次能画哪些图？</h4>
  <div class="rec-chart-grid">
  <div><strong>${isFull?'算后数据探索':detailed?'整栋围护结构与房间':'房间室温'}</strong><p>${charts}</p></div>

@@ -40,17 +40,22 @@ def installed(r):
 def inventory(store, base):
     from building_configuration import baseline, resolve
     from drawing_wall_scope import exterior_walls
+    from g58_planning import base_record, compatible
     from model_adapter import VerifiedReader
     import ordinary_building
+    # Validate the full thermal choice first. The legacy readers only resolve
+    # wall ownership; fingerprints and all four targets keep the original record.
+    compatible(base, store.catalog)
+    geometry = base_record(base)
     reader = VerifiedReader(store.catalog)
     b = base['factors']['building']
     usage, model, _ = baseline(store.catalog, reader, b['id'])
     if ordinary_building.supported_source(base):
-        _, effective = ordinary_building.resolve(base, store.catalog, usage)
+        _, effective = ordinary_building.resolve(geometry, store.catalog, usage)
         rooms = effective['rooms']
     else:
         require(base['provenance']['adapter'] == 'global_frozen_v011', '此建筑尚无可核对的外墙清单。')
-        _, effective = resolve(base, store.catalog, usage)
+        _, effective = resolve(geometry, store.catalog, usage)
         rooms = effective['rooms']
     walls = exterior_walls(model, {r['zone']: r['conditioned'] for r in rooms})
     require(walls and all(type(w['conditioned']) is bool for w in walls), '请核对外墙与空调房间的归属。')
@@ -114,7 +119,7 @@ def target(base, material, walls, all_walls):
     return result
 
 
-_STATUS = {'passed':'核验通过', 'reused':'已复用', 'review':'待复核', 'failed':'执行失败',
+_STATUS = {'passed':'核验通过', 'reused':'已复用', 'review':'待复核', 'failed':'执行失败', 'excluded':'来源待核对',
            'pending':'已排队', 'running':'计算中', 'cancelled':'已取消', 'interrupted':'已中断'}
 
 
@@ -132,7 +137,7 @@ def _candidate(store, r, sid, option, case):
         if status in ('passed','reused') and evidence.get('result_sha256'):
             row['detail'] = dict(batch=key, index=evidence['index'], site=sid, sha256=identity, pin=pin(r))
     if status not in ('passed', 'reused'):
-        row['reason'] = row['label']+'，尚无可复用的核验结果'
+        row['reason'] = case.get('choice_error') or row['label']+'，尚无可复用的核验结果'
     elif (case.get('mode') != 'controlled' or case.get('period') != r['factors']['scope']['period']
           or case.get('step_minutes') != r['numerics']['step_minutes'] or not site.get('eligible',True)
           or not case.get('weather_sha256') or case['weather_sha256'] != site['weather'].get('sha256')):
@@ -229,6 +234,8 @@ def observations(store, r, index, expected, *, candidates=None, requested=None, 
             current = [o for o in rows if o['source']==binding['source'] and o['identity']==binding['identity']]
             if len(current)!=1:
                 reasons.add('保存时采用的结果未能复核，请检查原批次。')
+                reasons.update(o['reason']+'如需改用其他来源，请新建设计并重新选择。'
+                               for o in rows if o['source']==binding['source'] and o['status']=='excluded')
             if sid in expected:
                 for o in rows:
                     o['bound'] = o in current

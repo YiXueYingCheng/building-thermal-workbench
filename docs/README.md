@@ -2,10 +2,12 @@
 
 [看图复现长沙两日对照](SCREENSHOTS.md) · [从自己的建筑到第一张结果图](USER_GUIDE.md) · [Agent 的查询、对照与预算入口](AGENT_GUIDE.md)
 
+[温控与保存设置、实存核对、平面图和两批对照](THERMAL_RESULTS.md)
+
 ## 安装或升级
 
 - **第一次运行**　[安装与依赖配置](INSTALL.md) · [首次试用，从示例到两日算例](FIRST_TRIAL.md) · [核对下载文件](VERIFY_DOWNLOAD.md)
-- **已有方案和计算结果**　[升级到 v0.73.20、备份和恢复](UPGRADE_TO_0_73_20.md)
+- **已有方案和计算结果**　[升级到 v0.73.21、备份和恢复](UPGRADE_TO_0_73_21.md)
 - **启动或调度遇到问题**　[普通 Windows 启动、后台诊断与批次恢复](START_AND_RECOVER.md) · [运行依赖](DEPENDENCIES.md)
 
 ## 建模与计算

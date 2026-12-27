@@ -49,6 +49,15 @@ def _workspace_guide(version,catalog=None,root=None):
 
 def guide(version,catalog=None,root=None):
     result = _workspace_guide(version,catalog,root)
+    result['result_queries'] = dict(
+        guide='/api/workspace-docs/ask-results', catalog='/agent-tasks.html',
+        roof=dict(page='/research-flow.html', guide='/api/workspace-docs/oneflow',
+                  endpoint='/api/research-flow', method='GET',
+                  params='city 地点，surface 屋面编号，focus 选 outside、inside、inward。'
+                         '夏季三天加 season=summer&days=3。指定每几分钟加 minutes。brief=1 取摘要。',
+                  select='仅按用户选择指定 batch、index、sha 或 surface。object_missing 和 choose 先问，'
+                         'missing 说明缺项，ready 看 answer.days 和实际 answer.source。'),
+        rules='先确认工作区与用途。只能读已有结果，不替换测点或频率，不提交、不签收。')
     result.update(tasks=TASKS, material_modes=MODES)
     if result.get('kind') == 'public_preparation':
         result['documents'] = TASK_DOCUMENTS + result['documents']

@@ -178,7 +178,7 @@ function guideView(){
  if (!d) return '<section class="section">正在读取工作区说明…</section>';
  const docs = d.documents || [];
  const manual = docs.find(x => x.id === 'user-guide');
- const agent = docs.filter(x => ['agent-guide','material-agent'].includes(x.id));
+ const agent = docs.filter(x => ['agent-guide','material-agent','ask-results','oneflow'].includes(x.id));
  const other = docs.filter(x => x !== manual && !agent.includes(x));
  const examples = (d.examples || []).map(x => `<article><h3>${esc(x.name)}</h3><p>${esc(x.period)} · ${esc(x.description)}</p>
   ${x.records.map(r => `<button data-example-record="${esc(r.id)}" data-example-revision="${esc(r.revision)}">${esc(r.label)}</button>`).join('')}</article>`).join('');

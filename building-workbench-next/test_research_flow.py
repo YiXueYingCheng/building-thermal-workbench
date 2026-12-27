@@ -32,6 +32,22 @@ class ResearchFlow(TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 flow.filters({'city':'长沙',**bad})
 
+    def test_explicit_interval_is_not_a_guess(self):
+        self.assertEqual(flow.filters(dict(city='示例',minutes='5'))['frequency'],'Timestep')
+        self.assertEqual(flow.filters(dict(city='示例',minutes='60'))['frequency'],'Hourly')
+        for bad in (dict(minutes='5',frequency='Hourly'), dict(minutes='0'), dict(minutes='60', frequency='Timestep'),
+                    dict(minutes='1.5'),dict(minutes='61'),dict(brief='0'),dict(minutes=['5','5'])):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                flow.filters(dict(city='示例',**bad))
+        row=dict(status='passed',parent=None,step_minutes=2,period=[7,19,7,21],
+                 purpose=dict(state='automatic'),**dict(CASE,index=0))
+        with patch.object(flow,'find_sources',return_value=[row]),patch.object(flow,'handle') as handle:
+            result=flow.resolve(None,None,dict(city='示例',minutes='5'))
+            self.assertEqual((result['status'],result['reason'],result['new_cases']), ('unavailable','frequency_mismatch',None))
+            self.assertNotIn('answer',result)
+            self.assertNotIn('link',result['original'])
+            handle.assert_not_called()
+
     def test_dates_and_pin(self):
         with TemporaryDirectory() as d:
             root=Path(d)

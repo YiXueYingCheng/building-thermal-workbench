@@ -101,6 +101,12 @@ def _read(folder,case,returncode,elapsed,*,inspect_warmup,progress=None,before_i
         probes=case.get('stack_response',[])
         observations=case.get('wall_observations')
         extra_intervals={-1} if probes else set()
+        thermal_check=None
+        thermal_rows=(case.get('thermal_recording') or {}).get('requests')
+        if thermal_rows:
+            from g58_check import verify as verify_g58
+            thermal_check=verify_g58(db,case,model,thermal_rows)
+            extra_intervals.update(thermal_check['interval_types'])
         variable_report=None
         if 'variable_profile' in case:
             from variable_outputs import verify as verify_variables
@@ -212,6 +218,7 @@ def _read(folder,case,returncode,elapsed,*,inspect_warmup,progress=None,before_i
         require(probe_data is not None, '整栋详细记录未核对。')
         result['output_contract']=contract
     if probe_data:result['probe_data']=probe_data
+    if thermal_check:result['thermal_check']=thermal_check
     if variable_report:result['variable_outputs']=variable_report
     if observations:result['wall_observations']=observations
     if daily:result.update(output_contract=contract,daily_reference=daily)

@@ -7,13 +7,14 @@ import math
 import re
 import sys
 import unicodedata
+from calendar import monthrange
 from urllib.parse import urlencode
 
 BATCH = r'batch_[a-f0-9]{32}'
 PAIR = r'comparison_[a-f0-9]{32}'
 SIDES = ('left', 'right')
 GET = re.compile(rf'/api/(?:health|bootstrap|result-index|execution/{BATCH}/summary|'
-                 rf'comparisons/{PAIR}/sources|result-timeline/(?:inventory|series))')
+                 rf'comparisons/{PAIR}/sources|result-timeline/(?:inventory|series|daily))')
 # 这些 POST 仅读已有数据。参数在程序内构造，问句不作为请求正文。
 POST = {'/api/material-response', '/api/material-response/spectral', '/api/comparison-results'}
 FIELDS = {
@@ -148,9 +149,13 @@ def parse(question):
     q = re.sub(r'(是多少|为多少|是多少呢)$', '', q)
     if q in ('有哪些批次', '有哪些对照') and not names:
         return q, names, {}
+    if '月' in q and '制冷' in q:
+        point = month_query(q, names)
+        if point:
+            return 'compare', names, point
     if q.startswith(('比较', '对比')):
         check(len(names) <= 2 and re.fullmatch(r'(?:比较|对比)[\s与和跟、的]*(?:供暖|制冷|合计|冷热需求|显热需求|节省|差值)?(?:差多少)?', q),
-              '请用 比较「参考方案」和「研究方案」，或 比较「已保存对照名」。仅比较完整时段的整栋显热需求。')
+              '请用 比较「参考方案」和「研究方案」，或 比较「已保存对照名」。按月请用“比较 1 月制冷差多少”。')
         return 'compare', names, {}
     check(len(names) <= 1 and q.startswith(('查', '看')), '请用 查「方案名」S_2052 7月20日 19:05 入室热流。')
     date, minute = calendar(q)
@@ -420,14 +425,216 @@ def one_case(api, idx, args, names, point):
     return answer
 
 
-def compare(api, idx, args, names):
+def month_query(q, names):
+    # Limit the grammar to one natural month. Do not reinterpret a date range,
+    # a point query, electricity use or an annual question as monthly demand.
+    months = '一 二 三 四 五 六 七 八 九 十 十一 十二'.split()
+    text = re.sub(r'\s+', '', q)
+    match = re.fullmatch(
+        r'(?:比较|对比|请问)?(?:和|与|跟|、)?(?P<city>[A-Za-z\u4e00-\u9fff·.-]*?)'
+        r'(?P<month>0?[1-9]|1[0-2]|十[一二]?|[一二三四五六七八九])月(?:份)?[,、]?的?'
+        r'(?:(?:哪个|哪一个|哪套|哪种|哪一套|哪一组)(?:方案)?的?)?(?:整栋)?(?:显热)?制冷(?:显热)?(?:需求|量)?'
+        r'(?:(?:更低|较低|最低|更少|较少|谁更低|哪个方案更低|哪个更低|降低了多少|差多少|差值|少多少|比较|对比)'
+        r'(?:[,、?]?(?:少了?多少|相差多少|差多少))?)?', text)
+    if not match:
+        return None
+    month, city = match.group('month', 'city')
+    check(len(names) <= 2 and not re.search(r'年|月|耗电|单位面积|房间|跨步长|[一二三四五六七八九十]$', city),
+          '请明确一个地点及一个自然月，例如 Honiara 1 月哪个方案制冷需求更低，少多少？')
+    return dict(month=int(month) if month.isdigit() else months.index(month)+1, city=city.removesuffix('的'))
+
+
+PARTS = ('heating', 'cooling', 'total')
+TITLES = dict(heating='供暖', cooling='制冷', total='合计')
+
+
+def month_label(c):
+    def side(k):
+        v = c['sides'][k]
+        return f"{v['name']} v{v['revision']}（{period(v['period'])}）"
+    return f"参考 {side('left')} → 研究 {side('right')} · --comparison {c['id']}"
+
+
+def month_record(data, site, src, month, days):
+    """Use only the platform's approved pair, never intersect raw series."""
+    common = data.get('common_months')
+    if data['blocked']:
+        check(data['blocked'] == ['计算时段不同'] and common,
+              '对照不可用。'+'，'.join(data['blocked'])+'。未改用全年值。')
+        check(all(common[k+'_period'] == src[k]['period'] for k in SIDES))
+        matches = [m for m in common['months'] if m['month'] == month]
+        check(len(matches) == 1 and matches[0]['days'] == days,
+              f'缺少唯一完整的共同 {month} 月。不能用全年或全期总量代替。')
+        rows = matches[0]['sites']
+    else:
+        check(not common and src['left']['period'] == src['right']['period'] == data['period']
+              and site['status'] == 'paired' and site['pairing_basis'] == '严格配对',
+              site.get('reason') or '没有同一时段的严格配对，未使用豁免。')
+        rows = [r for r in data['monthly'] if r['month'] == month and r['pairing_basis'] == '严格配对']
+    rows = [r for r in rows if r['site_id'] == site['site_id']]
+    check(len(rows) == 1, f'该地点缺少唯一的 {month} 月配对记录，未按全年值折算。')
+    row = rows[0]
+    check(not row.get('reason'), row.get('reason'))
+    check(row['city'] == site['city'] and not site.get('step_waiver')
+          and row['left_step_minutes'] == row['right_step_minutes']
+          and all(type(row[k+'_step_minutes']) is int and row[k+'_step_minutes'] > 0
+                  and row[k+'_step_minutes'] == site[k+'_step_minutes'] for k in SIDES),
+          '共同月份的地点或步长不一致，未使用豁免。')
+    for k in SIDES:
+        p = src[k]['period']
+        check(p[:2] <= [month, 1] and [month, days] <= p[2:], '原时段未覆盖完整自然月。')
+    return row
+
+
+def day_close(value, expected):
+    return abs(value-expected) <= max(1e-7, 1e-8*abs(expected))
+
+
+def load_number(x):
+    return type(x) in (int, float) and math.isfinite(x) and x >= 0
+
+
+def month_origins(src, site, evidence):
+    check(valid_sha(src['dataset_sha256']))
+    for k, ev in zip(SIDES, evidence):
+        side = src[k]
+        check(valid_sha(side['record_sha256']) and valid_sha(ev['identity']) and ev['attempt']
+              and re.fullmatch(BATCH, side['batch']) and type(side['index']) is int and side['index'] >= 0)
+        side.update(identity=ev['identity'], attempt=ev['attempt'])
+        failure, selection = ev.get('original_failure'), ev.get('comparison_selection')
+        if failure:
+            check(failure['batch_id'] == side['source'] != side['batch'] and failure['status'] == 'failed'
+                  and failure.get('adopted') and not selection and type(failure.get('index')) is int
+                  and failure['index'] >= 0 and type(failure.get('step_minutes')) is int and failure['step_minutes'] > 0,
+                  '原失败与所选补算无法对应。')
+            side['original_failure'] = {key: failure[key] for key in
+                                        ('batch_id', 'index', 'status', 'step_minutes', 'adopted')}
+        elif selection:
+            pin = selection['original']
+            check(pin['batch_id'] == side['source'] and site[k+'_selected_batch'] == side['batch']
+                  and side['source'] != side['batch'] and selection['confirmed_at'], '所选加算无法追溯到原算例。')
+            side['original_selection'] = {key: pin[key] for key in ('batch_id', 'index', 'step')}
+        else:
+            check(side['source'] == side['batch'] and not site.get(k+'_selected_batch'),
+                  '取值来源发生变化，但缺少对应关系。')
+
+
+def month_days(api, side, city, dates, expected):
+    case = dict(batch=side['batch'], index=side['index'])
+    inv = api.read('/api/result-timeline/inventory', case)
+    keys = ('batch', 'index', 'step_minutes', 'identity', 'period', 'summary_sha256')
+    check(all(inv[k] == side[k] for k in keys) and inv['city'] == city
+          and inv['registered_status'] == side['status'] and not inv.get('review_info')
+          and valid_sha(inv['sql_sha256']) and inv['view_token'],
+          '取值算例的来源、用途或摘要有变化。')
+    side['sql_sha256'] = inv['sql_sha256']
+    check(not inv.get('building_daily_issue'), inv.get('building_daily_issue'))
+    frequencies = {c['frequency'] for c in inv['coverage'] if c['signal'] == '显热需求'}
+    if 'Daily' not in frequencies and not inv.get('building_daily_candidate'):
+        return None
+    query = dict(**case, scope='building', start=dates[0], end=dates[-1])
+    result = api.read('/api/result-timeline/daily', query)
+    check(all(result[k] == v for k, v in query.items())
+          and all(result[k] == inv[k] for k in (*keys, 'view_token', 'sql_sha256', 'registered_status', 'city'))
+          and not result.get('review_info') and result['units'] == 'kWh'
+          and result['frequency'] == 'Daily' and result['aggregation'] == 'Sum',
+          '逐日表与所选整栋算例、用途、单位或原始 SQL 不一致。')
+    rows = result['rows']
+    check([r['date'] for r in rows] == dates, '逐日日期缺失、重复或乱序。')
+    for r in rows:
+        check(all(load_number(r[p+'_kWh']) for p in PARTS)
+              and day_close(r['heating_kWh']+r['cooling_kWh'], r['total_kWh']), '逐日分项不完整或合计不符。')
+    for p in PARTS:
+        field = p+'_kWh'
+        check(load_number(result['sums'][field])
+              and day_close(math.fsum(r[field] for r in rows), expected[p])
+              and day_close(result['sums'][field], expected[p]), '逐日读数之和与月表不符。')
+    day_src = result['daily_source']
+    check(day_src['kind'] in ('native', 'derived') and day_src.get('label'), '无法确认整栋日值来源。')
+    side['daily_source'] = {k: day_src[k] for k in ('kind', 'label', 'source_frequency', 'step_minutes',
+                                                    'system_count', 'warning') if k in day_src}
+    return rows
+
+
+def month_answer(api, data, src, parts, month, days, day):
+    dates = [f'{month:02}-{d:02}' for d in range(1, days+1)]
+    tables, missing = {}, []
+    for k, role, title in zip(SIDES, ('reference', 'study'), ('参考', '研究')):
+        tables[k] = month_days(api, src[k], src['city'], dates, {p: parts[p][role] for p in PARTS})
+        if tables[k] is None:
+            missing.append(title)
+    delta = parts['cooling']['difference']
+    lower = 'right' if delta > 0 else 'left' if delta < 0 else None
+    result = '两侧制冷需求相同。'
+    if lower:
+        who = '研究' if lower == 'right' else '参考'
+        result = f"{who}侧 {src[lower]['name']} v{src[lower]['revision']} 的制冷需求更低，少 {abs(delta):,.4f} kWh。"
+    src['pairing'] = '共同月份严格配对' if data.get('common_months') else '同一时段严格配对'
+    left, right = (src[k]['period'] for k in SIDES)
+    origin = (f'双方均从 {left[0]} 月 {left[1]} 日起算，各自预热。' if left[:2] == right[:2]
+              else '起算日期不同，月初负荷可能受此前运行影响。')
+    answer = dict(status='ok', message=f"{src['city']} {month} 月，{result}参考减研究 {delta:+,.4f} kWh。",
+                  unit='kWh', loads=parts, source=src, month=month, days=days, lower=lower,
+                  direction='参考减研究', daily_verified=False,
+                  limits=origin+'仅限该地点该月的整栋温控显热需求。不能外推全年、耗电量、峰值或单一材料的因果效应。')
+    if missing:
+        check(day is None, '、'.join(missing)+'侧缺少可核对的整栋日值，不能定位某天。')
+        answer['message'] += '、'.join(missing)+'侧缺少可用的整栋逐日记录。仅报告经核对的月表，未还原每日值。'
+        return answer
+    rows = []
+    for lrow, rrow in zip(tables['left'], tables['right']):
+        a, b = lrow['cooling_kWh'], rrow['cooling_kWh']
+        rows.append(dict(date=lrow['date'], reference=a, study=b, difference=a-b))
+    check(day_close(math.fsum(r['difference'] for r in rows), delta), '每日制冷差值之和与月表不符。')
+    answer.update(daily_verified=True, daily_cooling_kWh=rows)
+    answer['message'] += f'已逐日核对 {days} 天。'
+    if any(src[k]['daily_source'].get('warning') for k in SIDES):
+        answer['message'] += '逐步交叉核对有提示，以上日值沿用原生日表，请查看两侧来源。'
+    if day is not None:
+        answer['selected_day'] = rows[day-1]
+    if data.get('common_months'):
+        # Keep the original chart metric (see monthDisplayMetric and restoreMonthLink).
+        metric = data['metric']
+        if metric == 'total':
+            for m, other in (('cooling', 'heating'), ('heating', 'cooling')):
+                if not any(parts[other][k] for k in ('reference', 'study')) and parts[m]['reference']+parts[m]['study'] > 0:
+                    metric = m
+                    break
+        check(metric in PARTS)
+        src['chart_metric'] = metric
+        src['url'] = api.link(panel='compare', comparison=src['comparison'], mode=src['mode'],
+                              left_source=src['left']['source'], right_source=src['right']['source'],
+                              site=src['site_id'], month=month, day=day or 1, metric=metric, dataset=src['dataset_sha256'])
+        answer['export'] = (f"原图显示{TITLES[metric]}，定位在 {month} 月 {day or 1} 日。"
+                            + ('点「导出逐日制冷需求 CSV」。' if metric == 'cooling' else
+                               '点「查看逐日差值」，选「制冷」后导出整月差值 CSV。')
+                            + '请对照核验数据标识、所选来源、取值批次、索引、结果及 SQL 摘要。')
+    return answer
+
+
+def compare(api, idx, args, names, point=None):
+    month = (point or {}).get('month')
+    city = (point or {}).get('city')
+    day = getattr(args, 'day', None)
+    if month:
+        days = monthrange(2025, month)[1]  # Same non-leap calendar as common_month_results.
+        check(day is None or 1 <= day <= days, '定位日期超出该月。')
+
+    if month and not city and args.site and not args.comparison and any(
+            norm(args.site) in norm(place) for c in idx['comparisons']
+            for side in c['sides'].values() for place in side.get('site_names', [])):
+        city = args.site
+
     def match(c):
         if not matches(c['id'], args.comparison):
+            return False
+        if month and not args.comparison and city and not any(
+                norm(city) in norm(place) for side in c['sides'].values() for place in side.get('site_names', [])):
             return False
         if len(names) == 2:
             return all(norm(name) in norm(c['sides'][k]['name']) for k, name in zip(SIDES, names))
         return not names or norm(names[0]) in norm(c['name'])
-    rel = choose([c for c in idx['comparisons'] if match(c)], '已保存对照', pair_label,
+    rel = choose([c for c in idx['comparisons'] if match(c)], '已保存对照', month_label if month else pair_label,
                  '未找到该方向的已保存对照。请核对参考、研究的顺序及保存版本，或查询“有哪些对照”。')
     ident = rel['id']
     available = api.read('/api/comparisons/'+ident+'/sources')
@@ -463,18 +670,29 @@ def compare(api, idx, args, names):
         src[k] = dict(name=rec['name'], revision=rec['revision'], record_id=rec['id'],
                       record_sha256=rec['sha256'], source=req[k+'_source'],
                       period=rel['sides'][k]['period'])
-    if data.get('blocked'):
+    if month:
+        check(data['metric'] in PARTS, '当前对照指标无法解释整栋制冷需求。')
+    if not month and data.get('blocked'):
         raise Stop('无法整段比较。'+'，'.join(data['blocked'])+'。未改用共同月份。', source=src)
     sites = [x for x in data['sites'] if not args.site or norm(args.site) in norm(x['city'])
              or args.site == x['site_id']]
-    site = choose(sites, '地点', lambda x: f"{x['city']} · {x['pairing_basis']} · --site {x['site_id']}",
+    if city:
+        sites = [x for x in sites if norm(city) in norm(x['city'])]
+    site = choose(sites, '地点', lambda x: f"{x['city']} · --site {x['site_id']}",
                   '双方来源中找不到所选地点。', source=src)
     src.update(city=site['city'], site_id=site['site_id'], pairing=site['pairing_basis'])
     for k in SIDES:
         ev = site.get(k+'_evidence') or {}
         src[k].update(status=site[k+'_status'], step_minutes=site[k+'_step_minutes'],
                       batch=ev.get('batch_id'), index=ev.get('index'), summary_sha256=ev.get('result_sha256'))
-    if site['status'] != 'paired' or site['pairing_basis'] != '严格配对' or site.get('step_waiver'):
+    row = site
+    if month:
+        try:
+            row = month_record(data, site, src, month, days)
+        except Stop as exc:
+            exc.answer['source'] = src
+            raise
+    elif site['status'] != 'paired' or site['pairing_basis'] != '严格配对' or site.get('step_waiver'):
         states = [title+'侧'+STATUS.get(site[k+'_status'],'需核查')
                   for k, title in zip(SIDES, ('参考', '研究'))]
         reason = site.get('reason') or site['pairing_basis']
@@ -483,7 +701,7 @@ def compare(api, idx, args, names):
         raise Stop(f"{site['city']} 无严格配对。" + '，'.join(states) + '。未采用豁免。', source=src)
     evidence = [site[k+'_evidence'] for k in SIDES]
     if any(not e or e.get('kind') != 'execution' or not valid_sha(e.get('result_sha256'))
-           or e.get('scientific_review') or site.get(k+'_pending_warnings')
+           or e.get('scientific_review') is not None or site.get(k+'_pending_warnings')
            for e, k in zip(evidence, SIDES)):
         raise Stop('本助手只报来源完整、无附说明采用的执行批次。请在原对照核对历史来源或复核用途。', source=src)
     if any(evidence[0].get(k) and evidence[0][k] == evidence[1].get(k)
@@ -491,18 +709,25 @@ def compare(api, idx, args, names):
         raise Stop('共用 1 份结果，无法估计范围效应。', source=src)
     if evidence[0].get('identity') and evidence[0]['identity'] == evidence[1].get('identity'):
         raise Stop('两侧计算条件相同，无法估计范围效应。', source=src)
-    check(src['left']['period'] == src['right']['period'] == data['period']
+    check((month is not None or src['left']['period'] == src['right']['period'] == data['period'])
           and site['left_step_minutes'] == site['right_step_minutes'] and site['left_step_minutes']
           and all(site[k+'_status'] in ('passed','reused') for k in SIDES))
     parts = {}
-    for field in ('heating', 'cooling', 'total'):
-        left, right = [site[k+'_'+field+'_kWh'] for k in SIDES]
-        saved = site[field+'_saved_kWh']
-        check(all(math.isfinite(x) for x in (left, right, saved)) and
+    for field in PARTS:
+        left, right = [row[k+'_'+field+'_kWh'] for k in SIDES]
+        saved = row[field+'_saved_kWh']
+        check(load_number(left) and load_number(right) and type(saved) in (int, float) and math.isfinite(saved) and
               math.isclose(left-right, saved, abs_tol=1e-8), '分项与平台差值不符。')
         parts[field] = dict(reference=left, study=right, difference=saved)
     check(all(math.isclose(parts['heating'][k]+parts['cooling'][k], parts['total'][k], abs_tol=1e-8)
               for k in parts['total']), '合计与分项不符。')
+    if month:
+        try:
+            month_origins(src, site, evidence)
+            return month_answer(api, data, src, parts, month, days, day)
+        except Stop as exc:
+            exc.answer['source'] = src
+            raise
     msg = f"{site['city']} · {period(data['period'])} · 参考减研究，正值为需求减少。"
     return dict(status='ok', message=msg, unit='kWh', loads=parts, source=src,
                 limits='仅限所选地点、时段和版本的整栋温控显热需求，不能直接推算耗电或归因于单个因素。')
@@ -510,6 +735,7 @@ def compare(api, idx, args, names):
 
 def ask(api, args):
     kind, names, point = parse(args.question)
+    check(getattr(args, 'day', None) is None or point.get('month'), '--day 仅用于月度制冷对照。')
     if kind != 'case':
         check(args.batch is None and args.index is None and args.variable is None, '本问句不适用批次、序号或变量参数。')
     if kind != 'compare':
@@ -525,7 +751,7 @@ def ask(api, args):
     if idx.get('issues') and not (args.comparison if kind == 'compare' else args.batch):
         raise Stop('结果索引有未通过核对的条目，不能按名称推断唯一来源。请明确编号后重问。')
     if kind == 'compare':
-        return compare(api, idx, args, names)
+        return compare(api, idx, args, names, point)
     return one_case(api, idx, args, names, point)
 
 
@@ -542,14 +768,28 @@ def render(answer):
     if 'comparison' in src:
         for k, title in zip(SIDES, ('参考', '研究')):
             r = src[k]
-            lines.append(f"{title} · {r['name']} v{r['revision']} · {period(r['period'])} · {r['source']}")
+            lines.append(f"{title} · {r['name']} v{r['revision']} · {period(r['period'])} · 所选来源 {r['source']}")
+            if 'original_failure' in r:
+                fail = r['original_failure']
+                lines.append(f"  原算例 / {fail['index']} · {fail['step_minutes']} min 失败。实际采用下列补算。")
+            if 'original_selection' in r:
+                lines.append('  实际采用已选加算。')
             if r.get('summary_sha256'):
-                lines.append(f"  {r['step_minutes']} min · {r['batch']} / {r['index']} · {r['summary_sha256']}")
+                lines.append(f"  取值 {r['step_minutes']} min · {r['batch']} / {r['index']} · {r['summary_sha256']}")
+            if r.get('daily_source'):
+                origin = r['daily_source']
+                lines.append(f"  {origin['label']} · SQL {r['sql_sha256']}")
+                lines.append(origin.get('warning'))
     if 'loads' in answer:
         lines.append('分项    参考 / kWh    研究 / kWh    参考减研究 / kWh')
         for field, title in zip(('heating','cooling','total'), ('供暖','制冷','合计')):
             row = answer['loads'][field]
             lines.append(f"{title}    {row['reference']:10.4f}    {row['study']:10.4f}    {row['difference']:+10.4f}")
+    if 'selected_day' in answer:
+        r = answer['selected_day']
+        lines.append(f"{r['date']} 制冷 · 参考 {r['reference']:.4f} · 研究 {r['study']:.4f} · 差 {r['difference']:+.4f} kWh")
+    if 'export' in answer:
+        lines.extend([answer['export'], '核验数据标识 '+src['dataset_sha256']])
     lines.extend(answer.get('choices', []))
     lines.extend([answer.get('limits'), src.get('url', answer.get('url'))])
     return '\n'.join(s for s in lines if s)
@@ -557,10 +797,11 @@ def render(answer):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description='只读本机工作台。例：查「方案名」S_2052 7月20日 19:05 入室热流')
-    parser.add_argument('question', help='查、比较、有哪些批次、有哪些对照')
+    parser.add_argument('question', help='查、比较、有哪些批次、有哪些对照，或问 Honiara 1 月哪个方案制冷需求更低，少多少？')
     parser.add_argument('--port', type=int, required=True, help='本机工作台端口')
     for flag in ('batch', 'comparison', 'left-source', 'right-source'):
         parser.add_argument('--'+flag, help='完整编号或不少于 8 位的唯一十六进制尾号')
+    parser.add_argument('--day', type=int, help='月度制冷对照中另看某日，1 表示当月第一天')
     parser.add_argument('--site', help='地点名称或原始编号')
     parser.add_argument('--index', type=int, help='地点算例原序号，从 0 开始')
     parser.add_argument('--variable', type=int, help='原 SQL 字典编号')

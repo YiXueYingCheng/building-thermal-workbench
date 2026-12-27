@@ -107,7 +107,8 @@ function monthQuestionText(d,month,site,row,metric,chart){
    `取值批次 ${source.batch_id} · 算例索引 ${source.index}`);
   const daily=monthDailyState(d,month,site).sources?.[side];
   if(daily)lines.push(rtDaySource(daily),...(daily.daily_source?.warning?[daily.daily_source.warning]:[]));
-  if(source.original_failure)lines.push(`原批次 ${source.original_failure.batch_id}，本地点采用补算结果。`);
+  const origin=monthRecalculation(side,evidence,site,true);
+  if(origin)lines.push(origin);
  }
  if(chart==='逐日走势'&&typeof location!=='undefined'&&typeof comparisonRequest==='function')
    lines.push('本工作区只读位置 '+commonMonthLink(d,month,site,Number(row.date.slice(-2))));
@@ -165,6 +166,16 @@ function monthDisplayMetric(d,site){
  }
  return d.metric;
 }
+function monthRecalculation(side,evidence,site,full=false){
+ const source=evidence?.[side+'_evidence'],old=source?.original_failure;
+ if(!old?.batch_id||!source.batch_id)return '';
+ const ident=id=>full?id:'尾号 '+id.slice(-8);
+ const role=side==='left'?'参考':'研究';
+ const failure=old.status==='failed'?'执行失败':old.status==='interrupted'?'运行中断':'未取值';
+ const step=n=>Number.isInteger(n)&&n>0?'（'+n+' 分钟）':'';
+ return role+'原批次 '+ident(old.batch_id)+step(old.step_minutes)+failure+
+  '，本月采用补算批次 '+ident(source.batch_id)+step(site[side+'_step_minutes'])+'。';
+}
 function commonMonthView(d){
  const scope=d.common_months,{month,valid,site}=commonMonthSelection(d);
  const buttons=scope.months.map(m=>`<button data-common-month="${m.month}" aria-label="比较共同的 ${m.month} 月" aria-pressed="${month?.month===m.month}">${m.month} 月</button>`).join('');
@@ -180,15 +191,18 @@ function commonMonthView(d){
  const state=monthDailyState(d,month,site);
  const amounts=['left','right'].map(side=>`<div><span class="cm-key ${side}">${side==='left'?'参考':'研究'} · v${esc(d.records[side].revision)}</span><b>${format(site[side+'_'+metric+'_kWh'])}<small>kWh</small></b></div>`).join('');
  const evidence=d.sites.find(row=>row.site_id===site.site_id);
+ const changes=['left','right'].map(side=>monthRecalculation(side,evidence,site)).filter(Boolean);
+ const adopted=changes.length?'<div class="cm-adopted"><b>取值依据</b><div>'+changes.map(esc).join('<br>')+'</div></div>':'';
  const records=['left','right'].map(side=>`<p><b>${side==='left'?'参考':'研究'}</b> · ${esc(d.records[side].name)} v${esc(d.records[side].revision)}<small>${esc(evidence?.[side+'_evidence']?.batch_id||evidence?.[side+'_evidence']?.job_id||d[side].id)}</small></p>`).join('');
  return `<section class="cm-panel cm-report" id="selected-common-month">${header}
  <div class="cm-title"><h4><span>${picker}</span> ${month.month} 月负荷对照</h4><span>${month.month} 月 1 日 — ${month.month} 月 ${month.days} 日 · ${month.paired_sites} / ${month.sites.length} 个地点配对</span></div>
  <div class="cm-overview"><div class="cm-change" data-direction="${change.direction}"><span>${change.label}</span><strong>${change.value}<small>${change.unit}</small></strong><p>${change.note}</p></div><div class="cm-pair">${amounts}</div></div>
+ ${adopted}
  <div class="cm-tabs" role="group" aria-label="负荷视图"><button data-cm-pane="trend" aria-pressed="${state.pane==='trend'}">逐日走势</button><button data-cm-pane="loads" aria-pressed="${state.pane==='loads'}">负荷对比图</button><button data-cm-pane="table" aria-pressed="${state.pane==='table'}">月度明细${month.paired_sites<month.sites.length?` · ${month.sites.length-month.paired_sites} 个地点未纳入`:''}</button></div>
  <div id="cm-trend-pane"${state.pane==='trend'?'':' hidden'}><month-load-trend></month-load-trend><div id="cm-daily">${monthDailyView(state)}</div></div>
  <div id="cm-loads-pane"${state.pane==='loads'?'':' hidden'}>${commonMonthChart(d,month,site)}<div class="actions"><button type="button" data-month-load-map>按分区绘制负荷地图</button></div></div>
  <div id="cm-table-pane" class="cm-details"${state.pane==='table'?'':' hidden'}>${monthTable(month)}</div>
- <details class="cm-evidence"${state.evidenceOpen?' open':''}><summary>配对依据与原始记录</summary>${periods}<p class="cm-note">${monthContext(scope,month.month)}</p>${records}</details>
+ <details class="cm-evidence"${state.evidenceOpen?' open':''}><summary>配对依据与原始记录</summary>${periods}<p class="cm-note">${monthContext(scope,month.month)}</p>${['left','right'].map(side=>monthRecalculation(side,evidence,site,true)).filter(Boolean).map(v=>'<p>'+esc(v)+'</p>').join('')}${records}</details>
  ${materialEstimateView(d,site,month)}${estimateSitesView(d,month)}
  <div class="cm-downloads">${csv}<div><button data-common-month-export="svg">下载当前地点月图 SVG</button>
   <small>${esc(site.city)} · ${month.month} 月 · 供暖、制冷和合计，含双方时段与步长。</small></div></div></section>`;

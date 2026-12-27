@@ -312,7 +312,7 @@ document.addEventListener('click',async event=>{
 },true);
 const independentBatchLinks=new WeakMap();
 function independentRerunEntry(d,r){
- if(!r)return '';
+ if(!r||d.archive_scope)return '';
  const links=independentBatchLinks.get(d);
  const items=[];
  if(links?.parent)items.push(rerunResultLink(links.parent.parent,links.parent.index,'查看原批次结果'));
@@ -423,13 +423,92 @@ function batchRows(d){
 function batchList(d){
  if(S.batchTable==='classes')return `<p class="muted">气候表覆盖全部 30 类，仅汇总已接受的温控结果。自然室温不做跨房间或气候平均。地点范围不是统计误差；面积未知时 MJ/m² 留空。</p><div class="table-wrap" tabindex="0"><table class="table batch-climate-grid"><thead><tr><th>气候类型</th><th>有效 / 所选</th><th class="num">供暖均值 / kWh</th><th class="num">制冷均值 / kWh</th><th class="num">合计均值 / kWh</th><th>合计地点范围 / kWh</th></tr></thead><tbody>${d.classes.map(c=>`<tr><td><button data-batch-climate="${esc(c.climate)}">${esc(c.climate+' · '+c.name)}</button></td><td>${c.valid_sites} / ${c.selected_sites}<small>${c.status==='no_data'?'无数据':c.status==='partial'?'部分地点有效':'所选地点已接受'}</small></td>${['heating','cooling','total'].map(k=>`<td class="num">${format(c[k+'_kWh_mean'],3)}</td>`).join('')}<td>${format(c.total_kWh_min,3)} ～ ${format(c.total_kWh_max,3)}</td></tr>`).join('')}</tbody></table></div>`;
  const rows=batchRows(d);
- return `<p id="batch-result-count" class="muted" aria-live="polite">显示 ${rows.length} / ${d.results.length} 个算例；批次数据包包含全部地点。</p>${rows.length?`<p class="muted scroll-hint">窄屏可左右滑动查看完整结果。</p><div class="table-wrap" tabindex="0" aria-label="本批结果，可横向滚动"><table class="table batch-result-grid"><thead><tr><th>地点 / 气候</th><th>模式 / 核验</th><th class="num">供暖 / kWh</th><th class="num">制冷 / kWh</th><th class="num">合计 / kWh</th><th>室温极值 / °C</th><th>图表与明细</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.city)}<small>${esc(r.climate||'未分类')} · ${esc(r.site_kind)} · ${r.step_minutes} min${r.evidence?.original_failure?' · 已并入补算':''}</small></td><td>${esc(modes[r.mode])}<small>${r.days?r.days+' 天':r.calendar_adoption?'365 天逐日参考':'尚无完整结果'}</small>${batchBadge(r)}</td>${['heating','cooling','total'].map(k=>`<td class="num">${r.loads?format(r.loads[k+'_kWh'],3):'—'}</td>`).join('')}<td>${format(r.temperature_extrema?.min_C,2)} ～ ${format(r.temperature_extrema?.max_C,2)}</td><td>${siteLoadChartButton(r)}<button id="batch-case-${r.index}" data-batch-case="${r.index}">查看明细</button></td></tr>`).join('')}</tbody></table></div>`:'<p class="empty">当前筛选下无结果。未计算地区保留无数据。</p>'}`;
+ return `<p id="batch-result-count" class="muted" aria-live="polite">显示 ${rows.length} / ${d.results.length} 个算例。${d.archive_scope?'仅含已接入的归档结果。':'批次数据包包含全部地点。'}</p>${rows.length?`<p class="muted scroll-hint">窄屏可左右滑动查看完整结果。</p><div class="table-wrap" tabindex="0" aria-label="本批结果，可横向滚动"><table class="table batch-result-grid"><thead><tr><th>地点 / 气候</th><th>模式 / 核验</th><th class="num">供暖 / kWh</th><th class="num">制冷 / kWh</th><th class="num">合计 / kWh</th><th>室温极值 / °C</th><th>图表与明细</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.city)}<small>${esc(r.climate||'未分类')} · ${esc(r.site_kind)} · ${r.step_minutes} min${r.evidence?.original_failure?' · 已并入补算':''}</small></td><td>${esc(modes[r.mode])}<small>${r.days?r.days+' 天':r.calendar_adoption?'365 天逐日参考':'尚无完整结果'}</small>${batchBadge(r)}</td>${['heating','cooling','total'].map(k=>`<td class="num">${r.loads?format(r.loads[k+'_kWh'],3):'—'}</td>`).join('')}<td>${format(r.temperature_extrema?.min_C,2)} ～ ${format(r.temperature_extrema?.max_C,2)}</td><td>${siteLoadChartButton(r)}<button id="batch-case-${r.index}" data-batch-case="${r.index}">查看明细</button></td></tr>`).join('')}</tbody></table></div>`:'<p class="empty">当前筛选下无结果。未计算地区保留无数据。</p>'}`;
 }
 function sensibleLoadSummary(loads,title,precision=2){
  const number=key=>Number.isFinite(loads[key+'_kWh'])?`${format(loads[key+'_kWh'],precision)} <small>kWh</small>`:'—';
  return `<div class="load-summary"><div><h3>${esc(title)}</h3><strong>${number('total')}</strong></div>
  <dl>${[['heating','供暖'],['cooling','制冷']].map(([key,label])=>`<div><dt class="load-key ${key}">${label}</dt><dd>${number(key)}</dd></div>`).join('')}</dl></div>`;
 }
+// A location pick belongs to this verified result set, not the list filter,
+// the modal detail selection, or the cases requested for export.
+const batchLocationPicks=new WeakMap();
+function keepBatchLocation(previous,next){
+ if(!previous||previous===next||previous.id!==next.id||!/^[a-f0-9]{64}$/.test(previous.dataset_sha256)||
+    previous.dataset_sha256!==next.dataset_sha256)return;
+ const index=batchLocationPicks.get(previous);
+ if(index==null)return;
+ const old=previous.results.find(r=>r.index===index),now=next.results.find(r=>r.index===index);
+ if(now&&old&&old.site_id===now.site_id&&old.mode===now.mode&&old.status===now.status&&
+    old.evidence?.batch_id===now.evidence?.batch_id&&old.evidence?.index===now.evidence?.index&&
+    old.evidence?.result_sha256===now.evidence?.result_sha256)batchLocationPicks.set(next,index);
+}
+function batchMissingDatabase(row){
+ const retention=row.evidence?.data_retention||row.data_retention;
+ if(retention?.mode!=='summary_retained')return false;
+ const sql=file=>String(file).replaceAll('\\','/').split('/').pop().toLowerCase()==='eplusout.sql';
+ return !retention.removed_artifacts?.length||retention.removed_artifacts.some(sql)||!Object.keys(row.artifacts||{}).some(sql);
+}
+function batchCanExplore(d,row){
+ const ref=row?.evidence,parent=ref?.original_failure,source=parent||ref;
+ return ref?.kind==='execution'&&!!ref.batch_id&&Number.isSafeInteger(ref.index)&&ref.index>=0&&
+  /^[a-f0-9]{64}$/.test(ref.result_sha256)&&source.batch_id===d?.id&&source.index===row.index&&
+  (!parent||!!parent.adopted)&&!batchMissingDatabase(row)&&
+  (row.status==='review'||(row.accepted&&['passed','reused'].includes(row.status)));
+}
+function batchLocationSummary(d,r){
+ if(!r)return '';
+ const ref=r.evidence,original=ref?.original_failure,mode=modes[r.mode]||r.mode;
+ const ready=r.accepted&&['passed','reused'].includes(r.status),review=r.status==='review';
+ const available=batchCanExplore(d,r);
+ const context=[r.city,mode,'算例 '+(r.index+1),r.step_minutes+' 分钟'].join(' · ');
+ let values='',note='';
+ if(!ready&&!review){
+  note=r.failure_info?.title||r.choice_error||'此算例暂无可读取的结果，空缺不计为零。';
+ }else{
+  if(r.mode==='controlled'&&r.loads)values=sensibleLoadSummary(r.loads,'时段总显热需求');
+  const range=r.temperature_extrema;
+  if(range&&Number.isFinite(range.min_C)&&Number.isFinite(range.max_C))
+   values+=`<p class="batch-room-range">室温范围 <strong>${format(range.min_C)} ～ ${format(range.max_C)} °C</strong></p>`;
+  if(batchMissingDatabase(r))note='原始时序不可读，可查看保留的汇总。';
+  else if(!available)note='原结果来源不完整，请重新核验本批次。';
+  else if(review)note='结果待复核，可先查看原始输出。';
+  else if(original)note=`原批次 ${original.step_minutes} 分钟求解失败，现用已并入的 ${r.step_minutes} 分钟补算，批次尾号 ${ref.batch_id.slice(-8)}。`;
+  else if(r.mode==='natural')note='自然室温算例不计算供暖和制冷需求。';
+ }
+ return `<div class="batch-place-title"><strong>${esc(context)}</strong>${batchBadge(r)}
+   ${(available||batchMissingDatabase(r))&&r.monthly?.length?siteLoadChartButton(r):''}
+   <button type="button" data-batch-case="${r.index}">查看算例明细</button></div>
+   ${note?'<p class="batch-place-note">'+esc(note)+'</p>':''}
+   <div class="batch-place-data">${values?'<div>'+values+'</div>':''}
+   ${available?`<div class="batch-place-links"><div class="actions">${rtResultEntries(ref)}</div>${ThermalLibrary.result(r)}</div>`:''}</div>`;
+}
+function batchLocationPicker(d){
+ const index=batchLocationPicks.get(d),active=d.results.find(r=>r.index===index);
+ const rows=d.results.map(r=>[r.index,[r.city,modes[r.mode]||r.mode,'算例 '+(r.index+1),r.status_label].join(' · ')]);
+ return `<section class="batch-place" aria-label="按地点看结果">
+   ${d.archive_scope?'<p class="batch-place-note">'+esc(d.archive_scope)+'</p>':''}
+   <div class="batch-place-picker"><label for="batch-place-choice">按地点看结果 · ${rows.length} 项</label>
+   <select id="batch-place-choice" data-batch="${esc(d.id)}" aria-describedby="batch-place-help">
+    ${options([['','请选择地点与模式'],...rows],index??'')}</select>
+   <small id="batch-place-help">${batchPlaceHint(active,d)}</small></div>
+   <div data-batch-place-summary aria-live="polite">${batchLocationSummary(d,active)}</div></section>`;
+}
+function batchPlaceHint(row,d){
+ if(row&&d.archive_scope)return '切换地点不影响下方列表筛选';
+ return row?'不影响下方列表筛选和批次导出':'选后可查看数据探索、平面图和热湿结果';
+}
+document.addEventListener('change',event=>{
+ const select=event.target;
+ if(select.id!=='batch-place-choice')return;
+ const d=S.executionResults;
+ if(!d||d.id!==select.dataset.batch)return;
+ const row=d.results.find(r=>String(r.index)===select.value);
+ if(row)batchLocationPicks.set(d,row.index);else batchLocationPicks.delete(d);
+ const panel=select.closest('.batch-place');
+ panel.querySelector('#batch-place-help').textContent=batchPlaceHint(row,d);
+ panel.querySelector('[data-batch-place-summary]').innerHTML=batchLocationSummary(d,row);
+});
 function batchHeadline(d){
  const single=d.results.length===1?d.results[0]:null;
  const period=d.annual?'全年':monthPeriodText(d.period);
@@ -437,21 +516,23 @@ function batchHeadline(d){
  const statuses=categories.filter(([key])=>d.counts[key]>0).map(([key,label])=>`${label} ${d.counts[key]} 项`).join(' · ');
  const meta=[d.record_name+' · v'+d.revision,period,d.step_label];
  if(d.conditioned_area_m2)meta.push(`温控面积 ${format(d.conditioned_area_m2,3)} m²`);
- const available=single?.evidence?.kind==='execution'&&single.evidence.data_retention?.mode!=='summary_retained'&&(single.accepted||single.status==='review');
+ const available=single&&batchCanExplore(d,single);
  return `<div class="batch-report-head"><div><h2>${single?`<span>${esc(single.city)}</span> · 算例结果`:'本批计算结果'}</h2><p>${meta.map(esc).join(' · ')}</p></div>
  <div class="batch-report-state">${esc(statuses||'尚无核验记录')}<button data-action="refresh-batch-results">重新核验</button><button class="batch-inline-close" data-action="close-execution-results">关闭结果</button></div></div>
  ${single?.loads?sensibleLoadSummary(single.loads,'时段总显热需求'):''}
  ${independentRerunEntry(d,single)}
- ${available?rtResultEntries(single.evidence):''}`;
+ ${available?rtResultEntries(single.evidence):''}
+ ${d.results.length>1?batchLocationPicker(d):''}`;
 }
 function batchResultsView(){
  const d=S.executionResults,c=d.counts,f=S.batchFilter;
  const link=(name,label)=>`<a class="button" download="${esc(name)}" href="/api/batch-exports/${esc(S.batchExport.id)}/${encodeURIComponent(name)}">${label}</a>`;
  return `<section class="section batch-report" id="execution-results">${batchHeadline(d)}${researchInputNoteMarkup(d.research_input_note)}
  ${c.pending_review?'<p class="warning">待复核项已完成自动校验；请在算例明细的“来源与核查”打开“复核处理”，检查依据后明确采用结论。</p>':''}<details class="batch-basis"><summary>查看汇总口径</summary><p class="muted">${esc(d.note)} 负荷为所选时段的显热需求，单位 kWh。自然室温不填负荷。附说明接受项可在明细中查看依据。</p></details>
- <div class="actions batch-toolbar">${c.pending_review?`<button data-bulk-review="${esc(d.id)}">强制采用待复核结果…</button>`:''}<button data-batch-table="sites" aria-pressed="${S.batchTable==='sites'}">地点结果</button><button data-batch-table="classes" aria-pressed="${S.batchTable==='classes'}">气候汇总</button><button data-action="export-batch" class="primary"${!c.completed?' disabled':''}>导出本批数据包</button>${S.batchExport?link('batch.zip',S.batchExport.selection?.length?'下载批次包（含所选明细）':'下载批次包（基础汇总）')+(S.batchExport.files?.['daily.csv']?link('daily.csv','整栋原生日表 CSV'):'')+link('阅读说明.txt','阅读说明'):''}<a target="_blank" rel="noopener" href="/api/execution/${d.id}/summary">完整数据与核验 JSON ↗</a></div>
+ <div class="actions batch-toolbar">${c.pending_review?`<button data-bulk-review="${esc(d.id)}">强制采用待复核结果…</button>`:''}<button data-batch-table="sites" aria-pressed="${S.batchTable==='sites'}">地点结果</button>${d.archive_scope?'':`<button data-batch-table="classes" aria-pressed="${S.batchTable==='classes'}">气候汇总</button><button data-action="export-batch" class="primary"${!c.completed?' disabled':''}>导出本批数据包</button>${S.batchExport?link('batch.zip',S.batchExport.selection?.length?'下载批次包（含所选明细）':'下载批次包（基础汇总）')+(S.batchExport.files?.['daily.csv']?link('daily.csv','整栋原生日表 CSV'):'')+link('阅读说明.txt','阅读说明'):''}`}<a target="_blank" rel="noopener" href="/api/execution/${d.id}/summary">${d.archive_scope?'所选归档数据与核验':'完整数据与核验'} JSON ↗</a></div>
+ ${d.results.length===1?ThermalLibrary.result(d.results[0]):''}
  ${batchExportWarnings(S.batchExport)}
- ${exportHistoryView('batch',d.id)}
+ ${d.archive_scope?'':exportHistoryView('batch',d.id)}
  ${S.batchTable==='sites'?`${d.results.length===1?'<details class="batch-one-filter"><summary>筛选地点结果</summary>':''}<div class="batch-filters"><label class="field">搜索地点或站点类型<input id="batch-query" type="search" value="${esc(f.query)}" placeholder="城市、气候或站点名称"></label><label class="field">气候类型<select id="batch-climate">${options([['','全部气候'],...d.classes.map(c=>[c.climate,c.climate+' · '+c.name])],f.climate)}</select></label><label class="field">核验状态<select id="batch-status">${options([['','全部状态'],['passed','核验通过 / 已复用'],['reviewed','附说明接受'],['review','待复核'],['pending','排队'],['running','计算中'],['failed','失败'],['interrupted','中断'],['cancelled','已取消']],f.status)}</select></label><label class="field">运行模式<select id="batch-mode">${options([['','全部模式'],...d.modes.map(m=>[m,modes[m]])],f.mode)}</select></label></div>${d.results.length===1?'</details>':''}`:''}
  ${batchDetail(d)}<div id="batch-results-list">${batchList(d)}</div></section>`;
 }

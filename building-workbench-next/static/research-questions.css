@@ -57,7 +57,7 @@ button.link {padding:2px 0;color:var(--main);text-decoration:underline;text-unde
 .air {color:var(--air)}
 #lineup {margin-top:.9rem;gap:.5rem 1.5rem;display:flex;flex-wrap:wrap}
 #lineup b::before {content:"";display:inline-block;vertical-align:middle;width:1.55rem;border-top:3px solid currentColor;margin-right:.42rem}
-#lineup b.air::before {border-top-style:dashed}
+#lineup b.air::before {border-color:var(--air)}
 #lineup b span {white-space:nowrap}
 #slider {display:block;padding:0;width:100%;margin:4px auto 14px;accent-color:var(--main)}
 #clock {font-size:1.05rem}
@@ -99,3 +99,6 @@ code {overflow-wrap:anywhere;font-size:.9rem}
   .peaks td:first-child {font-weight:700}
   .peaks td small {white-space:normal}
 }
+#lineup b{overflow-wrap:anywhere}
+#lineup a{font-size:.92rem;font-weight:500;white-space:nowrap;text-underline-offset:3px}
+@media(max-width:580px){#lineup b a{margin-left:1.95rem}#lineup b span{display:inline-block;margin-left:0}}

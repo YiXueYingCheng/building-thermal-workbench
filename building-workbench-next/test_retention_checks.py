@@ -237,8 +237,16 @@ class SparseReadTests(unittest.TestCase):
         self.assertEqual(contract['variable_timestep_update']['from'],contract['variable_verification_update']['to'])
         old={str(ROOT/k):h for k,h in edge['from'].items()}
         current=ex.code_hashes()
-        self.assertEqual(edge['to'],{Path(k).name:h for k,h in current.items()})
-        self.assertEqual(edge['to'],read_json(ROOT.parent/'EXECUTOR_COMPATIBILITY.json')['to_code_hashes'])
+        recording=contract['thermal_recording_update']
+        compatibility=contract['thermal_compatibility_update']
+        latest=contract[ex.OUTPUT_UPDATES[-1][0]]
+        self.assertEqual(edge['to'],contract['historical_baselines']['0.73.20'])
+        self.assertEqual(edge['to'],recording['from'])
+        self.assertEqual(recording['to'],compatibility['from'])
+        for (first,_),(second,_) in zip(ex.OUTPUT_UPDATES,ex.OUTPUT_UPDATES[1:]):
+            self.assertEqual(contract[first]['to'],contract[second]['from'])
+        self.assertEqual(latest['to'],{Path(k).name:h for k,h in current.items()})
+        self.assertEqual(latest['to'],read_json(ROOT.parent/'EXECUTOR_COMPATIBILITY.json')['to_code_hashes'])
         self.assertEqual(ex.execution_revision(old,ROOT)['id'],edge['id'])
         a=dict(code_hashes=old,probe_derivation=dict(source=REF))
         b=dict(code_hashes=current,probe_derivation=dict(source=REF))

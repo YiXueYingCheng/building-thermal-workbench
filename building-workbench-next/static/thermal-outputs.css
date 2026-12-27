@@ -1,0 +1,131 @@
+/* Plan inspection. The two overlap hints have the same informational style. */
+#input-workflow-dialog .tp-shared.ol-hint{background:#edf4f7;border-left:3px solid #5e899d;color:#244e62;padding:9px 13px;line-height:1.65;margin-top:10px;flex-basis:100%;overflow-wrap:anywhere}
+#input-workflow-dialog .ol-hint .th-link,#input-workflow-dialog .ol-checked{color:#1b614a;font-weight:650;padding:1px 3px;min-height:0;text-decoration:underline;text-underline-offset:3px}
+#input-workflow-dialog .ol-checked{margin-top:9px}
+#input-workflow-dialog .input-flow-footer .ol-open{color:#215640;background:#fff;border-color:#8ab09c;font-weight:650}
+#input-workflow-dialog .input-flow-footer .ol-open:hover{background:#edf6f0}
+#thermal-output-list{--ol-line:#d6e3db;--ol-ink:#163e32;--ol-mute:#526b61;--ol-bg:#f5f9f6;--ol-accent:#27624d;--ol-pad:24px;
+ color:#213d32;background:white;width:min(1080px,96vw);max-width:100vw;max-height:94dvh;height:min(870px,94dvh);
+ box-sizing:border-box;padding:0;margin:auto;overflow:hidden;border:1px solid #b7cfc0;border-radius:16px;box-shadow:0 24px 90px #183c3033;
+ font-size:15px;line-height:1.55;font-variant-numeric:tabular-nums}
+#thermal-output-list[open]{display:flex;flex-direction:column}
+#thermal-output-list::backdrop{background:rgb(15 39 31 / 44%);backdrop-filter:blur(2px)}
+#thermal-output-list *{box-sizing:border-box;min-width:0}
+#thermal-output-list [hidden]{display:none!important}
+#thermal-output-list :is(header,footer,.ol-choose,.ol-tabs,.ol-formula,.ol-bar){display:flex;align-items:center;gap:10px;flex-wrap:wrap;flex:none}
+#thermal-output-list header,#thermal-output-list footer{position:static;padding:15px var(--ol-pad);background:var(--ol-bg);justify-content:space-between;border:0}
+#thermal-output-list[open] header{border-bottom:1px solid var(--ol-line);flex-wrap:nowrap}
+#thermal-output-list h2{color:var(--ol-ink);font-size:1.4rem;margin:0;line-height:1.35}
+#thermal-output-list .ol-sub{font-size:14px;color:var(--ol-mute);margin-top:4px}
+#thermal-output-list footer{font-size:14px;color:var(--ol-mute);border-top:1px solid var(--ol-line);padding-block:10px}
+#thermal-output-list :is(button,select,input){margin:0;border:1px solid #bfd3c6;border-radius:8px;font:inherit;line-height:1.4;background:white;color:var(--ol-ink);padding:8px 13px;min-height:38px;box-shadow:none}
+#thermal-output-list :is(button,select){cursor:pointer;width:auto}
+#thermal-output-list button{font-weight:600;white-space:nowrap}
+#thermal-output-list .ol-back{flex-shrink:0}
+#thermal-output-list button:hover{background:#eef6f1}
+#thermal-output-list :is(button,input,select):focus-visible{outline:3px solid #b88230;outline-offset:2px}
+#thermal-output-list .ol-choose{padding:12px var(--ol-pad) 0;justify-content:space-between}
+#thermal-output-list .ol-choose:empty{display:none}
+#thermal-output-list .ol-choose label{display:flex;align-items:center;gap:8px}
+#thermal-output-list .ol-choose select{max-width:56vw}
+#thermal-output-list .ol-choose button{font-size:14px;padding:6px 13px;margin-right:5px}
+#thermal-output-list .ol-choose [aria-pressed=true]{background:var(--ol-accent);color:white}
+#thermal-output-list .ol-body{flex:auto;display:flex;flex-direction:column;min-height:0}
+#thermal-output-list .ol-tabs{border-bottom:1px solid var(--ol-line);padding:0 var(--ol-pad);gap:24px}
+#thermal-output-list .ol-tabs button{font-size:16px;background:transparent;border-radius:0;border:none;border-bottom:3px solid transparent;padding:13px 3px 10px;color:var(--ol-mute)}
+#thermal-output-list .ol-tabs span{font-size:14px;border-radius:5px;background:#f1f4f2;font-weight:600;margin-left:3px;padding:1px 6px}
+#thermal-output-list .ol-tabs button[aria-pressed=true]{border-color:var(--ol-accent);color:var(--ol-ink)}
+#thermal-output-list .ol-tabs button[aria-pressed=true] span{background:#e0f1e7;color:#18513d}
+#thermal-output-list .ol-pane{padding:18px var(--ol-pad) 14px;overflow:auto;overscroll-behavior:contain;min-height:0;flex:auto;scrollbar-gutter:stable}
+#thermal-output-list .ol-pane:focus-visible{outline:2px solid #7f9e8d;outline-offset:-3px}
+#thermal-output-list .ol-filters{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+#thermal-output-list .ol-filters button{display:flex;align-items:center;justify-content:space-between;padding:11px 16px;font-size:15px;gap:6px;color:#3c5a4c}
+#thermal-output-list .ol-filters button[data-filter=shared]{background:#eff6f9;border-color:#b5cfda;color:#26566e}
+#thermal-output-list .ol-filters button[aria-pressed=true]{background:var(--ol-accent);color:#fff;border-color:var(--ol-accent)}
+#thermal-output-list .ol-filters button[data-filter=shared][aria-pressed=true]{background:#2a5a70;color:white;border-color:#2a5a70}
+#thermal-output-list .ol-filters b{font-size:24px;font-weight:680}
+#thermal-output-list .ol-formula{margin:13px 0 4px;color:var(--ol-ink);justify-content:space-between}
+#thermal-output-list .ol-formula b{font-weight:710}
+#thermal-output-list :is(.ol-note,.ol-explain){margin:4px 0 0;color:var(--ol-mute);font-size:14px}
+#thermal-output-list .ol-explain{font-size:15px;color:var(--ol-ink);margin-top:13px}
+#thermal-output-list .ol-warning{background:#fff6e6;color:#724815;border-radius:6px;font-size:14px;padding:9px 12px;margin-top:6px}
+#thermal-output-list .ol-bar{margin-block:15px 12px}
+#thermal-output-list .ol-match{margin-left:auto;color:var(--ol-mute);font-size:14px}
+#thermal-output-list .ol-query{position:relative;width:min(380px,50%);color:var(--ol-mute);display:block}
+#thermal-output-list .ol-query svg{position:absolute;left:12px;top:11px;pointer-events:none}
+#thermal-output-list .ol-query input{width:100%;padding-left:37px}
+#thermal-output-list .ol-bar select{min-height:39px}
+#thermal-output-list table{width:100%;margin:0;table-layout:fixed;border-spacing:0;border-collapse:separate;border:none;line-height:1.45;font-size:15px}
+#thermal-output-list :is(th,td){text-align:left;border:0;padding:10px 11px;border-bottom:1px solid var(--ol-line);vertical-align:middle;overflow-wrap:anywhere;white-space:normal}
+#thermal-output-list thead th{position:sticky;top:-18px;background:#eaf2ed;color:#2f5144;font-size:14px;font-weight:650;z-index:1}
+#thermal-output-list tbody th{font-weight:600;color:var(--ol-ink)}
+#thermal-output-list tbody :is(th,td){background:white}
+#thermal-output-list tbody tr[data-shared=true] :is(th,td){background:#f5f9fb}
+#thermal-output-list .ol-selected thead th:first-child{width:16%}
+#thermal-output-list .ol-selected thead th:nth-child(2){width:24%}
+#thermal-output-list .ol-selected thead th:nth-child(3){width:15%}
+#thermal-output-list .ol-selected thead th:nth-child(4){width:15%}
+#thermal-output-list .ol-raw thead th:nth-child(2){width:36%}
+#thermal-output-list .ol-raw thead th:nth-child(3){width:14%}
+#thermal-output-list table small{display:block;color:var(--ol-mute);font-weight:400;font-size:13px;margin-top:2px}
+#thermal-output-list .ol-raw b{font-weight:600}
+#thermal-output-list table .ol-unit{display:inline;white-space:nowrap}
+#thermal-output-list .ol-sources{display:flex;gap:5px 9px;align-items:center;flex-wrap:wrap;font-size:14px}
+#thermal-output-list .ol-origin,#thermal-output-list .ol-sources b{border-radius:5px;padding:3px 7px;font-weight:600;font-size:13px;display:inline-block;background:#eef2ef;color:#445d52}
+#thermal-output-list .ol-origin.is-new{background:#e1f3e8;color:#15533a}
+#thermal-output-list .ol-sources b{background:#ddeef5;color:#225971}
+#thermal-output-list .ol-loading,#thermal-output-list .ol-empty{padding:25px var(--ol-pad);margin:auto;text-align:center;color:var(--ol-mute);overflow-wrap:anywhere}
+#thermal-output-list .ol-loading b{color:var(--ol-ink);font-size:17px}
+#thermal-output-list .ol-loading{overflow:auto}
+#thermal-output-list .ol-loading p{margin:8px 0}
+@media(max-width:780px){
+ #thermal-output-list{--ol-pad:14px;max-height:100dvh;height:97dvh;width:98vw}
+ #thermal-output-list .ol-pane{padding-top:12px;scrollbar-gutter:auto}
+ #thermal-output-list .ol-filters button{padding:9px 12px}
+ #thermal-output-list table,#thermal-output-list tbody{display:block}
+ #thermal-output-list thead{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+ #thermal-output-list tbody tr{display:grid;grid-template-columns:1fr auto;align-items:center;gap:5px 9px;padding:12px;border-top:1px solid var(--ol-line)}
+ #thermal-output-list tbody tr[data-shared=true]{background:#eff6f9}
+ #thermal-output-list tbody :is(th,td),#thermal-output-list tbody tr[data-shared=true] :is(th,td){background:none;padding:0;border:none}
+ #thermal-output-list tbody th{font-size:16px}
+ #thermal-output-list tbody td:nth-child(4){grid-column:2;grid-row:1;text-align:right}
+ #thermal-output-list .ol-selected tbody td:nth-child(5){grid-column:1/-1}
+ #thermal-output-list tbody td:nth-child(3){text-align:right;font-size:14px}
+ #thermal-output-list .ol-raw tbody tr{grid-template-columns:54% 1fr}
+ #thermal-output-list .ol-raw tbody td:nth-child(2){grid-column:1/-1;grid-row:2}
+ #thermal-output-list .ol-raw tbody td:nth-child(3){grid-column:1/-1;text-align:left}
+ #thermal-output-list .ol-bar{gap:7px}
+ #thermal-output-list .ol-query{flex:1}
+}
+@media(max-width:560px){
+ #thermal-output-list{width:100vw;height:100dvh;border:none;border-radius:0;font-size:14px;--ol-pad:13px}
+ #thermal-output-list h2{font-size:19px}
+ #thermal-output-list header,#thermal-output-list footer{padding-block:10px;gap:5px}
+ #thermal-output-list .ol-sub,#thermal-output-list footer,#thermal-output-list .ol-match{font-size:12px}
+ #thermal-output-list .ol-tabs{gap:17px}
+ #thermal-output-list .ol-tabs button{padding:10px 1px 8px;font-size:14px}
+ #thermal-output-list .ol-tabs span{font-size:12px}
+ #thermal-output-list .ol-filters{gap:6px}
+ #thermal-output-list .ol-filters button{flex-direction:column;gap:1px;padding:6px 1px;font-size:13px}
+ #thermal-output-list .ol-filters b{font-size:20px}
+ #thermal-output-list .ol-formula{gap:2px;font-size:13px;line-height:1.7;margin-top:9px}
+ #thermal-output-list .ol-note{font-size:13px}
+ #thermal-output-list .ol-bar{margin:11px 0 5px}
+ #thermal-output-list .ol-bar select{padding:6px;max-width:38%}
+ #thermal-output-list .ol-match{flex-basis:100%;text-align:right}
+ #thermal-output-list .ol-bar input{font-size:14px;padding-right:3px}
+ #thermal-output-list tbody tr{padding:10px 6px}
+ #thermal-output-list tbody th small{display:inline;margin-left:6px;font-size:12px}
+ #thermal-output-list .ol-back{padding:7px 8px}
+ #thermal-output-list .ol-sources{font-size:13px}
+ #input-workflow-dialog .input-flow-footer .actions:has(.ol-open){display:grid;grid-template-columns:1fr 1fr;gap:5px;width:100%}
+ #input-workflow-dialog .input-flow-footer .actions:has(.ol-open) button{font-size:13px;min-width:0;padding:7px 4px}
+ #input-workflow-dialog .input-flow-footer .actions:has(.ol-open) button[data-input-flow=close]{display:none}
+}
+@media(max-height:490px){
+ #thermal-output-list{height:100dvh;max-height:100dvh}
+ #thermal-output-list footer{display:none}
+ #thermal-output-list header{padding-block:6px}
+ #thermal-output-list .ol-sub{font-size:12px}
+ #thermal-output-list .ol-tabs button{padding-block:6px}
+}

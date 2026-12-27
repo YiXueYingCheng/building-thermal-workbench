@@ -440,8 +440,11 @@ resultViewContent=function(v){
  const d=rtPriorView(v);
  if(d&&v.kind==='batch'){
    const row=S.executionResults.results.find(r=>r.index===S.batchSelected);
+   if(!row?.evidence)return d;
    const batch=esc(row.evidence.batch_id),idx=row.evidence.index;
-   d.groups.summary+=`<p>${rtResultEntries(row.evidence)}
+   const entries=batchCanExplore(S.executionResults,row)?rtResultEntries(row.evidence):
+     batchMissingDatabase(row)?'<span class="muted">仅保留摘要，时序不可读</span>':'';
+   d.groups.summary+=`<p>${entries}
      ${row.stack_response?.selections?.length?`<button data-stack-open data-batch="${batch}" data-index="${idx}">材料响应</button>`:''}
      ${spectralOpenButton([row.evidence],true)} ${row.spectral_variant?spectralOpenButton([row.evidence]):''}</p>`;
  }

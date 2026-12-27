@@ -14,7 +14,7 @@ from research_input_notes import export_text
 from site_recalculation import BEIJING_STEP_NOTE, allowed_steps, beijing_profile, links, step_label
 
 STATUS = dict(passed='核验通过',reused='已复用',review='待复核',pending='排队',running='计算中',
-              failed='失败',interrupted='中断',cancelled='已取消')
+              failed='失败',interrupted='中断',cancelled='已取消',excluded='来源待核对')
 NOTE = '负荷为所选时段的显热冷热需求，不是设备耗电量。气候汇总仅纳入通过核验的温控结果，类内代表地点等权，范围为地点最小/最大值；不表示置信区间或全球建筑总量。'
 
 
@@ -35,6 +35,24 @@ def aggregate(rows, classes, area):
     return output
 
 
+def _historical_sensors(saved, frozen, plan):
+    """Accept extra output requests only in the read-only view of this very batch."""
+    original = saved.get('execution', {})
+    points = frozen.get('execution', {}).get('wall_observations')
+    if (not isinstance(points, dict) or 'wall_observations' in original
+            or set(points) != {'building_id','frequency','points'}
+            or points['building_id'] != saved['factors']['building']['id']
+            or not isinstance(points['points'], list) or not points['points']
+            or points['frequency'] not in ('Hourly','Timestep')
+            or digest(frozen) != plan['record_sha256']
+            or digest(dict(saved, execution=dict(original,wall_observations=points))) != plan['record_sha256']):
+        raise ValueError('所选批次与方案存档不同，不能替换为当前版本。')
+    evidence = dict(frequency=points['frequency'], points=points['points'])
+    if not plan['cases'] or any(c.get('wall_observations') != evidence for c in plan['cases']):
+        raise ValueError('冻结测点与算例清单不同，请核对原批次。')
+    return frozen
+
+
 def build(ident, catalog, root=ROOT):
     from execution_queue import Queue
     q=Queue(root)
@@ -51,6 +69,12 @@ def _build(ident, catalog, root=ROOT):
     if len(batches)!=1:raise ValueError('未找到批次。')
     b=batches[0];plan=loads(b['plan'])
     record=Store(catalog,root).get(plan['record_id'],plan['revision'])
+    if not plan.get('record_sha256'):
+        raise ValueError('原批次缺少冻结方案摘要，无法确认方案版本。请核对原清单。')
+    if digest(record) != plan['record_sha256']:
+        from reference_readiness import frozen_batch
+        _,snapshot,_=frozen_batch(b,root)
+        record=_historical_sensors(record,snapshot,plan)
     modes=sorted({c['mode'] for c in plan['cases']})
     sources={mode:execution(record,ident,mode,root) for mode in modes}
     area=plan['conditioned_area_m2']
@@ -77,7 +101,11 @@ def _build(ident, catalog, root=ROOT):
     from execution_failure_view import describe
     from calendar_adoption import label
     for r in rows:
-        job=jobs[r['index']]
+        if r['status']=='excluded' and r.get('choice_error'):
+            r.update(error=r['choice_error'], recalculations=[], original_step_minutes=r['step_minutes'])
+            continue
+        job=jobs.get(r['index'])
+        if job is None:raise ValueError('任务登记发生变化，请刷新本批结果。')
         case=plan['cases'][r['index']]
         step=case['step_minutes']
         adoption=label(root,job)

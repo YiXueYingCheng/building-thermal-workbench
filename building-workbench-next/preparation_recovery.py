@@ -4,7 +4,7 @@ from contextlib import closing
 import re
 import sqlite3
 from foundation import ROOT,read_json,sha,digest,canonical,loads,owned,now
-from execution_inputs import load_review,public,code_hashes,OUTPUT_CONTRACT,validate_output
+from execution_inputs import load_review,public,code_hashes,prior_local_executors,OUTPUT_CONTRACT,validate_output
 from input_pipeline import prepare as freeze
 from model_adapter import VerifiedReader
 from record_store import MissingResource
@@ -59,6 +59,20 @@ def checked(root,review,checksum,bundle_id,bundle_sha,record,queue_plan=None,*,h
     reader.unchanged()
     return p
 
+def _registered_preparation(db, root, ident, identity):
+    """Find this intent at the current or closest audited local revision."""
+    codes = identity['code_hashes']
+    row = db.execute('SELECT * FROM preparations WHERE key=?', (digest(identity),)).fetchone()
+    if row is not None or not db.execute('SELECT 1 FROM preparations WHERE bundle_id=? LIMIT 1', (ident,)).fetchone():
+        return row, codes
+    for previous in prior_local_executors(root, codes):
+        key = digest(dict(identity, code_hashes=previous))
+        row = db.execute('SELECT * FROM preparations WHERE key=?', (key,)).fetchone()
+        if row is not None:
+            return row, previous
+    return None, codes
+
+
 def prepare(root,ident,store,expected=None,separate_from=None,output_contract=OUTPUT_CONTRACT):
     root=Path(root).resolve();m,r,bundle_sha=saved_input(root,ident,store,expected)
     if m.get('format')=='frozen_probe_v1':
@@ -93,10 +107,12 @@ def prepare(root,ident,store,expected=None,separate_from=None,output_contract=OU
         try:
             if db.execute('SELECT 1 FROM preparations WHERE bundle_id=? AND bundle_sha256<>?',(ident,bundle_sha)).fetchone():
                 raise ValueError('已登记输入包的清单内容变化，请保留并核查。')
-            row=db.execute('SELECT * FROM preparations WHERE key=?',(key,)).fetchone()
+            row,registered_codes=_registered_preparation(db,root,ident,identity)
             if row:
+                if (row['bundle_id'],row['bundle_sha256'])!=(ident,bundle_sha):
+                    raise ValueError('原预算登记与本次输入包不一致，请重新核对。')
                 p=checked(root,row['review'],row['checksum'],ident,bundle_sha,r)
-                if p['code_hashes']!=codes:raise ValueError('已准备清单的执行版本不一致。')
+                if p['code_hashes']!=registered_codes or code_hashes()!=codes:raise ValueError('已准备清单的执行版本不一致。')
                 if p['output_contract']!=output_contract:raise ValueError('已准备清单的输出类型不一致。')
                 result=public(p,root);reused=True
             else:

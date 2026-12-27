@@ -3,10 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>建筑热环境工作台 · v0.73.20 公开预览版</title>
+  <link rel="help" type="application/json" href="/api/workspace-guide" title="工作区指南与已有结果查询">
+  <link rel="help" type="text/plain" href="/api/workspace-docs/ask-results" title="只读查询说明">
+  <title>建筑热环境工作台 · v0.73.21 公开预览版</title>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/workbench-theme.css">
   <link rel="stylesheet" href="/recording-checks.css">
+  <link rel="stylesheet" href="/thermal-flow.css">
+  <link rel="stylesheet" href="/thermal-map.css">
+  <link rel="stylesheet" href="/thermal-outputs.css">
+  <link rel="stylesheet" href="/thermal-view.css">
+  <link rel="stylesheet" href="/thermal-library.css">
+  <link rel="stylesheet" href="/saved-study.css">
+  <link rel="stylesheet" href="/result-location.css">
+  <link rel="stylesheet" href="/saved-field.css">
+  <link rel="stylesheet" href="/saved-difference.css">
+  <link rel="stylesheet" href="/room-state.css">
   <script src="/optical-terminology.js" defer></script>
   <script src="/app.js" defer></script>
   <script src="/plan-differences.js" defer></script>
@@ -114,16 +126,34 @@
   <script defer src="/result-series.js"></script>
   <link rel="stylesheet" href="/result-explorer.css">
   <link rel="stylesheet" href="/probe-preview.css">
+  <script defer src="/observation-inventory.js"></script>
   <script defer src="/probe-preview.js"></script>
   <script defer src="/roof-peaks.js"></script>
   <script defer src="/result-explorer.js"></script>
   <script defer src="/drawing-wall-scope.js"></script>
+  <script defer src="/thermal-ledger.js"></script>
+  <script defer src="/thermal-map.js"></script>
+  <script defer src="/thermal-outputs.js"></script>
+  <script defer src="/thermal-flow.js"></script>
+  <script defer src="/thermal-view.js"></script>
+  <script defer src="/thermal-library.js"></script>
+  <script defer src="/saved-plot.js"></script>
+  <script defer src="/saved-study.js"></script>
+  <script defer src="/room-state.js"></script>
+  <script defer src="/result-location.js"></script>
+  <script defer src="/saved-field.js"></script>
+  <script defer src="/saved-difference.js"></script>
+  <script defer src="/saved-map.js"></script>
+  <script defer src="/saved-compare.js"></script>
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M5 26V9l11-4v21M16 12l10-4v18M3 26h25M9 12v2m0 4v2m4-10v2m0 4v2m8-4v2m0 4v2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span><div class="brand-copy"><strong>建筑热环境工作台</strong><span>建筑 · 材料 · 工况 · 范围</span></div><span class="tag">v0.73.20 · 公开预览版</span></div>
+    <div class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M5 26V9l11-4v21M16 12l10-4v18M3 26h25M9 12v2m0 4v2m4-10v2m0 4v2m8-4v2m0 4v2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span><div class="brand-copy"><strong>建筑热环境工作台</strong><span>建筑 · 材料 · 工况 · 范围</span></div><span class="tag">v0.73.21 · 公开预览版</span></div>
+    <nav class="phase-line" aria-label="查询已有结果">
+      <a href="/research-flow.html"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 15a3 3 0 0 1-3 3h-6l-6 4v-4a3 3 0 0 1-2-3V6a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3zM9 9a2.5 2.5 0 1 1 4.4 1.6L11.5 12m0 2.5v.1"/></svg>用中文提问</a>
+      <a href="/agent-tasks.html">查已有读数</a>
+    </nav>
   </header>
-  <div class="phase-line">研究工作区 · 按四因素编辑方案，核对计算安排，比较结果与导出论文数据。</div>
   <nav id="navigation" aria-label="工作区视图"></nav>
   <div id="operation-feedback" popover="manual" hidden>
     <div id="message" role="status" aria-atomic="true"></div>

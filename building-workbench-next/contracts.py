@@ -118,6 +118,10 @@ def validate(record, sites=None):
         errors.append('控制参考计算应为列表。')
     if condition.get('operation',{}).get('mode') not in ('controlled','natural','both','inherited'):
         errors.append('建筑运行模式无效。')
+    if 'thermal_control' in condition.get('operation',{}):
+        from g58_planning import validate_control
+        try:validate_control(condition['operation'])
+        except (ValueError,TypeError) as error:errors.append(str(error))
     controls=condition.get('controls',[])
     if not isinstance(controls,list):
         return errors+['控制策略应为列表。']

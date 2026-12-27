@@ -4,6 +4,8 @@
 
 只想查数据时，可从[用中文查已有结果](ASK_RESULTS.md)或[屋面与室温的只读问题](ONEFLOW.md)开始。先确认工作区、批次和实际保存频率。来源不唯一时让使用者选择，缺少目标量时报告缺项，不自动替换、提交或签收。
 
+单独查已有读数时可直接从当前工作台首页的查询链接或 `GET /api/workspace-guide` 的 `result_queries` 进入。只读屋面峰值可用 `/api/research-flow`，明确间隔时传 `minutes`，查看摘要可传 `brief=1`。使用地址中的原批次与指纹，按实际来源的原始区间回查，不默认替换对象或频率。
+
 ## 建立会话与判断能力
 
 1. `GET /api/health` 核对工作区根路径、工作台版本 version、接口契约版本 api_version 和派发开关 execution_enabled。当前契约为 1。旧服务可能没有 api_version，沿用 HTTP 状态和 error；遇到新字段或未知错误码，保留原响应并先核对当前状态。`GET /api/workspace-guide` 查看当前任务入口、四因素和材料计算方式；其 `documents[].id` 可用于 `GET /api/workspace-docs/{id}`，返回 UTF-8 纯文本。
@@ -108,3 +110,13 @@ controlled 是温控需求，其他模式从来源的 modes 读取。先看 bloc
 - `storage.reference_only` 为真时，确认仅登记引用。新建回执中的 `referenced` 是已复用数，`pending` 是待算数。全部复用时无需唤醒后台。同一预算重复提交仍按原批次查询。
 - `storage.startup.checks` 逐盘给出下一项的余量和缺口，含本端在算任务的增长留量。同盘合并，用户预留只扣一次。普通批次可以排队等待。全量记录还要满足 `storage.variables.preflight` 的单项要求。
 - 余量是读取时的快照。实际启动会复查磁盘、内存和并发等条件。不要仅凭预算推断已经开算。
+
+
+## 查温控、实存清单与两批差值
+
+先读[温控设置与平面图查数](THERMAL_RESULTS.md)。使用上述会话请求头。这组本机查询采用 POST，只读结果。不要提交计算或修改方案。
+
+1. 向 `/api/thermal/available` 发送 `{}`，从 `rows` 读取地点、时段、模式和 `ref`。记录来源使用完整的 `batch`、整数 `index` 和 `sha`。多条记录有歧义时先列选项，不能自动代选。
+2. 将所选 `ref` 原样发给 `/api/thermal/actual` 核对实存，或发给 `/api/thermal/drawing` 查看几何与指标。按需求读取，避免把整个数据表贴进对话。不存在算前清单时只报告实存。
+3. 两批对照使用 `/api/thermal/contrast`，参数为 `left`、`right` 两个完整引用，以及 `grain` 与 `zone`。例如逐日整栋用 `day` 和 `building`。按共同范围核对，变化量为右侧对照减左侧参考。旧版月图已有的“参考减研究”方向另看原图说明，不能直接套用。
+4. 区分未配空调、未保存、读数缺失、暂时不可读和有效的零值。核对实际时间区间、单位与来源后再比较。不同控制、地点或气象条件下，仅报告可观察的差异。

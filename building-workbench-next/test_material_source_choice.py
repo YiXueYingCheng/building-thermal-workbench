@@ -10,8 +10,11 @@ from unittest.mock import patch
 import comparison_designs as designs
 import material_scope_design as scope
 import material_site_confirmation as confirmation
+from batch_results import build as batch_view, tables
+from comparison_results import choice_index, execution
 from foundation import canonical, digest
 from test_material_scope_design import record
+from test_site_recalculation import fixture
 
 
 def case(batch, value=3, *, status='passed', sha=None, **changes):
@@ -125,6 +128,55 @@ class MaterialSourceChoice(TestCase):
             self.assertNotIn('loads',report['items'][0]['sites'][0])
             self.assertNotIn('result',self.site()['items'][0])
             self.no_budget()
+
+    def test_misindexed_job_only_blocks_its_frozen_case(self):
+        root = self.store.root
+        q, record, catalog, batch, _ = fixture(root, 3, step=2, frozen_record=self.base)
+        original = execution(record, batch, 'controlled', root)['cases']
+        for sid, site in catalog['sites'].items():
+            site['weather'] = dict(sha256=original[sid]['weather_sha256'])
+        self.store.catalog = catalog
+        self.params['base'] = scope.pin(record)
+        # Restore the two production readers for this synthetic SQLite batch.
+        with patch.object(scope.results, 'choice_index', choice_index), patch.object(scope.results, 'execution', execution):
+            self.save()
+            initial = self.coverage([0])['items'][0]['sites']
+            self.assertEqual(initial[0]['status'], '已有核验结果')
+            with q.db() as db:
+                db.execute('UPDATE jobs SET idx=3 WHERE batch=? AND idx=0', (batch,))
+                before = [tuple(j) for j in db.execute('SELECT * FROM jobs ORDER BY idx')]
+            with self.subTest(action='read-material-scope'):
+                cell = self.reopen()['cells'][0]
+                entry, = cell['source_candidates']['s0']
+                self.assertEqual((entry['source'], entry['index']), (batch, 0))
+                self.assertIn('任务登记', entry['reason'])
+                self.assertFalse(entry['eligible'] or entry['selected'])
+                self.assertNotIn('loads', entry)
+                self.assertEqual([o['site'] for o in cell['observations']], ['s1'])
+            with self.subTest(action='inspect-design'):
+                report = self.coverage([0])
+                sites = report['items'][0]['sites']
+                self.assertEqual(sites[0]['status'], '来源待核对')
+                self.assertIn('任务登记', sites[0]['reason'])
+                self.assertNotIn('loads', sites[0])
+                self.assertEqual(sites[1:], initial[1:])
+                self.assertEqual(report['missing_cases'], 0)
+            with self.subTest(action='batch-results'):
+                result = batch_view(batch, catalog, root)
+                lost, valid, failed = result['results']
+                self.assertFalse(lost['accepted'])
+                self.assertIn('任务登记', lost['error'])
+                self.assertNotIn('available_steps', lost)
+                self.assertTrue(valid['accepted'])
+                self.assertEqual(failed['error'], '隔离测试原失败记录')
+                self.assertEqual(result['classes'][0]['valid_sites'], 1)
+                exported, _ = tables(result)
+                self.assertIsNone(exported['sites'][0]['total_kWh'])
+                self.assertIn('任务登记', exported['sites'][0]['excluded_reason'])
+            with q.db() as db:
+                self.assertEqual([tuple(j) for j in db.execute('SELECT * FROM jobs ORDER BY idx')], before)
+                db.execute('UPDATE jobs SET idx=0 WHERE batch=? AND idx=3', (batch,))
+            self.assertEqual(self.coverage([0])['items'][0]['sites'], initial)
 
     def test_inspection_has_one_missing_original_wall_and_preserves_holds(self):
         self.batches['bare'].clear()

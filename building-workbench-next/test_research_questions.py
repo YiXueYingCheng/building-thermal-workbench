@@ -132,6 +132,11 @@ class ResearchQuestions(TestCase):
             a = x['answer']
             self.assertEqual((a['source']['batch'],a['saved_minutes'],len(a['series'])),(child['batch'],5,288))
             self.assertEqual((a['series'][0]['outside'],a['series'][0]['air']),(59,60))
+            self.assertEqual(parse_qs(urlsplit(x['query_url']).query)['batch'],[BATCH])
+            for field in ('surface_peak','air_peak'):
+                for key in ('chart_url','reading_url','catalog_url'):
+                    pin=parse_qs(urlsplit(a['days'][0][field][key]).query)
+                    self.assertEqual((pin['batch'],pin['sha']),([child['batch']],[child['sha']]))
             self.assertEqual(parse_qs(urlsplit(x['link']).query)['sha'],[child['sha']])
             self.assertEqual(parse_qs(urlsplit(a['links']['explorer']).query)['variables'],['17,18'])
             self.assertEqual(rq.handle(None,parse_qs(urlsplit(x['link']).query))['series'],a['series'])
@@ -168,6 +173,31 @@ class ResearchQuestions(TestCase):
         self.assertEqual(x['days'][0]['delta_minutes'], -120)
         self.assertEqual(x['days'][0]['air_peak']['point'], 12)
         self.assertEqual(parse_qs(urlsplit(x['links']['explorer']).query)['variables'], ['7,8'])
+
+    def test_brief_peak_positions_follow_saved_intervals(self):
+        import research_flow as flow
+        row=dict(status='passed',sha=QUERY['sha'],batch=BATCH,index=0,period=self.meta['period'],
+                 step_minutes=5,parent=None,purpose=dict(state='automatic'))
+        with mock.patch.object(flow,'find_sources',return_value=[row]), mock.patch('output_footprint.footprint'):
+            data=flow.resolve(None,None,dict(city='测试地点',surface='TestRoof',minutes='60',brief='1'))
+            p=lambda url: parse_qs(urlsplit(url).query)
+            answer=data['answer']
+            self.assertNotIn('series',answer)
+            self.assertEqual(answer['intervals_returned_in_full'],24)
+            self.assertEqual(p(data['query_url'])['sha'],[QUERY['sha']])
+            self.assertNotIn('brief',p(data['full_url']))
+            full=flow.resolve(None,None,p(data['full_url']))
+            self.assertEqual(len(full['answer']['series']),24)
+            self.assertEqual(full['answer']['days'],answer['days'])
+            for name,variable in [('surface_peak',7),('air_peak',8)]:
+                peak=answer['days'][0][name]
+                lookup=p(peak['reading_url'])
+                for link in [lookup,p(peak['catalog_url'])]:
+                    self.assertEqual(link['variable'],[str(variable)])
+                    self.assertEqual(link['time'],[peak['start']])
+                    self.assertEqual(link['sha'],[QUERY['sha']])
+                self.assertEqual(p(peak['chart_url'])['point'],[str(peak['point'])])
+                self.assertEqual(lookup['start'],['06-01'])
 
     def test_requested_step_is_not_saved_frequency(self):
         x = self.read(frequency='Timestep')

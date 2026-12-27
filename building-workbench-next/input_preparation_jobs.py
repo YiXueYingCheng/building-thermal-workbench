@@ -61,7 +61,10 @@ class Jobs:
   with self.lock:
    if ident not in self.jobs:raise ValueError('输入准备记录不存在，请重新打开计算安排。')
    return self.public(self.jobs[ident])
- def start(self,record,catalog,kind='generate',bundle_id=None,expected_record_sha256=None,output_contract='monthly_period_v1'):
+ def start(self,record,catalog,kind='generate',bundle_id=None,expected_record_sha256=None,output_contract='monthly_period_v1',thermal=None):
+  from g58_planning import params
+  thermal=params(thermal)
+  if thermal and kind!='generate':raise ValueError('附加记录在生成时冻结，准备清单需沿用输入包。')
   if kind not in ('generate','prepare','daily'):raise ValueError('输入准备类型无效。')
   if kind=='daily':
    from daily_reference import require_baseline,record_key
@@ -74,7 +77,7 @@ class Jobs:
   if kind=='prepare':
    from execution_inputs import validate_output
    validate_output(record,output_contract)
-  key=digest([kind,digest(record),bundle_id,pipeline.code_identity(),output_contract])
+  key=digest([kind,digest(record),bundle_id,pipeline.code_identity(),output_contract,thermal])
   with self.lock:
    for j in self.jobs.values():
     if j['state'] not in ('queued','running'):continue
@@ -87,12 +90,13 @@ class Jobs:
    total=len(record['factors']['scope']['site_ids'])*(2 if record['factors']['condition']['operation']['mode']=='both' else 1)
    j=dict(id='job_'+uuid.uuid4().hex,key=key,kind=kind,record_id=record['id'],revision=record['revision'],record_name=record['name'],bundle_id=bundle_id,
        output_contract=output_contract,state='queued',phase='prepare' if kind=='prepare' else 'generate',stage='等待开始',completed=0,total=total,started_epoch=time.time(),created=now(),case_seconds=[],new_simulations=0)
+   if thermal:j['thermal']=thermal
    self.jobs[j['id']]=j;self.update(j);self.pool.submit(self.run,j,record,catalog);return self.public(j)
  def run(self,j,record,catalog):
   self.update(j,state='running');token=pipeline.EVENTS.set(lambda **v:self.update(j,**v))
   try:
    with slot(self.root,lambda **v:self.update(j,**v)):
-    if j['kind']=='generate':result=pipeline.build_bundle(record,catalog,self.root,progress=lambda **v:self.update(j,**v))
+    if j['kind']=='generate':result=pipeline.build_bundle(record,catalog,self.root,progress=lambda **v:self.update(j,**v),thermal=j.get('thermal'))
     elif j['kind']=='daily':
      from record_store import Store
      from daily_reference import record_key

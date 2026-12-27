@@ -16,10 +16,10 @@ const roofPeaks=(()=>{
   if(!roofs.length)return '';
   const entry=x.peaks?.key===scope(x)?x.peaks:null;
   const disabled=x.days.indexOf(x.start)>x.days.indexOf(x.end)||entry?.pending;
-  return `<details data-rx-detail="roof" class="rp"><summary>哪面屋顶最热？　日照、外表面与室温</summary>
+  return `<details data-rx-detail="roof" class="rp"><summary>哪面屋顶最热？ <span>日照、外表面与室温</span></summary>
     <div class="rp-tools"><label>比较范围<select data-roof-scope><option value="">全部室外屋面（${roofs.length} 面）</option>${roofs.map(r=>`<option ${x.roof===r.name?'selected':''} value="${esc(r.name)}">${esc(r.name)} · ${esc(r.zone)}</option>`).join('')}</select></label>
-    <button data-rx="peaks" ${disabled?'disabled':''}>${entry?.error?'重新核对':'比较同日峰值'}</button></div>
-    <small>沿用上方日期 ${esc(x.start)} 至 ${esc(x.end)}，按每 ${x.inv.step_minutes} 分钟的原始均值比较。日期可在「选择对象与时段」调整。</small>
+    <button class="primary" data-rx="peaks" ${disabled?'disabled':''}>${entry?.pending?'正在比较…':entry?.error?'重新核对':'比较同日峰值'}</button></div>
+    <small>${esc(x.start)} 至 ${esc(x.end)} · 每 ${x.inv.step_minutes} 分钟的区间均值。可在「选择对象与时段」更改日期。</small>
     <div aria-live="polite">${entry?.pending?'正在核对模型与逐步记录，可以先返回。':entry?.error?'<p role="alert">'+esc(entry.error)+'</p>':entry?.data?report(entry.data):''}</div></details>`;
  }
  function winners(d){return d.rows.filter(r=>r.selected)}

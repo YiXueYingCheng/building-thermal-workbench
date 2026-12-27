@@ -149,7 +149,16 @@ def execution(record, ident, mode, root, *, weather_paths=None):
         sid = c['site_id']
         if sid in values:
             raise ValueError('同一批次出现重复地点和模式，无法唯一配对。')
-        j = jobs[c['index']]; r = results.get(c['index'])
+        j = jobs.get(c['index'])
+        if j is None:
+            # A frozen case without its exact job is neither missing work nor an alternative result.
+            values[sid] = dict(status='excluded', mode=mode, period=c['period'], step_minutes=c['step_minutes'],
+                weather_sha256=c['dependencies'][c['weather']],
+                choice_error=f"批次尾号 {ident[-8:]} 的算例 {c['index']+1} 缺少对应任务登记（序号 {c['index']}），请到计算队列核对原批次。",
+                evidence=dict(kind='execution', batch_id=ident, index=c['index'], identity=c['identity'],
+                              model_sha256=c['model_sha256'], result_sha256=None))
+            continue
+        r = results.get(c['index'])
         if j['identity'] != c['identity']:
             raise ValueError('任务与清单身份不一致。')
         if r and any(r[k] != c[k] for k in ('site_id','mode','period','step_minutes','identity')):
@@ -178,7 +187,7 @@ def execution(record, ident, mode, root, *, weather_paths=None):
     reader.unchanged()
     if candidates:
         from site_recalculation import effective
-        effective(record,ident,values,jobs,b['checksum'],root,candidates)
+        effective(record,ident,values,jobs,b['checksum'],root,[link for link in candidates if link['idx'] in jobs])
     return dict(id=ident,kind='execution',record_sha256=digest(record),plan_sha256=b['checksum'],cases=values,site_recalculation=followup)
 
 

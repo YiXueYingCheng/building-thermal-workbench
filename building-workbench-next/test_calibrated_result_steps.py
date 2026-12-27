@@ -15,7 +15,7 @@ def row(status='passed', *, profile=True, tier='variables', fixed=False,
         record['numerics']=dict(heat_transfer_profile=BEIJING_PROFILE)
     case=dict(index=0,mode='natural',period=period,step_minutes=1 if fixed else 5,
               site_id='here',city='test',output_contract=contract)
-    plan=dict(cases=[case],record_id='r',record_name='test',revision=1,
+    plan=dict(cases=[case],record_id='r',record_name='test',revision=1,record_sha256=results.digest(record),
               bundle_id='i',conditioned_area_m2=None,output_contract=contract)
     if profile:
         case['variable_profile']={'calibration':'a'*64}

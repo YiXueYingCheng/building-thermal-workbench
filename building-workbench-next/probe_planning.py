@@ -90,6 +90,29 @@ def _existing(root, intent):
         return db.execute('SELECT review, checksum FROM preparations WHERE key=?', (intent,)).fetchone()
 
 
+def _existing_intent(root, identity, variables):
+    """Recover the newest matching local preparation, never rebind its paths."""
+    intent = digest(identity)
+    if _existing(root, intent):
+        return intent
+    path = ex.ROOT.parent/'EXECUTOR_COMPATIBILITY.json'
+    if not path.is_file():
+        return intent
+    current = {Path(k).name: v for k, v in identity['executor'].items()}
+    updates = ex.verified_output_updates(read_json(path), current)
+    # Each output tier has its own first supported executor. Do not walk
+    # back to a time before that tier existed. _review still checks all inputs.
+    first = 'variable_outputs_update' if variables else 'probe_outputs_update'
+    for key in reversed(updates):
+        if key == first:
+            break
+        codes = {str(ex.ROOT/name): h for name, h in updates[key]['from'].items()}
+        previous = digest(dict(identity, executor=codes))
+        if _existing(root, previous):
+            return previous
+    return intent
+
+
 def _review(root, store, row, intent):
     token, checksum = row
     plan = ex.load_review(root, token, checksum)
@@ -231,24 +254,7 @@ def resolve(root, store, body, *, prepare=False, retention=None):
         bookmark['calibration'] = spec['variable_profile']['calibration']
     identity = dict(schema=PROTOCOL, source=bookmark, token=token, model=digest(spec['model']),
                     requirements=spec['requirements'], executor=ex.code_hashes())
-    intent = digest(identity)
-    if not _existing(root,intent):
-        # Recognise a previous local budget only by its exact old intent.
-        # _review still performs every normal pre-submission check. No relocation.
-        contract = ex.ROOT.parent/'EXECUTOR_COMPATIBILITY.json'
-        contract = read_json(contract) if contract.is_file() else {}
-        current = {Path(k).name:v for k,v in identity['executor'].items()}
-        for key in ('dispatch_capacity_update','ordinary_timestep_update','variable_timestep_update','variable_verification_update','variable_month_update',
-                    'warmup_zone_step_update','variable_window_update','variable_outputs_update'):
-            edge = contract.get(key)
-            if not edge or edge['to']!=current or (variables and key=='variable_outputs_update'):
-                break
-            current = edge['from']
-            previous = {str(ex.ROOT/name):h for name,h in edge['from'].items()}
-            previous_intent = digest(dict(identity,executor=previous))
-            if _existing(root,previous_intent):
-                intent = previous_intent
-                break
+    intent = _existing_intent(root, identity, variables)
     bookmark.update(intent=intent, estimate=spec['estimate'])
     if prepare:
         require(body.get('intent') == intent, '补测选项或来源已变化，请重新核对。')

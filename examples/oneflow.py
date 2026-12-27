@@ -7,29 +7,45 @@ import json
 import math
 import re
 import sys
+from datetime import date, timedelta
 from html import escape
 from pathlib import Path
+from unicodedata import normalize
 from urllib.parse import urlencode
+
+_SURFACE = re.compile(r'S_[A-Za-z0-9_-]+', re.I)
+_MINUTES = re.compile(r'(\d+)分钟')
+_SPAN = re.compile(r'(?<!\d)(\d{1,2})[月/-](\d{1,2})[日号]?'
+                   r'(?:(?:起|开始)(?:连续)?[三3][天日]|(?:至|到|~|–|—|-)(?:(\d{1,2})[月/-])?(\d{1,2})[日号]?)(?!\d)')
 
 
 def observation_text(question):
     # A sentence can specify both "每 5 分钟求解" and "只看逐时".
-    return re.sub(r'每(?:\d+分钟|小时)(?:求解|计算)', '', re.sub(r'\s+', '', question))
+    text = re.sub(r'\s+', '', _SURFACE.sub('', normalize('NFKC', question)))
+    def number(match):
+        token = match[0].translate(str.maketrans('一二两三四五六七八九', '1223456789'))
+        tens, ten, ones = token.partition('十')
+        return (tens or '1') + (ones or '0') if ten else token
+    text = re.sub(r'(?:[一二两三四五六七八九]?十[一二三四五六七八九]?|[一二两三四五六七八九])(?=分钟)', number, text)
+    text = re.sub(r'(?<=\d)min(?:utes?)?', '分钟', text.replace('每分钟', '每1分钟'), flags=re.I)
+    return re.sub(r'(?:每)?(?:\d+分钟|小时)(?:求解|计算)|(?:求解|计算)步长(?:为)?\d+分钟', '', text)
 
 
 def requested_frequency(text, option=None):
     """Do not treat solver cadence as proof of a saved observation."""
     text = observation_text(text)
-    if re.search(r'(?:不要|不看|不用|排除|不查)(?:逐步|逐时|每小时)', text):
+    if re.search(r'(?:不要|不看|不用|排除|不查)(?:逐|每|按小时|\d)', text):
         raise ValueError('请直接指定要查看的保存频率，例如“只看逐时”。')
+    if re.search(r'半小时|(?:[两二三四五六七八九十]|[2-9]|\d\d)小时|\d+\.\d+分|每秒|逐[日天]保存|逐月|每月', text):
+        raise ValueError('请指定逐步或逐时保存的记录。')
     cadence = set()
     if re.search('逐步|每步|每个求解步|按求解步长', text):
         cadence.add('Timestep')
-    if re.search('逐时|逐小时|每小时|每一小时|小时平均|小时均值', text):
+    if re.search('逐时|逐小时|按小时|每[一1]?小时|小时平均|小时均值', text):
         cadence.add('Hourly')
-    intervals = {int(v) for v in re.findall(r'每(\d+)分钟', text)}
+    intervals = {int(v) for v in _MINUTES.findall(text)}
     if intervals:
-        if len(intervals)!=1 or 0 in intervals:
+        if len(intervals)!=1 or not 1 <= min(intervals) <= 60:
             raise ValueError('请指定唯一的保存间隔。')
         cadence.add('Hourly' if 60 in intervals else 'Timestep')
     if option:
@@ -41,7 +57,10 @@ def requested_frequency(text, option=None):
 
 def interpret(question, *, city=None, surface=None, focus=None, start=None, end=None, frequency=None):
     """Bounded template, never send free text or instructions to a service."""
-    text = re.sub(r'\s+', '', question)
+    # Extract the identifier before compacting text, so S_3105 07-19 stays two tokens.
+    raw = normalize('NFKC', question)
+    objects = set(_SURFACE.findall(raw))
+    text = re.sub(r'\s+', '', _SURFACE.sub('', raw))
     if not ('屋面' in text or '屋顶' in text) or not re.search('室温|房间|热区|室内', text):
         raise ValueError('本例只比较屋面与相邻房间空气温度，请明确研究对象。')
     if re.search(r'舒适度|开窗|逐秒|全年|冬季|春季|秋季|夏天以外|外墙|能耗|操作温度|湿度|多个房间|所有房间|全部屋面|全楼|特定房间|房间编号|R\d+-\d+', text):
@@ -52,34 +71,46 @@ def interpret(question, *, city=None, surface=None, focus=None, start=None, end=
         city = '长沙'
     if ('长沙' in text and city != '长沙') or re.search('北京|上海|广州|杭州|澳门|深圳',text.replace(city,'')):
         raise ValueError('地点不一致或不唯一，请按单一地点查询。')
-    objects = set(re.findall(r'S_[A-Za-z0-9_-]+', text, re.I))
     if surface:
         objects.add(surface)
     if len({o.casefold() for o in objects}) > 1:
         raise ValueError('请一次指定一面屋面。')
     if not objects and re.search('S_|编号|指定屋面', text):
         raise ValueError('请用 --surface 明确屋面编号。')
-    requested = {k for k, pat in [('inside',r'内表面温度|内温|内侧温度'),
-                                   ('outside',r'外表面温度|外温|外侧温度'),
+    requested = {k for k, pat in [('inside',r'内侧?表面?温|(?<!室)内温|内侧温度'),
+                                   ('outside',r'外侧?表面?温|外温|外侧温度'),
                                    ('inward',r'导热|热流')] if re.search(pat,text)}
     if focus:
         requested.add(focus)
+    if (re.search('对流|辐射|导热系数|导热率|内外表面|外内表面|室外气温|室外空气', text) or
+            'inward' in requested and re.search('外侧|外表|外界侧|室外|朝外', text)):
+        raise ValueError('只支持内外表面温度或内表面导热流密度。')
+    if 'inward' not in requested and re.search('内侧?表面', text):
+        requested.add('inside')
     if len(requested)>1:
         raise ValueError('请逐一指定屋面指标，以便分别核对频率与单位。')
     p = dict(city=city, frequency=requested_frequency(text,frequency), focus=next(iter(requested),'outside'))
+    interval = _MINUTES.search(observation_text(text))
+    if interval:
+        p['minutes'] = str(int(interval[1]))
     if objects:
         p['surface'] = sorted(objects)[0]
     if re.search('夏季|夏天',text):
         p['season']='summer'
-    if re.search('三天|3天|三日|3日',text):
-        p['days']='3'
-    dates = re.findall(r'(?<!\d)\d\d-\d\d(?!\d)',text)
-    if dates:
-        if len(dates)!=2 or (start and start!=dates[0]) or (end and end!=dates[1]):
+    span = _SPAN.search(text)
+    if span:
+        first = date(2025, int(span[1]), int(span[2]))
+        last = (date(2025, int(span[3] or span[1]), int(span[4])) if span[4] else first + timedelta(days=2))
+        dates = first.strftime('%m-%d'), last.strftime('%m-%d')
+        if last.year != first.year or last < first or (start and start!=dates[0]) or (end and end!=dates[1]):
             raise ValueError('请提供唯一的起止日期，例如 07-19 至 07-21。')
         start,end=dates
-    if re.search(r'\d+月|(?:[一二四五六七八九十]|(?<!\d)[0-24-9]|\d\d+)天|:\d\d',text):
+        text = text[:span.start()] + text[span.end():]
+    if re.search(r'\d+月|\d+[-/]\d+|(?:[一二两四五六七八九十]|(?<!\d)[0-24-9]|\d\d+)[天日]|:\d\d'
+                 r'|[\d一二两三四五六七八九十][点时]|凌晨|清晨|上午|中午|下午|傍晚|晚上|夜间|白天', text):
         raise ValueError('本例需要完整模拟日，请用 MM-DD 至 MM-DD 或“夏季三天”。')
+    if re.search('[三3][天日]',text):
+        p['days']='3'
     if start or end:
         if not (start and end):
             raise ValueError('请同时指定起日和止日。')
@@ -121,10 +152,13 @@ def check_interval(question, params, data):
     answer = data.get('answer') or {}
     if data.get('status')=='ready' and params['frequency'] not in ('auto',answer.get('frequency')):
         raise ValueError('返回记录与指定保存频率不符。')
-    match = re.search(r'每(\d+)分钟',observation_text(question))
+    match = _MINUTES.search(observation_text(question))
+    requested = params.get('minutes') or (match[1] if match else None)
     minutes = answer.get('saved_minutes') or answer.get('target_minutes')
-    if match and minutes and int(match[1])!=minutes:
-        raise ValueError(f'指定每 {match[1]} 分钟，当前核对间隔为 {minutes} 分钟。未替换频率或导出数据。')
+    if requested and data.get('status')=='ready' and not answer.get('saved_minutes'):
+        raise ValueError('未能确认返回记录的实际保存间隔。')
+    if requested and minutes and int(requested)!=minutes:
+        raise ValueError(f'指定每 {requested} 分钟，当前核对间隔为 {minutes} 分钟。未替换频率或导出数据。')
 
 
 def chart(a):

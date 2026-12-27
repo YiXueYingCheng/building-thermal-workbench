@@ -13,8 +13,59 @@ function regionalDailyShortcut(){
   '<select aria-label="地区组逐日参考方案">'+plans.map(p=>'<option'+pin(p)+'>'+label(p)+'</option>').join('')+'</select>';
  return '<div class="regional-daily-shortcut"><div><strong>地区组逐日参考</strong>'+versions+'</div><button type="button" data-open-regional-daily'+(plans.length===1?pin(plans[0]):'')+'>查看逐日核对</button></div>';
 }
+// Store only the control and its offset. Result data stay with the verified readers.
+let comparisonListOrigin=null,monthControlOrigin=null;
+function comparisonListKey(){
+ return JSON.stringify([S.comparisonSearch,S.comparisonLibraryFilter,S.pairStatus,S.comparisonLibraryPage]);
+}
+function restoreComparisonControl(el,top){
+ if(!el?.getClientRects().length||el.disabled||document.querySelector('dialog[open]'))return;
+ const rect=el.getBoundingClientRect();
+ const target=Math.max(0,Math.min(top,innerHeight-rect.height));
+ scrollBy({top:rect.top-target,behavior:'instant'});
+ el.focus({preventScroll:true});
+}
+function rememberMonthControl(event){
+ if(event.type==='change'&&['comparison-source-left','comparison-source-right','comparison-operation'].includes(event.target.id)){
+  monthControlOrigin=null;return;
+ }
+ if(!event.target.closest?.('.cm-report')||!S.resultComparison)return;
+ const selectors=['month-load-trend select','month-load-trend input','month-load-trend svg[tabindex]',
+  '#cm-daily-day','#cm-daily-toggle','#cm-room-toggle','#cm-room-order','[data-cm-pane][aria-pressed="true"]'];
+ const selector=selectors.find(s=>event.target.closest(s));
+ const el=selector&&event.target.closest(selector);
+ const current=currentMonthDaily();
+ if(!el||!current)return;
+ monthControlOrigin={selector,top:el.getBoundingClientRect().top,key:current.state.key,
+  request:comparisonReadKey(comparisonRequest()),pane:current.state.pane};
+}
+for(const event of ['focusin','change','click'])document.addEventListener(event,rememberMonthControl);
+function restoreComparisonVisit(page){
+ if(page==='overview'&&comparisonListOrigin){
+  const origin=comparisonListOrigin;comparisonListOrigin=null;
+  requestAnimationFrame(()=>{
+   if(S.view!=='compare'||S.comparePage!=='overview'||origin.key!==comparisonListKey())return;
+   const el=[...document.querySelectorAll('#comparison-library [data-'+origin.action+']')]
+    .find(b=>b.getAttribute('data-'+origin.action)===origin.id);
+   restoreComparisonControl(el,origin.top);
+  });
+ }
+ if(page==='results'&&S.comparisonData&&monthControlOrigin?.returning){
+  const origin=monthControlOrigin;
+  requestAnimationFrame(()=>{
+   if(origin!==monthControlOrigin||!origin.returning||S.view!=='compare'||S.comparePage!=='results')return;
+   origin.returning=false;
+   const current=currentMonthDaily();
+   if(!current||!S.resultComparison||comparisonReadKey(comparisonRequest())!==origin.request||
+      current.state.key!==origin.key||current.state.pane!==origin.pane)return;
+   restoreComparisonControl(document.querySelector(origin.selector),origin.top);
+  });
+ }
+}
+
 function comparisonWorkspaceView(){
  const page=S.comparePage||'overview';
+ restoreComparisonVisit(page);
  if(page==='overview')return `<section class="section compare-home"><header class="compare-heading"><div><h1>对照总览</h1><p>打开已保存的比较，查看负荷差异、地区图和适用的节电与减排情景。</p></div><button data-relation-list>管理比较与对比集</button></header>
  <div class="compare-tools"><button data-comparison-page="config">选择两个版本</button><button data-design-start>设计对照</button><button data-reading-library="">我的对比集</button><button data-theme-build>建立对比集</button></div>
  ${regionalDailyShortcut()}${comparisonLibraryView()}</section>`+adjacentStudyLinks()+coverageStudyLinks();
@@ -77,6 +128,16 @@ async function comparisonHubAction(button){
  }
  if(button.dataset.action==='return-coverage'){
   S.comparisonData=null;S.resultComparison=null;S.view=S.coverageOrigin||'compare';S.comparePage='overview';S.coverageOrigin=null;render();return true;
+ }
+ if(button.dataset.comparisonResults||button.dataset.openComparison){
+  const action=button.dataset.comparisonResults?'comparison-results':'open-comparison';
+  comparisonListOrigin=button.closest?.('#comparison-library')?{
+   action,id:button.getAttribute('data-'+action),key:comparisonListKey(),top:button.getBoundingClientRect().top
+  }:null;
+ }
+ if(monthControlOrigin&&S.comparePage==='results'&&
+    (button.dataset.action==='close-comparison-results'||button.dataset.comparisonPage||button.dataset.view==='compare')){
+  monthControlOrigin.returning=true;
  }
  if(button.dataset.comparisonPage){
   capturePlanComparisonDraft();const page=button.dataset.comparisonPage;

@@ -35,6 +35,8 @@ function resultViewContent(v){const comparison=v.kind==='comparison',data=compar
  const row=source.firstElementChild,title=row.querySelector('h3')?.textContent||'结果明细';row.remove();let current='summary';const groups={summary:'',detail:'',evidence:''};
  for(const el of source.children){let group=current;if(el.matches('.review-note,.comparison-review')||el.classList.contains('warning'))group='evidence';else if(el.matches('h3,h4')&&(!comparison||/月度|逐房间/.test(el.textContent)))group=current='detail';groups[group]+=el.outerHTML;}
  if(!comparison){const r=data.results.find(r=>r.index===S.batchSelected);if(r.loads)groups.summary=sensibleLoadSummary(r.loads,'所选时段显热需求',3)+groups.summary;else if(r.temperature_extrema)groups.summary+=`<p>室温范围 ${format(r.temperature_extrema.min_C,2)} ～ ${format(r.temperature_extrema.max_C,2)} °C</p>`;}
+ const hx=comparison?ThermalLibrary.pair(data.sites?.find(r=>r.site_id===v.key),data):ThermalLibrary.result(data.results.find(r=>r.index===S.batchSelected));
+ if(hx)groups.summary=hx+groups.summary;
  if(!comparison&&v.origin?.purpose){
   const note=scopePurposeNote(v.origin);
   for(const key of Object.keys(groups))groups[key]=note+(groups[key]||'<p>当前结果没有此类明细。未提供的数据不补零。</p>');

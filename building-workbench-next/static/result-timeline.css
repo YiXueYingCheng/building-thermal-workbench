@@ -98,6 +98,40 @@
 .batch-report .batch-basis,.batch-one-filter {margin:12px 0;color:#476254;font-size:.88rem}
 .batch-report .batch-toolbar {border-top:1px solid var(--line);padding-top:12px}
 .batch-report .batch-result-grid {font-variant-numeric:tabular-nums}
+.batch-place {margin:16px 0;border:1px solid #cadbd1;border-radius:12px;overflow-wrap:anywhere}
+.batch-place-picker,.batch-place-title {display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;padding:12px 16px}
+.batch-place-picker {background:#edf5ef;border-radius:11px}
+.batch-place-picker label {font-weight:700;color:#204a3d}
+.batch-place-picker select {flex:1 1 20rem;max-width:100%;min-width:0;text-overflow:ellipsis}
+.batch-place-picker small,.batch-place-note,.batch-room-range {font-size:.89rem;color:#486359}
+.batch-place-title strong {margin-right:auto}
+.batch-place-note {margin:0 16px 12px}
+.batch-place>.batch-place-note:first-child{margin-block:10px}
+.batch-place-data:not(:empty) {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:12px 24px;align-items:center;padding:0 16px 16px}
+.batch-place-data>:only-child {grid-column:1/-1}
+.batch-place .load-summary {margin:0;padding:0;border:0;grid-template-columns:minmax(0,1fr);gap:6px}
+.batch-place .load-summary strong {font-size:clamp(1.8rem,3vw,2.35rem)}
+.batch-room-range {margin:.4rem 0 0}
+.batch-place-links,.batch-place .hx-entry {display:grid;gap:10px}
+.batch-place-links .actions {margin:0}
+.batch-place .hx-entry {margin:0;border:0;padding:10px 12px}
+.batch-place :is(.sx-actions,.actions) {gap:7px}
+.batch-place button {padding:7px 11px;font-size:.9rem}
+@media(max-width:920px){
+ .batch-place-data:not(:empty) {grid-template-columns:minmax(0,1fr)}
+ .batch-place .load-summary dl {display:flex;flex-wrap:wrap;gap:4px 18px}
+ .batch-place .load-summary dl div {border:0;gap:6px}
+}
+@media(max-width:640px){
+ .batch-place-picker,.batch-place-title {padding:10px;gap:7px}
+ .batch-place-data:not(:empty) {padding:0 10px 10px}
+ .batch-place-note {margin:0 10px 10px}
+ .batch-place-title strong,.batch-place-picker label {width:100%}
+ .batch-place button {font-size:.85rem;padding:6px 8px}
+ .batch-place :is(.sx-actions,.actions) {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .batch-place :is(.sx-actions,.actions) button {min-width:0;white-space:normal}
+ .batch-place .actions button:only-child,.batch-place .actions button:nth-child(3) {grid-column:1/-1}
+}
 #result-timeline {border-top:3px solid #265c50}
 #result-timeline .viewer-head {background:white;padding-block:14px}
 #result-timeline #rt-title {margin:0;font-size:1.25rem}

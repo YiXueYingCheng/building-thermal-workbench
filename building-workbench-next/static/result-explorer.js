@@ -16,7 +16,7 @@ function explorerPin(p){
     vars.some(v=>!/^[-]?[1-9]\d{0,8}$/.test(v))||new Set(vars).size!==vars.length||
     ![start,end].every(d=>/^\d\d-\d\d$/.test(d||''))||!/^\d{1,5}$/.test(point)||
     !['raw','hour','day'].includes(bin))throw Error('读数位置不完整，请从原结果重新复制。');
- return {sha,ids:vars.map(Number),start,end,point:Number(point),bin,mode:p.get('by')==='metric'&&p.get('probe')!=='1'?'metric':'object',probe:p.get('probe')==='1'};
+ return {sha,ids:vars.map(Number),start,end,point:Number(point),bin,mode:p.get('by')==='metric'&&p.get('probe')!=='1'?'metric':'object',probe:p.get('probe')==='1',locate:p.get('locate')==='1'};
 }
 
 const openExplorer=(()=>{
@@ -30,7 +30,8 @@ const openExplorer=(()=>{
  const metricLabel=r=>rtControlName(r.Name)||r.display?.label||(Object.hasOwn(names,r.Name)?names[r.Name]:rtVariableName(r.Name));
  const label=r=>metricLabel(r)+(r.duplicate?' #'+keyOf(r):'');
  const originalIds=rtSqlIds, numberLabel=rtSqlLabel;
- const fmt=n=>n.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:4});
+ const fmt=n=>n!==0&&Math.abs(n)<.0001?Number(n.toPrecision(4)).toString():
+   n.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:4});
 
  const canon=s=>String(s||'').trim().toUpperCase();
  const time=n=>rtMD(Math.floor(n/60),n%60).replace('-',':');
@@ -156,12 +157,13 @@ const openExplorer=(()=>{
  function remember(){
   if(active?.inv&&find('.rx-controls')){
    active.scroll=find('.rx-scroll').scrollTop;
+   if(active.place?.open)active.mapScroll=find('.rx-location')?.scrollTop;
    active.hitScroll=find('.rx-hits').scrollTop;
    const list=find('.rx-checks');
    if(list)active.checkScroll={name:list.dataset.scope,top:list.scrollTop};
    const table=find('.rx-original');
    if(table&&active.data)active.tableScroll={top:table.scrollTop,left:table.scrollLeft,page:+table.dataset.page};
-   active.more=[...dlg.querySelectorAll('details[open]')].map(n=>n.dataset.rxDetail);
+   active.more=[...dlg.querySelectorAll('details[data-rx-detail][open]')].map(n=>n.dataset.rxDetail);
   }
  }
  function resetPlot(x){
@@ -337,6 +339,168 @@ const openExplorer=(()=>{
    return `<button type="button" data-rx-range="${start}" data-until="${end}" title="${tooLong?'超出单次读取上限，请缩短范围':start+' 至 '+end}" ${tooLong?'disabled':''}>${name}</button>`;
   }).join('')}<small>本月按起始日所在月选取，仅限本算例时段</small></div>`;
  }
+ // A map location is always bound to this inventory. The metric name, native
+ // frequency, statistic and units travel with the selection, never the column number.
+ const kinds={'房间 / 热区':'room','外墙':'wall','屋面':'roof'};
+ const ideal=r=>r.IndexGroup==='System'&&r.Name.startsWith('Zone Ideal Loads ');
+ function locationOf(x,r){
+  const g=r?x.groups.get(canon(r.KeyValue)):x.g;
+  if(r&&ideal(r)&&r.display?.zone)return {kind:'room',object:r.display.zone};
+  return {kind:kinds[g.kind]||'room',object:kinds[g.kind]?g.key:'',unmapped:!kinds[g.kind]};
+ }
+ function selection(x){
+  const all=x.ids.map(id=>x.byId.get(id)),byMetric=x.mode==='metric';
+  const rows=byMetric?all.filter(r=>r.Name===x.metric):all;
+  const at=r=>canon(r.KeyValue)===canon(x.g.key);
+  const anchor=rows.find(at)||rows.at(-1);
+  const chosen=anchor?x.groups.get(canon(anchor.KeyValue)):x.g;
+  // A surface and its explicitly selected air series can be transferred as
+  // one group. If two surfaces share that room, keep the shared series fixed.
+  const oneFace=!byMetric&&chosen.eligible&&!all.some(r=>{
+   const g=x.groups.get(canon(r.KeyValue));
+   return g.surface&&g!==chosen&&canon(g.zone)===canon(chosen.zone);
+  });
+  const adjacent=r=>oneFace&&r.Name===air&&canon(r.KeyValue)===canon(chosen.zone);
+  const fields=anchor?rows.filter(r=>canon(r.KeyValue)===canon(anchor.KeyValue)||adjacent(r)):[];
+  if(!anchor&&byMetric){
+   const sample=x.metrics.get(x.metric)?.find(r=>freqOf(r)===x.f);
+   if(sample)fields.push(sample);
+  }
+  const location=locationOf(x,anchor||fields[0]);
+  if(!anchor&&byMetric)location.object='';
+  return {all,fields,adjacent,location,anchor};
+ }
+ function atLocation(x,scope,row){
+  const object=x.groups.get(canon(row.id));
+  const fail=(label,state='missing')=>({label,state,object});
+  if(!object||kinds[object.kind]!==row.kind||row.kind!=='room'&&canon(row.zone)!==canon(object.zone))
+   return fail('原清单和图上位置不一致，请按编号核对。','conflict');
+  if(!scope.fields.length)return {state:'none',label:'选择该处指标',object};
+  if(scope.location.unmapped)return fail('该指标未对应到可核对的平面位置，请按编号查看。','none');
+  if((scope.location.kind==='room')!==(row.kind==='room')){
+   return fail(row.kind==='room'?'墙面或屋面指标不适用于房间。':'房间指标不能当作表面读数。','none');
+  }
+  let group=object;
+  const ids=[];
+  for(const src of scope.fields){
+   let g=object;
+   if(scope.adjacent(src)){
+    if(!object.eligible||!row.zone)return fail('无法核实相邻房间。','conflict');
+    g=x.groups.get(canon(row.zone));
+   }else if(ideal(src)){
+    if(row.kind!=='room')return fail('请选择房间查看理想负荷系统。');
+    if(row.conditioning==='unconditioned'&&!row.systems?.length)
+     return fail(row.conditioning_reason||'未配空调，冷热指标不适用。','not_applicable');
+    if(row.conditioning==='unknown')return fail(row.conditioning_reason||'尚未核实该房间的空调归属。','conflict');
+    if(row.systems?.length!==1)return fail(row.systems?.length>1?'房间对应多套理想负荷系统，请按系统编号查看。':'尚未核实该房间的空调归属。','conflict');
+    g=group=x.groups.get(canon(row.systems[0]));
+   }
+   const same=(g?.vars||[]).filter(r=>r.Name===src.Name);
+   const matching=same.filter(r=>freqOf(r)===x.f);
+   if(!matching.length){
+    const coarse=same.length&&same.every(r=>freqs.indexOf(freqOf(r))>freqs.indexOf(x.f));
+    return fail((coarse?'仅存较粗频率，':'')+'缺少'+freqLabel(x.inv,x.f)+'的'+metricLabel(src)+'。',coarse?'coarse':'missing');
+   }
+   const r=matching[0];
+   if(matching.length!==1||scope.anchor&&src.duplicate||r.Type!==src.Type||r.Units!==src.Units||
+      r.ScheduleName!==src.ScheduleName||ideal(r)!==ideal(src)||
+      ideal(r)&&r.display?.zone&&canon(r.display.zone)!==canon(row.id))
+     return fail(metricLabel(src)+' 的原编号、口径或归属需核对。','conflict');
+   ids.push(keyOf(r));
+  }
+  return {state:'direct',label:'同频已保存',ids,group,object};
+ }
+ function locate(x){
+  const host=find('[data-rx-map]');
+  if(!host)return;
+  const scope=selection(x),state=x.place??={},d=x.inv;
+  const add=!!x.mapAdd&&x.ids.length>0;
+  const valid=()=>active===x&&host.isConnected&&dlg.open;
+  const note=find('.rx-map-note');
+  function explain(msg,group){
+   note.textContent=msg;
+   if(group){
+    const b=document.createElement('button');
+    b.type='button';b.textContent='查看 '+group.key+' 的指标';
+    b.onclick=()=>{if(valid())chooseGroup(group);};
+    note.append(b);
+   }
+  }
+  function chooseGroup(g){
+   x.mode='object';x.g=g;x.query='';x.targetQuery='';
+   find('.rx-selector').open=true;
+   render(x,'#rx-object');find('#rx-object').scrollIntoView({block:'nearest'});
+  }
+  function select(row){
+   if(!valid())return;
+   const target=atLocation(x,scope,row);
+   if(target.state==='none'&&!scope.fields.length)return chooseGroup(target.object);
+   if(!target.ids){
+    explain(row.id+' · '+target.label.replace(/。+$/,'')+'。'+(x.ids.length?'已保留原选择。':''),target.object);
+    return;
+   }
+   const updated=add?[...x.ids,...target.ids]:scope.all.map(r=>{
+    const i=scope.fields.indexOf(r);
+    return i<0?keyOf(r):target.ids[i];
+   });
+   if(!add&&!scope.anchor)updated.push(...target.ids);
+   const ids=[...new Set(updated)];
+   if(ids.length>4)return explain('最多联动 4 条曲线。请先移除一项或切换到「换位置」。');
+   if(!add&&ids.length<updated.length)return explain('该处的指标已在对照中，保留原曲线。');
+   const unchanged=ids.length===x.ids.length&&ids.every((id,i)=>id===x.ids[i]);
+   if(add&&unchanged)return explain('已选中该处的同一条记录。');
+   const {point,pinned,requested}=x;
+   Object.assign(x,{g:target.group,ids,query:'',targetQuery:''});
+   find('.rx-selector').open=false;
+   if(unchanged&&x.data)return render(x);
+   resetPlot(x);
+   Object.assign(x,{point,pinned,requested:pinned?requested??point:null});
+   if(invalid(x)){find('.rx-selector').open=true;return render(x);}
+   void read(x,false);
+  }
+  const fields=scope.fields.map(r=>scope.adjacent(r)?'相邻房间室温':metricLabel(r));
+  const tools=find('.rx-map-tools');
+  tools.querySelector('[data-map-scope]').textContent=fields.length?
+    [!add&&scope.anchor?scope.anchor.KeyValue:'',fields.join('、'),freqLabel(d,x.f)].filter(Boolean).join(' · ')+
+      (x.bin==='raw'?'':' → '+binName(x)):
+    '点图查看该处的指标，再勾选要看的曲线。';
+  const actions=tools.querySelector('.rx-map-actions');
+  actions.hidden=!x.ids.length||!fields.length;
+  actions.querySelectorAll('button').forEach(b=>{
+   b.setAttribute('aria-pressed',String((b.dataset.rxMapAction==='add')===add));
+   b.onclick=()=>{
+    if(!valid())return;
+    x.mapAdd=b.dataset.rxMapAction==='add';
+    render(x,'[data-rx-map-action="'+b.dataset.rxMapAction+'"]');
+   };
+  });
+  const {kind,object}=scope.location;
+  const selected=scope.all.map(r=>locationOf(x,r)).filter(a=>a.kind===kind&&a.object).map(a=>a.object);
+  ResultLocation.mount(host,{state,ref:{batch:d.batch,index:d.index,sha:d.summary_sha256},
+   sql:d.sql_sha256,model:d.model_sha256,kinds:['room','wall','roof'],kind,object,selected,
+   frames:()=>{
+    if(!x.data||!scope.anchor||x.inv.review_info||x.ref?.original_failure)return [];
+    const range=x.data[x.point]?.range||'';
+    const slot=/^(\d\d-\d\d) \d\d:\d\d–(\d\d):(\d\d)$/.exec(range);
+    const period=/^(\d\d-\d\d)(?: 至 (\d\d-\d\d))?$/.exec(range);
+    if(!slot&&!period)return [];
+    const rate=x.bin==='day'?'Daily':x.bin==='hour'?'Hourly':x.f;
+    const time=slot?{start:slot[1],minute:+slot[2]*60+Number(slot[3])}:{start:period[1],end:period[2]};
+    return scope.fields.map(r=>({column:keyOf(r),rate,...time}));
+   },
+   describe:r=>atLocation(x,scope,r),onSelect:select});
+  if(state.open&&x.mapScroll)find('.rx-location').scrollTop=x.mapScroll;
+ }
+ function locationSummary(x){
+  if(!x.data)return '';
+  return `<div class="rx-map-values">
+    <button type="button" data-rx="chart"><b data-map-interval></b>查看曲线 ↓</button>
+    ${x.ids.map((id,i)=>{
+     const r=x.byId.get(id);
+     return `<div class="rx-c${i}"><span>${esc(r.KeyValue)} · ${esc(label(r))}</span><strong><span data-map-value="${i}"></span> ${esc(unit(r))}</strong></div>`;
+    }).join('')}
+   </div>`;
+ }
  function controls(x){
   const g=x.g,byMetric=x.mode==='metric';
   if(!x.metric)x.metric=x.byId.get(x.ids[0])?.Name||g.vars.find(r=>freqOf(r)===x.f)?.Name||x.metricNames[0][0];
@@ -419,7 +583,7 @@ const openExplorer=(()=>{
   return `<section class="rx-curve rx-c${i}">
    <header><span><i></i>${esc(r.KeyValue)} · ${esc(label(r))} <small title="${esc(r.Name)}">${esc(numberLabel(r))}</small></span>
    <strong><span data-rx-value></span> <small>${esc(unit(r))} · ${esc(type(r))}</small></strong></header>
-   <small class="rx-extrema">最低 ${fmt(min)} · 最高 ${fmt(max)} ${esc(unit(r))}<span data-rx-alt></span></small>
+   <small class="rx-extrema">最低 ${fmt(min)} · 最高 ${fmt(max)} ${esc(unit(r))}<span data-rx-alt></span><a data-rx-lookup hidden target="_blank" rel="noopener">　查读数 ↗</a></small>
    ${rows.length>1?`<svg viewBox="0 0 ${w} ${h}" data-rx-plot="${i}" role="img" aria-label="${esc(label(r))}，使用上方滑块可逐点读数">
    ${ticks.map(v=>`<path d="M${left} ${py(v)}H${right}" stroke="#d9e3df"/><text x="${left-6}" y="${py(v)+4}" text-anchor="end">${axis(v)}</text>`).join('')}
    <polyline fill="none" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round" points="${coords.join(' ')}" opacity="${rows.length>w*3 ? .78 : 1}"/>
@@ -430,7 +594,13 @@ const openExplorer=(()=>{
  function mark(x,j){
   x.point=j;
   const row=x.data[j];
+  if(typeof ResultLocation!=='undefined')ResultLocation.sync(find('[data-rx-map]'));
   find('#rx-clock').textContent=row.range;
+  const instant=find('[data-map-interval]');
+  if(instant){
+   instant.textContent=row.range;
+   dlg.querySelectorAll('[data-map-value]').forEach((node,i)=>{node.textContent=fmt(row.values[i]);});
+  }
   const table=find('.rx-original');
   if(table){
    for(const old of table.querySelectorAll('[aria-current]'))old.removeAttribute('aria-current');
@@ -445,6 +615,15 @@ const openExplorer=(()=>{
    box.querySelector('[data-rx-value]').textContent=fmt(row.values[i]);
    const r=x.byId.get(x.ids[i]),display=rtSeriesUnit(r);
    box.querySelector('[data-rx-alt]').textContent=display.scale===1&&display.unit===(r.Units||'无量纲')?'':'　当前折合 '+fmt(row.values[i]*display.scale)+' '+display.unit;
+   const lookup=box.querySelector('[data-rx-lookup]');
+   const original=x.bin==='raw' && ['Zone Timestep','Hourly'].includes(x.f);
+   // A binned point, a substituted failure or a scoped review needs its own provenance.
+   lookup.hidden=!original || !!x.ref?.original_failure || !!x.inv.review_info || !!r.IsMeter ||
+     !['Avg','Sum'].includes(r.Type) || !['passed','reused'].includes(x.inv.registered_status);
+   if(!lookup.hidden){
+    lookup.href='/agent-tasks.html?'+new URLSearchParams({batch:x.inv.batch,index:x.inv.index,
+     sha:x.inv.summary_sha256,variable:r.ReportDataDictionaryIndex,day:row.range.slice(0,5),time:row.range.slice(6,11)});
+   }
    const pt=box.querySelector('polyline')?.points.getItem(j);
    if(!pt)return;
    const l=box.querySelector('line'),c=box.querySelector('circle');
@@ -462,6 +641,7 @@ const openExplorer=(()=>{
    url.searchParams.set('selected_index',String(parent.index));
   }
   if(x.mode==='metric')url.searchParams.set('by','metric');
+  if(x.place?.open)url.searchParams.set('locate','1');
   return url.href;
  }
  const binName=x=>x.bin==='raw'?'原记录':x.bin==='day'?'按日汇总':'按小时汇总';
@@ -525,18 +705,31 @@ const openExplorer=(()=>{
     <div id="rx-table">${rawTable(x)}</div></details>`;
  }
  function render(x,focus){
+  const mapFocus=document.activeElement?.closest('[data-rx-map] [data-tm-object]')?.dataset.tmObject;
   remember();
-  dlg.innerHTML=head(x)+`<div class="rx-scroll">${info(x)}${entryRange(x)}${source(x)}${controls(x)}${roofPeaks.section(x)}<div class="rx-chart">${plot(x)}</div></div>`;
+  const location=x.inv.model_sha256&&typeof ResultLocation!=='undefined'?`<aside class="rx-location">
+    <div data-rx-map></div>
+    <div class="rx-map-tools">
+     <div class="rx-map-actions" role="group" aria-label="点选平面图后">
+      <button type="button" data-rx-map-action="move">换位置</button>
+      <button type="button" data-rx-map-action="add">加入对照</button>
+     </div>
+     <span data-map-scope></span><p class="rx-map-note" role="status"></p>${locationSummary(x)}
+    </div></aside>`:'<p class="muted">平面位置未能核实，请按对象或指标查找。</p>';
+  dlg.innerHTML=head(x)+`<div class="rx-scroll">${info(x)}${entryRange(x)}${source(x)}
+   <div class="rx-workspace">${location}<div class="rx-analysis">${controls(x)}${roofPeaks.section(x)}<div class="rx-chart">${plot(x)}</div></div></div></div>`;
   filterObjects(x);
+  locate(x);
   // A readout link already specifies the curves and time. Show the point first
   // on wide screens too, without overriding sections reopened by the reader.
-  for(const node of dlg.querySelectorAll('details'))node.open=x.more?.includes(node.dataset.rxDetail)??(node.dataset.rxDetail==='choose'&&!x.pin);
+  for(const node of dlg.querySelectorAll('details[data-rx-detail]'))node.open=x.more?.includes(node.dataset.rxDetail)??(node.dataset.rxDetail==='choose'&&!x.pin);
   if(x.data)mark(x,x.point);
   const list=find('.rx-checks'),table=find('.rx-original');
   if(x.checkScroll?.name===list.dataset.scope)list.scrollTop=x.checkScroll.top;
   if(table&&x.tableScroll?.page===+table.dataset.page)table.scrollTo(x.tableScroll.left,x.tableScroll.top);
   const next=focus&&find(focus);
   if(next)next.focus({preventScroll:true});
+  else if(mapFocus)Array.from(dlg.querySelectorAll('[data-rx-map] [data-tm-object]')).find(n=>n.dataset.tmObject===mapFocus)?.focus({preventScroll:true});
   find('.rx-scroll').scrollTop=x.scroll||0;
  }
  async function read(x,focus){
@@ -611,6 +804,11 @@ const openExplorer=(()=>{
   if(action==='verification')return showScope(x,b,'variables');
   if(action==='read')return read(x,true);
   if(!x.data)return;
+  if(action==='chart'){
+   const bar=find('.rx-clockbar'),control=find('#rx-slider');
+   if(!control.hidden)control.focus({preventScroll:true});
+   bar.scrollIntoView({block:'start'});return;
+  }
   if(action==='day')return changeDay(x);
   if(b.dataset.rxPage){
    const current=b.dataset.rxPage==='current';
@@ -700,6 +898,7 @@ const openExplorer=(()=>{
    }else{
     Object.assign(x,build(inv),{point:0,query:'',follow:responseFollowEnabled(),pinned:false,wanted:true,scroll:0});
     if(pin)restorePin(x,pin);else defaults(x,x.g);
+    if(pin?.locate)x.place={open:true};
    }
    if(preview==='variables')x.fullOrigin=true;
    if(x.requested!=null&&invalid(x))throw Error(invalid(x));
