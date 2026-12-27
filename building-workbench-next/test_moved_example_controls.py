@@ -47,6 +47,39 @@ class MovedControls(unittest.TestCase):
     def load(self):
         return controls.merge(dict(example_bundle=True), self.root)
 
+    def test_workspace_alias_recognizes_both_local_spellings(self):
+        # Simulate a short Windows path even on machines without 8.3 names.
+        alias = self.root.parent/'WORKSP~1'
+        source = alias / self.relative
+        resolve = Path.resolve
+
+        def resolve_alias(path, *args, **kwargs):
+            if path.is_relative_to(alias):
+                path = self.root / path.relative_to(alias)
+            return resolve(path, *args, **kwargs)
+
+        with patch.object(Path, 'resolve', resolve_alias):
+            self.assertEqual(controls._control_file(alias, self.register(source)), self.local)
+            self.assertEqual(controls._control_file(alias, self.register(self.local)), self.local)
+            # A different, unregistered origin is still not probed.
+            with self.assertRaisesRegex(ValueError, '未经迁移登记'):
+                controls._control_file(alias, self.register(self.previous))
+
+    def test_alias_cannot_send_local_lookup_outside_the_workspace(self):
+        alias = self.root.parent/'WORKSP~1'
+        source = alias / self.relative
+        resolve = Path.resolve
+
+        def escaping(path, *args, **kwargs):
+            if path == alias:
+                return self.root
+            if path == source:
+                return self.previous
+            return resolve(path, *args, **kwargs)
+
+        with patch.object(Path, 'resolve', escaping), self.assertRaises(ValueError):
+            controls._control_file(alias, self.register(source))
+
     def test_missing_old_root_is_never_needed_and_identity_is_unchanged(self):
         self.relocate()
         before = self.registry.read_bytes(), self.index.read_bytes()

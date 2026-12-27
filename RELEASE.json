@@ -1,6 +1,7 @@
 {
   "schema": 1,
   "version": "0.73.21",
+  "build_revision": 2,
   "channel": "public_preview",
   "published": false,
   "publication_ready": true,

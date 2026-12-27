@@ -13,7 +13,11 @@ def has_dynamic(catalog):
 def _control_file(root, source):
     """Read only the registered file or its verified in-workspace copy."""
     from history_locations import locations, workspace_path
-    root = Path(root).resolve()
+    # Windows may pass the workspace in its short form, e.g. through TEMP.
+    # Test both names of this root before resolving a registered file. Never
+    # resolve an arbitrary historical path just to decide whether it is local.
+    supplied_root = Path(root).absolute()
+    root = supplied_root.resolve()
     if not isinstance(source, dict) or not isinstance(source.get('path'), str):
         raise ValueError('Drawing26 控制规则来源登记不完整。')
     original = Path(source['path'])
@@ -21,7 +25,7 @@ def _control_file(root, source):
     if (not isinstance(checksum, str) or not re.fullmatch('[0-9a-f]{64}', checksum)
             or not original.is_absolute() or '..' in original.parts):
         raise ValueError('Drawing26 控制规则来源登记不完整。')
-    if original.is_relative_to(root):
+    if original.is_relative_to(root) or original.is_relative_to(supplied_root):
         return owned(original, root)
     # Never probe an old drive. The origin must have been declared by the
     # migration, and a generic redirect cannot select a different file.

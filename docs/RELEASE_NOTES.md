@@ -20,4 +20,6 @@
 
 ## 安装与升级
 
+修正了 Windows 工作区使用短路径时，Drawing26 可能把本地控制规则误判为迁入资料的问题。仍会核对文件位置和内容，防止误用其他来源。
+
 请将新包解压到独立目录。使用已有工作区时，先保存编辑、等计算结束并接好结果盘，再从新包启动升级助手。升级前的资料与恢复时保留的新版现场需分开使用。[安装说明](https://github.com/YiXueYingCheng/building-thermal-workbench/blob/v0.73.21/docs/INSTALL.md) · [校验方法](https://github.com/YiXueYingCheng/building-thermal-workbench/blob/v0.73.21/docs/VERIFY_DOWNLOAD.md)
