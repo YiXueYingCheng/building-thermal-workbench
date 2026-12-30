@@ -13,7 +13,7 @@ const ThermalLibrary=(()=>{
  function result(row){
    const r=ref(row?.evidence);
    if(!r||row.accepted===false||row.evidence?.data_retention?.mode==='summary_retained'||!['passed','reused'].includes(row.status))return '';
-   return `<aside class="hx-entry"><div><strong>冷热、除湿与房间温湿度</strong><p>查原始读数，或按房间看超温时长和温控动作。未保存的项目会标明。</p></div><div class="sx-actions">${SavedStudy.entry(r)}${SavedStudy.entry(r,"map")}${SavedStudy.entry(r,"compare")}${openBtn(r,'查看热湿结果')}</div></aside>`;
+   return `<aside class="hx-entry"><div><strong>冷热、除湿与房间温湿度</strong><p>查原始读数，或按房间看超温时长和温控动作。未保存的项目会标明。</p></div><div class="sx-actions">${SavedStudy.entry(r)}${SavedStudy.entry(r,"map")}${SavedStudy.entry(r,"compare",row.mode==='natural'?'温控与自然室温对照':'')}${openBtn(r,'查看热湿结果')}</div></aside>`;
  }
  const pairStates=new Map();
  function pair(site,data){

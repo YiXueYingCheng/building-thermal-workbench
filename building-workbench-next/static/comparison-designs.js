@@ -1406,7 +1406,7 @@ async function openQuestionBudget(trigger,pin,review,designDialog){
    body.innerHTML='<div class="actions"><button type="button" data-question-back>← 返回原追问</button></div><h3>'+esc(plan.record_name)+' · v'+esc(plan.revision)+'</h3><p>已准备 · 未提交 · '+esc(readableTime(plan.created))+'</p>'+
     calculationBudgetView(plan,budget,true)+'<details><summary>原预算编号与清单校验值</summary><p>'+esc(plan.id)+'</p><p>'+esc(plan.plan_sha256)+'</p></details>';
    const submit=body.querySelector('[data-question-submit]'),status=body.querySelector('[data-submit-status]');
-   submit.onclick=async event=>{
+   if(submit)submit.onclick=async event=>{
     event.stopPropagation();if(submit.disabled)return;
     submit.disabled=true;status.textContent='正在核对原清单、结果保存位置与最新预算…';
     try{

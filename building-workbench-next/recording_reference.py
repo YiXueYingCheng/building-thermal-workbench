@@ -94,8 +94,11 @@ def main_requests(root, plan, case, model):
     folder = root / 'data' / 'model-inputs' / bundle
     manifest = folder / 'manifest.json'
     require(sha(manifest) == plan['bundle_sha256'], '原输入清单已改变。')
-    row = read_json(manifest)['cases'][case['index']]
-    require(all(row[k] == case[k] for k in ('site_id','period','mode','step_minutes')),
+    from g59e_scope import input_row
+    lineage = plan.get('site_recalculation') or {}
+    row = input_row(read_json(manifest),case,site_recalculation=lineage)
+    require(all(row[k] == case[k] for k in ('site_id','period','mode'))
+            and row['step_minutes']==lineage.get('original_step',case['step_minutes']),
             '输入与原例的地点、时段、工况或步长不同。')
     path = (folder / row['model_file']).resolve()
     require(path.is_relative_to(folder.resolve()) and sha(path) == row['model_sha256'], '原输入无法核对。')

@@ -25,6 +25,44 @@ class UpgradeTests(unittest.TestCase):
     def tearDown(self):self.ps.stop();self.h.stop();self.temp.cleanup()
     def make_manifest(self,r):
         (r/'MANIFEST.sha256').write_text(''.join(u.sha(p)+'  '+p.relative_to(r).as_posix()+'\n' for p in sorted(r.rglob('*')) if p.is_file() and p.name!='MANIFEST.sha256'))
+    def test_7321_preflight_preserves_nested_executor_path_and_read_only_receipt(self):
+        old = self.old/'building-workbench-next'
+        new = self.new/'building-workbench-next'
+        (old/'VERSION').write_text('v0.73.21')
+        (new/'VERSION').write_text('v0.73.22')
+        (new/'external_models').mkdir()
+        nested = new/'external_models/reuse_applicability.py'
+        nested.write_text('nested executor')
+        before = {'server.py':u.sha(old/'server.py')}
+        after = {'server.py':u.sha(new/'server.py'),nested.name:u.sha(nested)}
+        u.dump(self.new/'EXECUTOR_COMPATIBILITY.json',dict(schema=2,to_version='0.73.22',
+            historical_baselines={'0.73.21':before},to_code_hashes=after))
+        self.make_manifest(self.new)
+        # Only the original program files are in the old release manifest.
+        (self.old/'MANIFEST.sha256').write_text(''.join(
+            u.sha(p)+'  '+p.relative_to(self.old).as_posix()+'\n' for p in
+            [old/'VERSION',old/'server.py',self.old/'requirements-lock.txt']))
+        original = u.scan(self.old)
+        entry, = u.plan(self.new,self.old)['compatibility']['value']['upgrades']
+        self.assertIs(entry['historical_only'],True)
+        self.assertEqual(entry['kind'],'audited_historical_result_read')
+        self.assertEqual(entry['from_code_hashes'],{str(old/'server.py'):before['server.py']})
+        self.assertEqual(entry['to_code_hashes'],{str(old/'server.py'):after['server.py'],
+                         str(old/'external_models'/nested.name):after[nested.name]})
+        self.assertEqual(u.scan(self.old),original)
+        incoming = u.manifest(self.new)
+        key = 'building-workbench-next/external_models/'+nested.name
+        wrong = dict(incoming)
+        wrong['building-workbench-next/'+nested.name] = wrong.pop(key)
+        for invalid in (wrong,dict(incoming,**{key:'0'*64})):
+            with self.assertRaisesRegex(u.UpgradeError,'新程序'):
+                u.compatibility_plan(self.new,self.old,'v0.73.21',invalid)
+        (old/'server.py').write_text('unreviewed')
+        with self.assertRaisesRegex(u.UpgradeError,'升级基线'):
+            u.compatibility_plan(self.new,self.old,'v0.73.21',incoming)
+        for unsafe in ('../other.py','external_models/reuse_applicability.py','a/b.py','file.json',None):
+            with self.assertRaises(u.UpgradeError):
+                u.executor_path(unsafe)
     def test_upgrade_and_restore_preserve_old_and_new_research(self):
         before=u.scan(self.old);results=u.scan(self.out)
         receipt=u.apply(self.new,self.old,self.saved);self.assertEqual(receipt['state'],'complete')

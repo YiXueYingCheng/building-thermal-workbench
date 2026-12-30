@@ -649,7 +649,7 @@ const openExplorer=(()=>{
   const row=x.data[x.point],d=x.inv;
   return ['请结合已存结果分析以下读数，请区分区间均值与累计值，保留原单位和核验范围。',
    x.caption+'　'+d.city+'　'+monthPeriodText(d.period)+'　求解步长 '+d.step_minutes+' min',
-   originText(x)+'　'+d.acceptance_note,
+   [originText(x),d.acceptance_note,LayerHistory.text(d)].filter(Boolean).join('　'),
    '模拟当地时间 '+row.range+'　'+freqLabel(d,x.f)+' / '+binName(x)+'　每个值来自 '+row.count+' 个原始区间',
    ...x.ids.map((id,i)=>{const r=x.byId.get(id);return [r.KeyValue,label(r),r.Name,numberLabel(r),type(r),row.values[i],unit(r),r.SharedSchedule?'共用原记录 '+r.SharedSchedule+' #'+r.SourceDictionaryIndex:''].filter(v=>v!=='').join(' · ');}),
    ...new Set(x.ids.map(id=>rtSeriesDirection(x.byId.get(id).Name)).filter(Boolean)),
@@ -716,7 +716,7 @@ const openExplorer=(()=>{
      </div>
      <span data-map-scope></span><p class="rx-map-note" role="status"></p>${locationSummary(x)}
     </div></aside>`:'<p class="muted">平面位置未能核实，请按对象或指标查找。</p>';
-  dlg.innerHTML=head(x)+`<div class="rx-scroll">${info(x)}${entryRange(x)}${source(x)}
+  dlg.innerHTML=head(x)+`<div class="rx-scroll">${LayerHistory.render(x.inv)}${info(x)}${entryRange(x)}${source(x)}
    <div class="rx-workspace">${location}<div class="rx-analysis">${controls(x)}${roofPeaks.section(x)}<div class="rx-chart">${plot(x)}</div></div></div></div>`;
   filterObjects(x);
   locate(x);

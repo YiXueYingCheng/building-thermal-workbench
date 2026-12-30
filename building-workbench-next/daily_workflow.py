@@ -50,7 +50,7 @@ def build(record,catalog,root,input_ready=True):
                 out['preparation_history'].append(dict(id=item['review'],plan_sha256=item['checksum'],created=plan['created'],lifecycle=life));continue
             row=dict(id=item['review'],plan_sha256=item['checksum'],created=plan['created'],valid=False,site_ids=[c['site_id'] for c in plan['cases']],issue='')
             out['preparations'].append(row)
-            if life['kind'] in ('unknown','partial'):
+            if life['kind'] in ('unknown','partial') and not life.get('can_recheck_partial'):
                 row['issue']=life['label']+'；先核对关联批次，不重复提交。';continue
             try:
                 checked(root,item['review'],item['checksum'],item['bundle_id'],item['bundle_sha256'],record)

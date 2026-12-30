@@ -33,7 +33,7 @@ class PairedStepTest(unittest.TestCase):
             study.update(id='global_fixed',name='固定高热阻与表面光学切换')
             _,study,_,right,jobs=fixture(root,34,Path(next(iter(base['numerics']['engine_files']))),
                 Path(originals[0]['case']['weather']),frozen_record=study,bundle_id='inputs_'+'2'*32,
-                snapshot=base['factors']['building']['model_snapshot'])
+                snapshot=base['factors']['building']['model_snapshot'],confirm_budget=True)
             catalog['records'][study['id']]=study
             store=Store(catalog,root)
             def relation(name):

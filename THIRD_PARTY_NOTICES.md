@@ -38,3 +38,7 @@ Python 环境、EnergyPlus、Microsoft Access Runtime 和 Windows 字体不随�
 ## C18 与 PE 研究材料示例
 
 自 v0.73.15 起，作者授权随程序公开 C18 相变层与 PE 光谱层两套示例的具体参数。材料库显示数值及建模假设，其中 PE 示例的太阳透射率为假设值。使用者可复制材料、填写自己的参数并保存版本。
+
+## 标志与展示图
+
+「筑候」及英文说明采用 Noto Sans SC 和 Montserrat SemiBold 的字形轮廓，包内不含字体文件。封面建筑为生成式概念配图。模型视图来自本项目 [Drawing26 公开模板](examples/drawing26/template/W00.epJSON)，示例的作者及许可见[示例许可](examples/LICENSE.md)。

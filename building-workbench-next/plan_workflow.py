@@ -34,7 +34,7 @@ def preparations(record,activity,root,include_history=False,bindings=None):
             life=submissions.plan(plan,r['checksum'],bindings=bindings);item['lifecycle']=life
             if life['kind'] in ('submitted','finished'):
                 history.append(item);rows.pop();continue
-            if life['kind'] in ('unknown','partial'):
+            if life['kind'] in ('unknown','partial') and not life.get('can_recheck_partial'):
                 item['note']=life['label']+'；请查看关联批次，不重复提交。';continue
             checked(root,r['review'],r['checksum'],r['bundle_id'],r['bundle_sha256'],record)
             item['valid']=True
@@ -112,7 +112,10 @@ def restore(record,review,catalog,store,root=ROOT):
     if not item or not item['valid']:raise ValueError('此版本的未提交清单已变化或核对未通过，请刷新流程。')
     from execution_inputs import public
     plan=read_json(owned(Path(root)/'data/execution/reviews'/review/'plan.json',root))
-    return dict(public(plan,root),preparation_reused=True,existing_batch=None)
+    # Preserve the reference side already removed from the frozen row list.
+    # The budget request, not this quick restore, reads the original results.
+    from g59e_comparison import export
+    return dict(public(plan,root),**export(plan),preparation_reused=True,existing_batch=None)
 
 
 def calendar_branch(record,p):

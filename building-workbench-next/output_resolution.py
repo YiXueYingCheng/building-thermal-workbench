@@ -206,6 +206,10 @@ def verify(db, case, model):
                 and row['first']==minutes and row['last']==1440 and row['invalid']==0,
                 '明细日期或区间结束时刻不一致。')
     dictionary = [dict(r) for r in db.execute('SELECT * FROM ReportDataDictionary WHERE ReportingFrequency=?', (sql_frequency,))]
+    if case.get('native_output_scope')==1:
+        # These meters were already verified separately, including their own
+        # clock. They have no role in measured variable/monthly reconciliation.
+        dictionary = [r for r in dictionary if not r['IsMeter']]
     require(bool(dictionary), '缺少所选频率的时序输出。')
     keys = {(r['KeyValue'].upper(),r['Name']) for r in dictionary if not r['IsMeter']}
     require(len(keys)==len(dictionary), '明细变量／对象重复或包含非预期表计。')

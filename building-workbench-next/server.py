@@ -64,6 +64,7 @@ import calendar_preview
 import calendar_library
 from calendar_inspection import Inspections
 import calculation_budget
+import g59e_scope
 import storage_recovery
 import performance_history
 import disk_sampling
@@ -77,6 +78,7 @@ import result_exports
 import batch_results
 import plan_activity
 import plan_workflow
+from layer_history import visible_review
 import presentation
 import result_index
 import source_overview
@@ -98,7 +100,8 @@ def summary(record):
     f=record['factors']
     return dict(id=record['id'],revision=record['revision'],name=record['name'],status=record['status'],archived=record['archived'],
         building=f['building']['name'],building_id=f['building']['id'],site_ids=f['scope']['site_ids'],site_count=len(f['scope']['site_ids']),step_minutes=record['numerics']['step_minutes'],
-        mode=f['condition']['operation']['mode'],adapter=record['provenance']['adapter'])
+        mode=f['condition']['operation']['mode'],adapter=record['provenance']['adapter'],
+        **({'external_model':True} if f['building'].get('definition_status')=='checked_energyplus_import' else {}))
 
 API_VERSION = 1
 
@@ -118,7 +121,7 @@ def ordinary_material_preview(record, catalog, action, state_id):
     return result
 
 
-def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None,allow_retention=None):
+def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None,allow_retention=None,external_profile=None):
     root=Path(root).resolve()
     recovery_copy=(root/'.recovery-copy.json').exists()
     if recovery_copy and start_workers:raise ValueError('这是隔离恢复副本，禁止启动调度；请先完成路径与外置依赖恢复核对。')
@@ -137,6 +140,10 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
     import study_relations
     plan_cleanup.recover(root)
     catalog=current(root)
+    # The local reader is part of the workbench. Only a host may opt into
+    # additional examples. There is no HTTP option for supplying their paths.
+    from external_models.gateway import Gateway
+    external=Gateway(root,external_profile)
     persist_building_source(root,catalog)
     store=Store(catalog,root);observer=None
     port=port if port is not None else cfg['port'];queue=Queue(root)
@@ -261,12 +268,33 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
         def _do_GET(self):
             if not self.safe_host():return self.error(403,'访问主机不受支持。','host_not_allowed')
             url=urlparse(self.path);route=unquote(url.path);query=parse_qs(url.query)
+            # Public brand assets only. Do not expose the rest of static/ or joined user paths.
+            if route == '/favicon.ico' or route.startswith('/brand/'):
+                brand_assets = {
+                    '/favicon.ico': ('zhuhou.ico', 'image/x-icon'),
+                    '/brand/favicon.svg': ('favicon.svg', 'image/svg+xml'),
+                    '/brand/mark.svg': ('mark.svg', 'image/svg+xml'),
+                    '/brand/name.svg': ('name.svg', 'image/svg+xml'),
+                    '/brand/zhuhou.svg': ('zhuhou.svg', 'image/svg+xml'),
+                    '/brand/icon-180.png': ('icon-180.png', 'image/png'),
+                    '/brand/identity.css': ('identity.css', 'text/css; charset=utf-8'),
+                }
+                if route not in brand_assets:
+                    return self.error(404,'未找到标志文件。','route_not_found')
+                filename, content_type = brand_assets[route]
+                try:
+                    payload = (root/'static'/'brand'/filename).read_bytes()
+                except OSError:
+                    return self.error(404,'未找到标志文件。','resource_not_found')
+                return self.send(200,payload,content_type)
+            if route.startswith(('/external/','/api/external/')):return external.get(self,route,url.query)
             try:
-                if route in ('/thermal-flow.js','/thermal-map.js','/thermal-map.css','/thermal-outputs.js','/thermal-outputs.css','/thermal-view.js','/thermal-flow.css','/thermal-view.css','/thermal-library.js','/thermal-library.css','/thermal-ledger.js',
+                if route in ('/native-usage.css','/native-workbench.css','/thermal-flow.js','/arrangement-reuse.js','/arrangement-reuse.css','/thermal-map.js','/thermal-map.css','/thermal-outputs.js','/thermal-outputs.css','/thermal-view.js','/thermal-flow.css','/thermal-view.css','/thermal-library.js','/thermal-library.css','/thermal-ledger.js',
                              '/room-state.css','/room-state.js',
+                             '/layer-review.css','/layer-review.js','/layer-history.js','/layer-history.css',
                              '/result-location.css','/result-location.js','/saved-field.css','/saved-field.js',
                              '/saved-difference.css','/saved-difference.js',
-                             '/saved-study.css','/saved-study.js','/saved-plot.js','/saved-map.js','/saved-compare.js'):
+                             '/saved-study.css','/saved-study.js','/saved-plot.js','/saved-map.js','/saved-comfort.js','/saved-compare.js'):
                     kind='text/javascript' if route.endswith('.js') else 'text/css'
                     return self.send(200,(root/'static'/route[1:]).read_bytes(),kind+'; charset=utf-8')
                 if route in ('/bulk-result-review.js','/output-resolution.js','/result-series.js','/drawing-wall-scope.js','/recent-views.js','/wall-input-view.js'):
@@ -395,9 +423,9 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
                 if route=='/api/input-preparations/latest':
                     ident=query.get('id',[''])[0]
                     revision=record_revision(ident,query.get('revision',[None])[0])
-                    return self.send(200,input_jobs.latest(ident,revision,query.get('kind',[None])[0],query.get('prefer_active',['0'])[0]=='1'))
+                    return self.send(200,visible_review(root,input_jobs.latest(ident,revision,query.get('kind',[None])[0],query.get('prefer_active',['0'])[0]=='1')))
                 match=re.fullmatch(r'/api/input-preparations/(job_[a-f0-9]{32})',route)
-                if match:return self.send(200,input_jobs.get(match[1]))
+                if match:return self.send(200,visible_review(root,input_jobs.get(match[1])))
                 match=re.fullmatch(r'/api/input-inspection/(inputs_[a-f0-9]{32})/cases/(\d+)',route)
                 if match:return self.send(200,input_inspection.case_detail(root,match[1],int(match[2]),store))
                 match=re.fullmatch(r'/api/input-inspection/(inputs_[a-f0-9]{32})/wall-model(?:/(\d+))?',route)
@@ -604,7 +632,7 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
                         name='assets/reference-library/'+name[3:]
                     if not (root/name).is_file():return self.error(404,'当前公开包不包含该历史说明，请查看工作区说明。','doc_not_found')
                     return self.send(200,(root/name).read_bytes(),'text/plain; charset=utf-8')
-                if route=='/api/health':return self.send(200,dict(version=version,api_version=API_VERSION,root=str(root),phase='unified_execution',execution_enabled=start_workers,pid=os.getpid()))
+                if route=='/api/health':return self.send(200,dict(version=version,api_version=API_VERSION,root=str(root),phase='unified_execution',external_models=True,external_reuse=True,execution_enabled=start_workers,pid=os.getpid()))
                 if route=='/api/comparison-map':return self.send(200,result_exports.map_assets(root))
                 if route=='/api/origin-environment':
                     from runtime_settings import origin_environment
@@ -617,7 +645,9 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
                     view=recent_batches.get(match[1],catalog,force=query['view']==['refresh'],
                                             known=query.get('known',[None])[0])
                     return self.send(200,dict(view,independent_runs=batch_links(queue,match[1])))
-                if match:return self.send(200,batch_results.build(match[1],catalog,root))
+                if match:
+                    from native_result_details import present
+                    return self.send(200,present(batch_results.build(match[1],catalog,root),root))
                 match=re.fullmatch(r'/api/batch-exports/(batch_export_[a-f0-9]{32})/([^/]+)',route)
                 if match:
                     folder,receipt=batch_results.load_export(match[1],root);name=match[2]
@@ -674,10 +704,12 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
                     from workspace_setup import status as setup_status
                     from version_notes import listing as note_listing
                     from coverage_results import registry as coverage_registry
+                    from layer_revision import summaries as layer_summaries
                     records=store.all();index=presentation.batch_index(root,compact=True);metadata=presentation.library_metadata(records,index);owners=store.member_owners()
                     proof_path=root/'verification/acceptance.json'
                     observed=coverage_registry(root)
                     return self.send(200,dict(version=version,token=token,material_support=support_paths(),version_notes=note_listing(store),workspace=setup_status(root,catalog),records=[dict(summary(r),**metadata[r['id']],research_set=owners.get(r['id'])) for r in records],
+                        layer_summaries=layer_summaries(catalog),external_models=True,external_reuse=True,
                         regional_plan_origins=plan_origins(store),regional_daily_plans=daily_navigation(store,records),capability_guide=capability_summary.factors(catalog),sites=catalog['sites'],ordinary_weather_sites={k:v['site']['id'] for k,v in catalog.get('ordinary_buildings',{}).items()},climate_classes=catalog['global_bundle']['classes'],imported_at=catalog['created'],source_summary=catalog['global_bundle']['summary'],
                         comparisons=comparison_library.describe(store,index),coverage_comparisons=observed['comparisons'],adjacent_comparisons=observed.get('adjacent_comparisons',[]),verification=read_json(proof_path) if proof_path.exists() else None,
                         model_verification=read_json(root/'verification/model-input-parity.json') if (root/'verification/model-input-parity.json').exists() else None,
@@ -751,6 +783,7 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
                 body=loads(raw.decode('utf-8'))
                 if not isinstance(body,dict):raise ValueError('请求应为对象。')
                 route=unquote(urlparse(self.path).path)
+                if route.startswith('/api/external/'):return external.post(self,route,body)
                 from foundation import digest
                 identity={k:body[k] for k in ('id','revision','batch','index','review_id','path','action') if k in body}
                 if route=='/api/comparison-map-preview':
@@ -865,6 +898,16 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
                     return self.send(200,browse(root,body.get('path','')))
                 if route=='/api/building-imports/cancel':return self.send(200,accdb_import.cancel(root,body['id']))
                 if route=='/api/building-imports/convert':return self.send(202,accdb_import.start(root,'convert',ident=body['id'],request=body['request'],catalog=catalog))
+                if route=='/api/layer-order/review':
+                    from layer_revision import review as review_order
+                    return self.send(200,review_order(store,body,fresh=True))
+                if route=='/api/layer-order/save':
+                    from layer_revision import save as save_order
+                    from accdb_import import LOCK as import_lock, locked as import_slot
+                    with import_lock,import_slot(root):
+                        result=save_order(store,body)
+                        catalog=current(root);store=Store(catalog,root)
+                    return self.send(200 if result['reused'] else 201,result)
                 if route=='/api/building-imports/publish':
                     result=accdb_import.publish(root,body['id'],body['expected_sha256']);catalog=current(root);store=Store(catalog,root)
                     return self.send(201,result)
@@ -900,7 +943,9 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
                     with preparation_slot(root):
                         result = resolve(root, store, body, prepare=True)
                     return self.send(200, result)
-                if route=='/api/calculation-budget':return self.send(200,calculation_budget.build(root,body['review_id'],body['plan_sha256']))
+                if route=='/api/calculation-budget':
+                    return self.send(200,calculation_budget.build(root,body['review_id'],body['plan_sha256'],
+                        submitted_batch=body.get('submitted_batch')))
                 if route=='/api/bulk-result-reviews':return self.send(202,bulk_reviews.start(body.get('batch')))
                 if route=='/api/bulk-result-reviews/accept':return self.send(202,bulk_reviews.accept(body['id'],body['preview_sha256'],body.get('decision'),body.get('confirmed') is True))
                 if route=='/api/result-reviews':
@@ -1104,7 +1149,7 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
                     record=store.update_payload(store.get(body['id'],body['revision']),body.get('changes',{}))
                     return self.send(200,inspections.start(record,current(root),body.get('force') is True,body.get('transition_confirmations')))
                 if route=='/api/plan-workflow/preparation':
-                    return self.send(200,plan_workflow.restore(store.get(body['id'],body['revision']),body['review'],catalog,store,root))
+                    return self.send(200,visible_review(root,plan_workflow.restore(store.get(body['id'],body['revision']),body['review'],catalog,store,root)))
                 if route=='/api/plan-workflow/historical-budget':
                     return self.send(200,plan_workflow.historical_budget(root,store,body['review'],body['plan_sha256']))
                 if route=='/api/reference-readiness':
@@ -1140,7 +1185,7 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
                     return self.send(200,calendar_library.save_or_apply(record,catalog,root,body['expected_sha256'],body.get('accept'),body['action'],body['record_sha256'],body.get('parent'),transition_confirmations=body.get('transition_confirmations')))
                 if route=='/api/preview':
                     record=store.get(body['id'],body.get('revision'));record=store.update_payload(record,body.get('changes',{}))
-                    return self.send(200,planner.preview(record,catalog))
+                    return self.send(200,planner.preview(record,catalog,include_natural=g59e_scope.supplied(body)))
                 if route=='/api/reading-collections':
                     readings=reading_collections.Readings(catalog,root)
                     action=body.get('action','add')
@@ -1211,7 +1256,8 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
                                               question=comparison_reading.question(left,right,pair_check)))
                 if route=='/api/model-inputs':
                     record=store.get(body['id'],body['revision'])
-                    with preparation_slot(root):result=build_bundle(record,catalog,root)
+                    with preparation_slot(root):
+                        result=build_bundle(record,catalog,root,include_natural=g59e_scope.supplied(body))
                     return self.send(201,result)
                 if route in ('/api/thermal/available','/api/thermal/actual','/api/thermal/drawing',
                              '/api/thermal/curve','/api/thermal/field','/api/thermal/contrast','/api/thermal/difference'):
@@ -1227,6 +1273,10 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
                         if route=='/api/thermal/difference':
                             return self.send(200,difference(*roots,metric=body.get('metric'),zones=body.get('zones'),
                                                         offset=body.get('offset',0),**query))
+                        if 'room_metric' in body:
+                            from g59_room_contrast import read as room_contrast
+                            return self.send(200,room_contrast(*roots, metric=body['room_metric'],
+                                                               zone=body.get('zone'), **query))
                         return self.send(200,contrast(*roots,zone=body.get('zone','building'),**query))
                     source=saved.ref(body)
                     selected_root=resolve(source)
@@ -1262,10 +1312,10 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
                     return self.send(200,save_version(store,catalog,body))
                 if route=='/api/input-preparations':
                     record=store.get(body['id'],body['revision'])
-                    return self.send(202,input_jobs.start(record,catalog,body.get('kind','generate'),body.get('bundle_id'),body.get('record_sha256'),body.get('output_contract','monthly_period_v1'),body.get('thermal')))
+                    return self.send(202,input_jobs.start(record,catalog,body.get('kind','generate'),body.get('bundle_id'),body.get('record_sha256'),body.get('output_contract','monthly_period_v1'),body.get('thermal'),include_natural=g59e_scope.supplied(body)))
                 if route=='/api/execution/prepare':
-                    with preparation_slot(root):result=preparation_recovery.prepare(root,body['bundle_id'],store,body.get('record'),body.get('separate_from'),body.get('output_contract','monthly_period_v1'))
-                    return self.send(200 if result['preparation_reused'] else 201,result)
+                    with preparation_slot(root):result=preparation_recovery.prepare(root,body['bundle_id'],store,body.get('record'),body.get('separate_from'),body.get('output_contract','monthly_period_v1'),include_natural=g59e_scope.supplied(body))
+                    return self.send(200 if result['preparation_reused'] else 201,visible_review(root,result))
                 if route=='/api/execution/shared-limit':
                     import shared_dispatch
                     if not start_workers:
@@ -1306,7 +1356,7 @@ def make_server(root=ROOT,port=None,start_workers=False,*,allow_calibration=None
                     return self.send(200,adopt(queue,body['parent'],body['index'],body['child'],body['result_sha256']))
                 if route=='/api/execution/submit':
                     result=queue.submit(body['review_id'],body['plan_sha256'],body.get('destination'),
-                                        reuse_sources=body.get('reuse_sources'))
+                                        reuse_sources=body.get('reuse_sources'),coverage_decision=body.get('coverage_decision'))
                     if result.get('pending')!=0 and (not start_workers or not result['reused_submission']):
                         result['startup']=worker_startup()
                     return self.send(201,result)

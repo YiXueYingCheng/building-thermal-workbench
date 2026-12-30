@@ -4,13 +4,16 @@ const fs=require('node:fs'), path=require('node:path'), assert=require('node:ass
 const {execFileSync}=require('node:child_process');
 const {chromium}=require('playwright');
 const root=path.join(__dirname,'..','building-workbench-next');
-const examples=JSON.parse(execFileSync(process.env.PYTHON||'python',['-B','-X','utf8','-c',
- 'import json,test_recording_checks as t;print(json.dumps(t.examples()))'],{cwd:root,encoding:'utf8'}));
+const localPython=path.join(root,'..','.venv',process.platform==='win32'?'Scripts/python.exe':'bin/python');
+const python=process.env.PYTHON||(fs.existsSync(localPython)?localPython:'python');
+const examples=JSON.parse(execFileSync(python,['-B','-X','utf8','-c',
+ 'import json,test_recording_checks as t;print(json.dumps(t.examples()))'],{cwd:root,encoding:'utf8',windowsHide:true}));
 const output=process.argv[2];
 const read=file=>fs.readFileSync(path.join(root,'static',file),'utf8');
 const base='http://127.0.0.1:19172';
 const batch=examples.july.source.batch;
 const assets=['style.css','workbench-theme.css','recording-checks.css','thermal-flow.css','thermal-map.css','thermal-outputs.css',
+ 'layer-history.css','layer-review.css','layer-history.js','layer-review.js',
  'output-resolution.js','input-workflow.js','thermal-ledger.js','thermal-map.js','thermal-outputs.js','thermal-flow.js'];
 const html='<!doctype html><html lang="zh-CN"><meta charset="utf-8">'+
  '<meta name="viewport" content="width=device-width,initial-scale=1">'+
@@ -20,7 +23,8 @@ function initialize({example,batch,key,count}){
  const settings={frequency:'Hourly',building_id:'model',points:key==='Hourly'?[{wall:'W',fields:['inward']}]:[]};
  const record={id:'fixture',revision:1,name:key.startsWith('W00')?'Drawing26 · 原墙':
    key.startsWith('FIXED')?'Drawing26 · 固定方案':'全量范围示例',
-   numerics:{step_minutes:example.step},factors:{scope:{period:example.period},building:{id:'model'},
+   provenance:{adapter:/^(W00|FIXED)/.test(key)?'legacy_plan_v011':'ordinary_building_v1'},
+   numerics:{step_minutes:example.step},factors:{scope:{period:example.period,site_ids:['site']},building:{id:'model'},
    condition:{operation:{mode:'controlled'}}}};
  const original=JSON.stringify({settings,record});
  const blank=()=>'';
@@ -45,7 +49,7 @@ function initialize({example,batch,key,count}){
    page.setDefaultTimeout(4500);
    const errors=[],unexpected=[],calls=[];
    let current,delay,fail;
-   page.on('pageerror',e=>{errors.push(e.message);console.error(e.message);});
+   page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack||e.message);});
    await page.route('**/*',async route=>{
     const req=route.request(),url=new URL(req.url()),file=url.pathname.slice(1);
     if(url.origin===base&&req.method()==='GET'){

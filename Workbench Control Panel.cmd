@@ -1,4 +1,5 @@
 @echo off
+title Building Thermal Environment Workbench - Control Panel
 setlocal
 cd /d "%~dp0"
 if not exist "building-workbench-next\config.json" copy /y "building-workbench-next\config.example.json" "building-workbench-next\config.json" >nul

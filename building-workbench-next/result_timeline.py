@@ -38,7 +38,7 @@ def model_binding(root, raw):
     return None, None, None
 
 
-def label_dictionary(root, raw, rows):
+def label_dictionary(root, raw, rows, *, history=None):
     from result_vocabulary import describe
     path, before, checksum = model_binding(root, raw)
     model = {}
@@ -57,6 +57,9 @@ def label_dictionary(root, raw, rows):
     require(len(labels) == len(rows), '中文指标与原清单条数不一致。')
     for row, label in zip(rows, labels):
         row['display'] = label
+    if history is not None:
+        import layer_history
+        history['layer_history'] = layer_history.verified(root,checksum,model) if model else layer_history.unknown(None)
     return checksum if model else None
 
 
@@ -102,6 +105,9 @@ def source(root, batch, index, budget=30, registered=None):
     verified=time.monotonic()
     with closing(sqlite3.connect(p.as_uri()+'?mode=ro',uri=True,timeout=3)) as db:
         db.row_factory=sqlite3.Row
+        if 'native_outputs' in raw:
+            from native_weather import environment
+            environment(db, saved=raw['native_outputs']['scope'])
         db.execute('PRAGMA query_only=ON')
         db.set_progress_handler(lambda: int(time.monotonic()>deadline),10000)
         db.execute('BEGIN')
@@ -276,7 +282,7 @@ def inventory(root,batch,index,known=None):
             return dict(view_token=known,unchanged=True)
     with source(root,batch,index) as (db,raw,env,out):
         rows=display_dictionary(dictionary(db,raw),raw)
-        out["model_sha256"] = label_dictionary(root, raw, rows)
+        out["model_sha256"] = label_dictionary(root, raw, rows, history=out)
         times=[dict(t) for t in db.execute('''SELECT IntervalType,MIN(Interval) AS min_minutes,MAX(Interval) AS max_minutes,
             COUNT(*) AS records,MIN(SimulationDays) AS first_day,MAX(SimulationDays) AS last_day
             FROM Time WHERE EnvironmentPeriodIndex=? AND (WarmupFlag=0 OR WarmupFlag IS NULL)
@@ -454,6 +460,14 @@ def interval_records(db, env, raw, ids, freq, start, end, *, verified_sql=None):
     require(expected<=12000,'本次范围超过 12,000 个时间点，请缩短日期范围。')
     saved = {vid: [] for vid in ids}
     marks = ','.join('?' for _ in saved)
+    mapped = set(raw.get('native_outputs',{}).get('day_end_meter_ids',())) & saved.keys() if it == 2 else set()
+    if mapped:
+        # Daily meters can refer to the hour ending at 24:00. Keep their real
+        # SQL time ID and value. Do not average or relabel hourly variables.
+        require(len(mapped)==len(saved), '逐日电表与独立逐日时间轴不同，请分别查阅。')
+        require(set(r[0] for r in db.execute(f"""SELECT ReportDataDictionaryIndex FROM ReportDataDictionary
+            WHERE IsMeter=1 AND ReportingFrequency='Daily' AND Type='Sum'
+            AND ReportDataDictionaryIndex IN ({marks})""", tuple(saved))) == mapped, '逐日电表来源与登记不一致。')
     plan = _step_offsets(db, raw, saved, verified_sql) if it == -1 else None
     points = _seek_steps(db, plan, env, first, last, expected) if plan else None
     if points is None:
@@ -462,9 +476,12 @@ def interval_records(db, env, raw, ids, freq, start, end, *, verified_sql=None):
             FROM ReportData r JOIN Time t USING(TimeIndex)
             WHERE r.ReportDataDictionaryIndex IN ({marks}) AND t.EnvironmentPeriodIndex=? AND t.IntervalType=?
             AND COALESCE(t.WarmupFlag,0)=0 AND t.SimulationDays BETWEEN ? AND ? ORDER BY t.TimeIndex LIMIT ?''',
-            (*saved,env,it,first,last,len(saved)*expected+1))
+            (*saved,env,1 if mapped else it,first,last,len(saved)*expected+1))
     for result in points:
         point = dict(result)
+        if mapped:
+            require((point['Hour'],point['Minute'],point['Interval'])==(24,0,60), '逐日电表没有登记在当天末尾。')
+            point.update(source_interval_minutes=point['Interval'],Interval=1440)
         saved[point.pop('ReportDataDictionaryIndex')].append(point)
     origin=dt.date(2025,*raw['period'][:2])
     reference=None

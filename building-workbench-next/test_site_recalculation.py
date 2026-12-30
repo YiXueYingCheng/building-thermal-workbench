@@ -13,9 +13,10 @@ from batch_results import build, tables
 from site_recalculation import submit, adopt, change_model_step
 
 
-def fixture(root, size=2, engine=None, weather=None, model=None, frozen_record=None, *, bundle_id=None, fail_last=True, snapshot=None, step=5, include_model_snapshot=True, pending=False):
+def prepare_fixture(root, size=2, engine=None, weather=None, model=None, frozen_record=None, *,
+                    bundle_id=None, snapshot=None, step=5, include_model_snapshot=True):
+    """Freeze an isolated review using the real input path and a dummy engine file."""
     root=Path(root)
-    q=Queue(root)
     bundle_id=bundle_id or 'inputs_'+'1'*32
     base=root/'data/model-inputs'/bundle_id
     base.mkdir(parents=True)
@@ -25,9 +26,11 @@ def fixture(root, size=2, engine=None, weather=None, model=None, frozen_record=N
     if weather is None:
         weather=base/'weather.epw'
         weather.write_bytes(b'weather fixture')
-    if model is None:
-        model={'Timestep':{'step':{'number_of_timesteps_per_hour':60//step}}}
     record=frozen_record or read_json(ROOT.parent/'examples/drawing26/template/records.json')['global_w00']
+    if model is None:
+        start,day,end,last=record['factors']['scope']['period']
+        model={'Zone':{'fixture room':{}},'Timestep':{'step':{'number_of_timesteps_per_hour':60//step}},
+               'RunPeriod':{'test':dict(begin_month=start,begin_day_of_month=day,end_month=end,end_day_of_month=last)}}
     ids=['s'+str(i) for i in range(size)]
     sites={sid:dict(id=sid,name='地点'+str(i),climate='D',eligible=True) for i,sid in enumerate(ids)}
     sites[ids[-1]]['name']='补算验证地点'
@@ -39,18 +42,40 @@ def fixture(root, size=2, engine=None, weather=None, model=None, frozen_record=N
     if include_model_snapshot:
         record['factors']['building']['model_snapshot']=snapshot or dict(path=str(source),sha256=sha(source))
     record['factors']['building']['zones']=len(model.get('Zone',{}))
-    paths=[weather,*{Path(s['file_name']) for s in model.get('Schedule:File',{}).values()}]
-    manifest=dict(id=bundle_id,identity=dict(record=digest(record)),verified_sources=[dict(path=str(p),sha256=sha(p)) for p in paths],
+    paths=[weather,source,*{Path(s['file_name']) for s in model.get('Schedule:File',{}).values()}]
+    manifest=dict(id=bundle_id,record_id=record['id'],revision=record['revision'],case_count=size,
+                  identity=dict(record=digest(record)),verified_sources=[dict(path=str(p),sha256=sha(p)) for p in paths],
                   engine_files=record['numerics']['engine_files'],cases=[dict(site_id=s,city=sites[s]['name'],mode='controlled',
                   period=record['factors']['scope']['period'],step_minutes=step,weather=str(weather),model_file=source.name,
+                  source_model=dict(status='verified',path=str(source),sha256=sha(source)),
                   model_sha256=sha(source)) for s in ids])
     write_json(base/'manifest.json',manifest,root)
     write_json(base/'record.json',record,root)
     review=prepare(root,bundle_id)
-    batch=q.submit(review['id'],review['plan_sha256'])['id']
-    plan=read_json(q.folder/'reviews'/review['id']/'plan.json')
     catalog=dict(records={record['id']:record},sites=sites,global_bundle=dict(classes=[
         dict(id='D',climate='D',name='D',expected_sites=size)]))
+    return review,record,catalog
+
+
+def frozen_review(root, size=1, **options):
+    review,_,_ = prepare_fixture(root,size,**options)
+    return review['id'],review['plan_sha256']
+
+
+def fixture(root, size=2, engine=None, weather=None, model=None, frozen_record=None, *, bundle_id=None, fail_last=True, snapshot=None, step=5, include_model_snapshot=True, pending=False, confirm_budget=False):
+    root=Path(root)
+    q=Queue(root)
+    review,record,catalog=prepare_fixture(root,size,engine,weather,model,frozen_record,
+        bundle_id=bundle_id,snapshot=snapshot,step=step,include_model_snapshot=include_model_snapshot)
+    args=review['id'],review['plan_sha256']
+    options={}
+    if confirm_budget:
+        from calculation_budget import build as budget
+        view=budget(root,*args)
+        options=dict(reuse_sources=[row['reuse_source'] for row in view['cases']],
+                     coverage_decision=view.get('coverage_decision'))
+    batch=q.submit(*args,**options)['id']
+    plan=read_json(q.folder/'reviews'/review['id']/'plan.json')
     if pending:
         return q,record,catalog,batch,[]
     jobs=[]

@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import patch,MagicMock
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError
-from foundation import ROOT,now,write_json,config
+from foundation import ROOT,now,write_json,read_json
 import worker_runtime as wr
 import output_storage as storage
 from execution_queue import Queue
@@ -55,11 +55,10 @@ class WorkerRuntimeTests(unittest.TestCase):
         with patch.object(Path,'open',side_effect=PermissionError('write denied')):
             with self.assertRaises(PermissionError):storage.writable(self.root)
     def test_two_34_case_batches_only_probe_on_submission(self):
-        import execution_queue
-        cases=[dict(index=i,identity=str(i)) for i in range(34)]
-        with patch.object(execution_queue,'load_review',return_value=dict(case_count=len(cases),cases=cases)),patch.object(storage,'writable',wraps=storage.writable) as probe:
-            for batch_no in range(2):
-                self.q.submit('review-'+str(batch_no),'checksum')
+        from test_site_recalculation import frozen_review
+        with patch.object(storage,'writable',wraps=storage.writable) as probe:
+            for key in ('a','b'):
+                self.q.submit(*frozen_review(self.root,34,bundle_id='inputs_'+key*32))
                 for _ in range(34):
                     job=self.q.claim();folder=storage.attempt_folder(self.root,job['attempt'])
                     folder.mkdir();(folder/'write.txt').write_text('actual write')
@@ -67,7 +66,8 @@ class WorkerRuntimeTests(unittest.TestCase):
             self.assertEqual(probe.call_count,2)
     def test_http_resume_happens_after_recovery_and_other_pause_preserved(self):
         import server
-        cfg=config(ROOT);cfg.update(initialization='new_workspace',port=18933);write_json(self.root/'config.json',cfg,self.root)
+        cfg=read_json(ROOT/'config.example.json')
+        cfg.update(initialization='new_workspace',port=18933);write_json(self.root/'config.json',cfg,self.root)
         (self.root/'VERSION').write_text('isolated')
         self.batch('one','run',['running','pending','passed']);self.batch('two','pause',['pending'])
         def ensure(_):self.q.recover();return dict(ready=True)

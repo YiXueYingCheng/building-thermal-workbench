@@ -172,7 +172,8 @@ class RecentBatches(RecentViews):
         return digest([key, decisions]), jobs
 
     def build(self, ident, catalog):
-        return batch_results.build(ident, catalog, self.root)
+        from native_result_details import present
+        return present(batch_results.build(ident, catalog, self.root), self.root)
 
 
 class RecentComparisons(RecentViews):

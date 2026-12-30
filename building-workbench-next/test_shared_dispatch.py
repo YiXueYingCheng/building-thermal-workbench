@@ -124,8 +124,8 @@ class SharedTests(unittest.TestCase):
         import execution_worker as worker
         from execution_queue import Queue
         q=Queue(self.a)
-        with patch('execution_queue.load_review',return_value=dict(case_count=1,cases=[dict(index=0,identity='probe',mode='controlled')])):
-            batch=q.submit('probe','checksum')['id']
+        from test_site_recalculation import frozen_review
+        batch=q.submit(*frozen_review(self.a))['id']
         peer=shared.Admission(self.b,self.group)
         other=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'])
         self.addCleanup(other.wait);self.addCleanup(other.terminate)

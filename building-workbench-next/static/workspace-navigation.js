@@ -59,7 +59,7 @@ function highlightPageSection(){
 function syncPageSections(){
  sectionFrame=0;if(!S.boot)return;
  const narrow=narrowSectionNavigation.matches,editor=S.view==='editor'&&!narrow;
- workspaceLayout.dataset.view=editor?'editor':S.view;workspaceLayout.classList.toggle('wide-section-nav',!narrow&&!editor);
+ workspaceLayout.dataset.view=editor?'editor':S.view;workspaceLayout.classList.toggle('wide-section-nav',!narrow&&!editor&&S.view!=='external');
  const host=editor?app.querySelector('.sidebar'):workspaceLayout;
  if(host&&sectionNavigation.parentElement!==host)host.prepend(sectionNavigation);
  sectionEntries=collectPageSections();sectionNavigation.hidden=!sectionEntries.length;

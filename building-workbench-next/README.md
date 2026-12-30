@@ -1,4 +1,4 @@
-# 建筑热环境工作台
+# 筑候 · 建筑热环境工作台 / Building Thermal Environment Workbench
 
 请从包根目录的 [README](../README.md) 和 [安装说明](../docs/INSTALL.md) 开始。计算数据由本地工作区创建，源码包不附带私人运行记录。
 

@@ -12,7 +12,7 @@ function conditionRoomLabel(r){const use=S.configuration?.data.usage_sources?.[r
 function conditionCheckMarkup(){return S.capability?.key===capabilityKey()&&S.capability.data.supported?'':capabilityStatus();}
 function conditionRoom(){const rows=conditionRooms(),v=conditionCurrent();return rows.find(r=>r.id===v.room)||rows[0];}
 function conditionCanControl(){return !readonly()&&S.record.provenance.adapter!=='ordinary_building_v1'&&S.record.factors.condition.controls.length>0;}
-conditionPanel=function(){const c=S.record.factors.condition;return `<section class="condition-launcher"><div><h2>${esc(modes[c.operation.mode]||c.operation.mode)}</h2><p>${Object.keys(c.operation.overrides||{}).length?Object.keys(c.operation.overrides).length+' 间房设置了本方案运行覆盖':'设定点与空调可用计划继承建筑默认'}</p><p>${materialViewerControlText().map(esc).join('；')||'没有新增材料控制'}</p><p class="muted">${esc(conditionStatus())}</p><div class="condition-binding-summary">${calendarBindingMarkup()}</div></div><button class="primary" data-condition-view="open">查看工况与控制</button></section>`;};
+conditionPanel=function(){const c=S.record.factors.condition;return `<section class="condition-launcher"><div><h2>${esc(modes[c.operation.mode]||c.operation.mode)}</h2><p>${c.operation.mode==='natural'?'自然室温 · 不启用主动温控':c.operation.thermal_control?esc(ThermalFlow.describe(c.operation.thermal_control,ThermalFlow.original(S.record))):ThermalFlow.original(S.record)?'沿用原模型 · '+esc(ThermalFlow.describe(ThermalFlow.original(S.record))):Object.keys(c.operation.overrides||{}).length?Object.keys(c.operation.overrides).length+' 间房设置了本方案运行覆盖':'设定点与空调可用计划继承建筑默认'}</p><p>${materialViewerControlText().map(esc).join('；')||'没有新增材料控制'}</p><p class="muted">${esc(conditionStatus())}</p><div class="condition-binding-summary">${calendarBindingMarkup()}</div></div><div class="actions"><button class="primary" data-condition-view="open">查看工况与控制</button>${configurationSupported()?'<button data-action="preview">调整温控与除湿</button>':''}</div></section>`;};
 function conditionDialog(){let d=document.getElementById('condition-viewer');if(d)return d;d=document.createElement('dialog');d.id='condition-viewer';d.setAttribute('aria-labelledby','condition-viewer-title');document.body.append(d);
  d.addEventListener('cancel',e=>{e.preventDefault();closeConditionViewer();});
  d.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;e.stopPropagation();const v=conditionCurrent();if(!v||v.pending||b.disabled)return;conditionRemember();v.message='';try{await conditionAction(b,v);}catch(error){if(conditionCurrent()===v){v.message=error.message;renderConditionViewer();}}});
@@ -20,22 +20,36 @@ function conditionDialog(){let d=document.getElementById('condition-viewer');if(
  return d;
 }
 function conditionRemember(){const v=conditionCurrent();if(!v||v.suspended)return;const d=conditionDialog(),k=v.tab+':'+v.mode+':'+v.room;v.scroll[k]=d.querySelector('.condition-body')?.scrollTop||0;v.expanded[k]=Array.from(d.querySelectorAll('.condition-body details')).map(x=>x.open);}
-function conditionAvailability(a){return `<div class="condition-schedule">${scheduleChart({weekday:a.weekday,weekend:a.weekend},'空调可用 0/1')}${a.references?'<p class="muted">日计划版本：'+Object.entries(a.references).map(([day,ref])=>esc(scheduleDays[day]+' · '+ref.name+' · v'+ref.revision)).join('；')+'</p>':''}<details><summary>查看 24 小时数值</summary><div class="viewer-table"><table class="table"><thead><tr><th>时段</th><th>工作日</th><th>周末</th></tr></thead><tbody>${a.weekday.map((n,h)=>`<tr><td>${h}:00–${h+1}:00</td><td>${esc(n)}</td><td>${esc(a.weekend[h])}</td></tr>`).join('')}</tbody></table></div></details></div>`;}
+function conditionAvailability(a){
+ if(a.sunday)return `<div class="condition-schedule"><div class="room-periods native-usage-periods">${roomViewerPeriods(a)}</div><p class="muted">1 表示可用，0 表示关闭。</p></div>`;
+ return `<div class="condition-schedule">${scheduleChart({weekday:a.weekday,weekend:a.weekend},'空调可用 0/1')}${a.references?'<p class="muted">日计划版本：'+Object.entries(a.references).map(([day,ref])=>esc(scheduleDays[day]+' · '+ref.name+' · v'+ref.revision)).join('；')+'</p>':''}<details><summary>查看 24 小时数值</summary><div class="viewer-table"><table class="table"><thead><tr><th>时段</th><th>工作日</th><th>周末</th></tr></thead><tbody>${a.weekday.map((n,h)=>`<tr><td>${h}:00–${h+1}:00</td><td>${esc(n)}</td><td>${esc(a.weekend[h])}</td></tr>`).join('')}</tbody></table></div></details></div>`;}
 function conditionOperation(){const v=conditionCurrent(),op=S.record.factors.condition.operation,room=conditionRoom(),edit=v.mode==='edit';
- const policy=op.thermal_control;
- let html=edit&&!policy?select('建筑运行模式','factors.condition.operation.mode',Object.entries(modes),op.mode):`<h3>${esc(modes[op.mode]||op.mode)}</h3>`;
+ const source=ThermalFlow.original(S.record),control=op.thermal_control;
+ const policy=control||source;
+ let html=edit&&!control?select('建筑运行模式','factors.condition.operation.mode',Object.entries(modes),op.mode):`<h3>${esc(modes[op.mode]||op.mode)}</h3>`;
  html+=`<p class="muted">建筑默认来自${S.record.factors.building.usage_profile?'所选建筑配置版本':'原建筑输入'}。这里的覆盖只用于本方案；人员、照明、设备及建筑默认作息在房间配置中维护。</p>`;
  if(op.mode==='natural')html+='<p class="condition-hint">当前计算自然室温；下列温控设置保留供切回温控使用，不在自然模式中启用。</p>';
  if(S.usageDirty)html+='<p class="warning">房间配置还有独立的未保存编辑；本页默认值仍按方案已选配置显示。请保存配置或撤销后再核对日历。</p>';
  if(!room)return html+`<p>${v.loading?'正在读取建筑默认…':configurationSupported()?'暂无可读取的空调房运行默认。':'此旧来源沿用原运行设置；逐房间覆盖未接通。'}</p>`;
  const overrides=op.overrides||{},o=overrides[room.id],actual={...room.hvac,...o};
- const assigned=policy&&(!policy.zones.length||policy.zones.includes(room.zone))&&(!actual.available||['weekday','weekend'].some(k=>actual.available[k]?.some(Boolean)));
+ const adjusted=control&&(!control.zones?.length||control.zones.includes(room.zone));
+ const rule=adjusted?control:source;
+ const assigned=rule&&rule.mode!=='legacy'&&(rule.availability==='always'||!actual.available||['weekday','weekend','sunday'].some(k=>actual.available[k]?.some(Boolean)));
  if(policy){
-  html+='<div class="condition-hint"><b>'+esc(room.zone)+' · '+(assigned?'双设定点 '+policy.heating+'–'+policy.cooling+' ℃'+(policy.humidity?' · 主动除湿目标 '+policy.humidity+'%':' · 无主动湿度目标')+' · '+(policy.availability==='always'?'全天可用':'沿用房间作息'):'沿用原运行条件')+'</b><p>在「计算安排」中调整温控。'+(assigned?'下方启停温度仅在切回启停温控时生效。':'')+'</p></div>';
+  const name=assigned?(!adjusted&&source?'沿用原模型 · ':'')+ThermalFlow.describe(rule,source)+' · '+(rule.availability==='always'?'全天可用':o?.available?'自定义作息':'沿用房间作息'):
+   rule?.mode==='legacy'?ThermalFlow.describe({...rule,humidity:rule.humidity===undefined?source?.humidity:rule.humidity},source):'沿用原运行条件';
+  html+='<div class="condition-hint"><b>'+esc(room.zone)+' · '+esc(name)+'</b><p>在「计算安排」中调整温控与除湿。'+(assigned&&!source?'下方温度仅在启停温控时生效。':'')+'</p></div>';
  }
- html+=`<label class="field condition-room-picker">查看房间<select id="condition-room">${conditionRooms().map(r=>`<option value="${esc(r.id)}"${r.id===room.id?' selected':''}>${esc(conditionRoomLabel(r))}${overrides[r.id]?' · 本方案覆盖':' · 继承默认'}</option>`).join('')}</select></label><p>${esc(conditionRoomLabel(room))} · ${o?'本方案运行覆盖':'继承建筑默认'}；共 ${conditionRooms().length} 间空调房，${Object.keys(overrides).length} 间有覆盖。</p><div class="viewer-table"><table class="table"><thead><tr><th>启停温度 / °C</th><th>建筑默认</th><th>${assigned?'保留的启停设置':'本方案启停设置'}</th></tr></thead><tbody>${Object.entries(temperatureLabels).map(([k,label])=>`<tr><th>${label}</th><td>${viewerValue(room.hvac[k],2)}</td><td data-condition-temp="${k}" class="${o&&o[k]!==room.hvac[k]?'changed':''}">${viewerValue(actual[k],2)}</td></tr>`).join('')}</tbody></table></div>`;
+ html+=`<label class="field condition-room-picker">查看房间<select id="condition-room">${conditionRooms().map(r=>`<option value="${esc(r.id)}"${r.id===room.id?' selected':''}>${esc(conditionRoomLabel(r))}${overrides[r.id]?' · 本方案覆盖':' · 继承默认'}</option>`).join('')}</select></label><p>${esc(conditionRoomLabel(room))} · ${o||adjusted?'本方案运行设置':'沿用建筑默认'}。共 ${conditionRooms().length} 间空调房，${Object.keys(overrides).length} 间另设启停温度或时段。</p>`;
+ if(source&&assigned){
+  if(rule.availability==='always')return html+'<p>本房间温控全天可用。</p>';
+  if(!actual.available)return html+'<p>沿用原模型的空调作息。</p>';
+  const note=o?.available?'本方案另设了空调可用时段。':'这里展示各类代表日的时段。未修改的空调作息沿用原模型日历。';
+  return html+'<h4>空调可用时段</h4><p class="muted">'+note+'</p>'+conditionAvailability(actual.available);
+ }
+ html+=`<div class="viewer-table"><table class="table"><thead><tr><th>启停温度 / °C</th><th>${source?'启停参考值':'建筑默认'}</th><th>${assigned?'保留的启停设置':'本方案启停设置'}</th></tr></thead><tbody>${Object.entries(temperatureLabels).map(([k,label])=>`<tr><th>${label}</th><td>${viewerValue(room.hvac[k],2)}</td><td data-condition-temp="${k}" class="${o&&o[k]!==room.hvac[k]?'changed':''}">${viewerValue(actual[k],2)}</td></tr>`).join('')}</tbody></table></div>`;
  if(edit&&!assigned){html+=o?`<div class="grid2">${Object.entries(temperatureLabels).map(([k,label])=>number(label+' / °C',`factors.condition.operation.overrides.${room.id}.${k}`,actual[k])).join('')}</div><details><summary>编辑本方案空调可用计划</summary>${dayTable(actual.available,'data-operation-hour="'+room.id+'"')}</details><button data-clear-operation="${esc(room.id)}"${disabled()}>清除本房间覆盖，恢复建筑默认</button>`:`<button data-override-operation="${esc(room.id)}"${disabled()}>为本房间设置方案覆盖</button>`;}
- else html+=assigned&&policy.availability==='always'?'<p>本房间温控全天可用。</p>':'<h4>本方案空调可用计划</h4>'+conditionAvailability(actual.available);
+ else html+=assigned&&rule.availability==='always'?'<p>本房间温控全天可用。</p>':'<h4>本方案空调可用计划</h4>'+conditionAvailability(actual.available);
  return html;
 }
 function conditionControls(){const v=conditionCurrent(),c=S.record.factors.condition,m=S.record.factors.materials;

@@ -56,15 +56,32 @@ def build(sets,ident,revision,preparations):
         lambda:[Path(__file__),root/'research_sets.py',root/'record_store.py',root/'data/drafts.sqlite',root/'data/drafts.sqlite-wal'],
         lambda:projection(sets,snapshot,headers))
     batch={b['id']:b for b in headers};live={(j['batch'],j['idx']):j for j in jobs}
-    prepared_batches={c.get('batch_id') for p in preparations for c in p['cases'] if c.get('batch_id')}
+    prepared_batches={(c['role'],c['batch_id']) for p in preparations for c in p['cases']
+                      if c.get('batch_id') and c.get('owns_batch',True)}
     cases=[];issues=list(value['issues'])
     for r in value['cases']:
         j=live.get((r['batch_id'],r['index']));b=batch.get(r['batch_id'])
         if not j or not b:issues.append('批次状态有更新，请刷新进度。');continue
-        cases.append(dict(r,status=j['status'],error=j['error'],paused=b['mode']=='pause',created=b['created'],origin='group' if r['batch_id'] in prepared_batches else r['origin']))
+        cases.append(dict(r,status=j['status'],error=j['error'],paused=b['mode']=='pause',created=b['created'],origin='group' if (r['role'],r['batch_id']) in prepared_batches else r['origin']))
     prepared=set()
+    by_owner={(r['role'],r['site_id'],'local',r['batch_id'],r['index']):r for r in cases}
     for p in preparations:
         for c in p['cases']:
+            source=c.get('lifecycle',{}).get('reference')
+            if source:
+                key=(c['role'],c['site_id'],source['source_origin'],source['batch'],source['index'])
+                if key not in by_owner:
+                    entry=dict(role=c['role'],site_id=c['site_id'],batch_id=None,index=source['index'],
+                               status='reused',origin='reference',created=p['created'],paused=False,error=None,
+                               reference=source)
+                    cases.append(entry)
+                    by_owner[key]=entry
+                elif by_owner[key]['origin']!='group':
+                    # A source can already appear through the member's history.
+                    # Keep a single read-only link and never count it as our job.
+                    by_owner[key].update(batch_id=None,origin='reference',reference=source,
+                                         status='reused',paused=False,error=None)
+                continue
             if c.get('batch_id'):continue
             if c.get('lifecycle',{}).get('kind') in ('submitted','finished'):continue
             k=(c['role'],c['site_id'],c.get('review_id'))
@@ -72,5 +89,6 @@ def build(sets,ident,revision,preparations):
             prepared.add(k);cases.append(dict(role=c['role'],site_id=c['site_id'],batch_id=None,index=0,status='unknown' if c.get('lifecycle',{}).get('kind') in ('unknown','partial') else 'prepared',origin='group',created=p['created'],paused=p.get('state')=='paused',error=c.get('error')))
     counts=Counter(c['status'] for c in cases)
     return dict(id=ident,revision=snapshot['revision'],read_at=now(),cases=cases,counts=dict(counts),
-        case_count=len(cases),submitted=sum(bool(c['batch_id']) for c in cases),preparations=preparations,issues=list(dict.fromkeys(issues)),
-        note='包含本组批量安排、成员方案单独提交及已绑定来源的批次。状态取自队列；结果配对仍需读取并核对。')
+        case_count=len(cases),submitted=sum(bool(c['batch_id']) for c in cases),
+        references=sum(bool(c.get('reference')) for c in cases),preparations=preparations,issues=list(dict.fromkeys(issues)),
+        note='已复用的原结果不计为新提交。队列状态与原结果登记分别列出，结果配对时再核对原件。')

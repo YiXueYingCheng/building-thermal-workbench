@@ -2,9 +2,9 @@ cff-version: 1.2.0
 repository-code: "https://github.com/YiXueYingCheng/building-thermal-workbench"
 message: "If you use this workbench in research, please cite this software and the data sources you use."
 type: software
-title: "建筑热环境工作台 / Building Thermal Environment Workbench"
-version: "v0.73.21"
-date-released: "2026-12-28"
+title: "筑候 — 建筑热环境工作台 / Building Thermal Environment Workbench"
+version: "v0.73.22"
+date-released: "2026-12-31"
 license: "MIT"
 authors:
   - family-names: "Zhao"

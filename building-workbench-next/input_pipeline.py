@@ -66,19 +66,21 @@ def verify_case(folder,row):
     if sha(p)!=row['model_sha256']:raise ValueError('已完成模型内容变化，请保留并核查：'+p.name)
     read_audit(folder,row)
 
-def code_identity():
+def code_identity(record=None):
     import model_adapter
-    names=('g58_planning.py','g58_outputs.py','g58_control.py','input_file_sharing.py','composite_materials.py','research_materials.py','spectral_boundary.py','spectral_solar.py','construction_library.py','material_types.py','surface_materials.py','surface_controls.py','model_adapter.py','dynamic_adapter.py','calendar_library.py','calendar_preview.py',
+    names=('g58_planning.py','g58_outputs.py','g58_control.py','g58_arrangement.py','g59e_scope.py','input_file_sharing.py','composite_materials.py','research_materials.py','spectral_boundary.py','spectral_solar.py','construction_library.py','material_types.py','surface_materials.py','surface_controls.py','model_adapter.py','dynamic_adapter.py','calendar_library.py','calendar_preview.py',
         'weather_import.py','source_locations.py','building_configuration.py','component_library.py',
         'drawing_wall_scope.py','usage_schedules.py','ordinary_building.py','ordinary_envelope.py','ordinary_materials.py',
         'ordinary_orientation.py','solid_eca.py','solid_feedback.py','queue_calendar.py','transition_confirmation.py','workspace_setup.py')
     base=Path(model_adapter.__file__).parent
+    if record and record['factors']['building'].get('definition_status')=='checked_energyplus_import':
+        names+=('external_models/native_operations.py',)
     return {n:sha(base/n) for n in names}|{'input_pipeline.py':sha(__file__)}
 
-def build_bundle(record,catalog,root=ROOT,site_ids=None,progress=None,*,selected_mode=None,thermal=None):
-    with BUILD_LOCK:return _build(record,catalog,Path(root).resolve(),site_ids,progress or (lambda **kw:None),selected_mode,thermal)
+def build_bundle(record,catalog,root=ROOT,site_ids=None,progress=None,*,selected_mode=None,thermal=None,include_natural=None):
+    with BUILD_LOCK:return _build(record,catalog,Path(root).resolve(),site_ids,progress or (lambda **kw:None),selected_mode,thermal,include_natural)
 
-def _build(record,catalog,root,site_ids,progress,selected_mode=None,thermal=None):
+def _build(record,catalog,root,site_ids,progress,selected_mode=None,thermal=None,include_natural=None):
     import g58_planning as planning
     thermal=planning.params(thermal)
     from source_locations import prepare_case
@@ -86,15 +88,12 @@ def _build(record,catalog,root,site_ids,progress,selected_mode=None,thermal=None
     if site_ids is not None and (not isinstance(site_ids,list) or not site_ids or len(set(site_ids))!=len(site_ids) or not set(site_ids)<=set(sites)):
         raise ValueError('本批地点必须是保存范围内的非重复子集。')
     selected=sites if site_ids is None else [s for s in sites if s in site_ids]
-    modes=['controlled','natural'] if record['factors']['condition']['operation']['mode']=='both' else [None]
-    narrow_mode=selected_mode is not None and len(modes)>1
-    if selected_mode is not None:
-        if selected_mode not in ('controlled','natural') or (not narrow_mode and selected_mode!=record['factors']['condition']['operation']['mode']):
-            raise ValueError('选定运行模式不在保存方案范围内。')
-        if narrow_mode:modes=[selected_mode]
+    import g59e_scope
+    modes,include_natural,narrow_mode=g59e_scope.scope(record,include_natural,selected_mode)
     requested=[(s,m) for s in selected for m in modes];total=len(requested)
-    codes=code_identity();identity=dict(recipe=recipe_digest(normalize(record)),record=digest(record),
+    codes=code_identity(record);identity=dict(recipe=recipe_digest(normalize(record)),record=digest(record),
         adapter_sha256=digest(codes),format=FORMAT,catalog_sha256=digest(catalog),selected_site_ids=selected)
+    if include_natural is not None:identity['include_natural']=include_natural
     if thermal:identity['thermal']=thermal
     if narrow_mode:identity['selected_mode']=selected_mode
     ident='inputs_'+digest(identity)[:32];final=owned(root/'data/model-inputs'/ident,root)
@@ -108,6 +107,7 @@ def _build(record,catalog,root,site_ids,progress,selected_mode=None,thermal=None
     if final.exists():
         saved=read_json(final/'manifest.json')
         if saved['identity']!=identity or saved['case_count']!=total or read_json(final/'record.json')!=record:raise ValueError('已有输入包绑定内容不一致。')
+        g59e_scope.verify_bundle(record,saved,include_natural)
         progress(stage='复核已有输入与来源',completed=0,total=total)
         reader=checked(saved['verified_sources'])
         for i,row in enumerate(saved['cases']):
@@ -135,6 +135,8 @@ def _build(record,catalog,root,site_ids,progress,selected_mode=None,thermal=None
         reader=VerifiedReader(catalog)
         for p,h in engine.items():reader.check(dict(path=p,sha256=h))
         model,report=prepare_case(*compile_case(record,site,catalog,reader,operation_mode=mode),reader)
+        if mode is not None and report.get('mode')!=mode:
+            raise ValueError('所选模型没有生成独立的对应工况，不能沿用另一份输入。')
         from spectral_solar import freeze
         model,report=freeze(model,report,reader,engine,root)
         recording=planning.primary(model,report,thermal,record)
@@ -161,20 +163,21 @@ def _build(record,catalog,root,site_ids,progress,selected_mode=None,thermal=None
         progress(stage='单地点输入已保存',completed=index+1,total=total,city=row['city'],case_seconds=durations,resumed=resumed)
     progress(stage='复核全部来源并发布清单',completed=total,total=total,case_seconds=durations,resumed=resumed)
     checked(sources.values())
-    if codes!=code_identity():raise ValueError('生成期间程序变化，未发布输入包；已完成算例保留。')
+    if codes!=code_identity(record):raise ValueError('生成期间程序变化，未发布输入包；已完成算例保留。')
     manifest=dict(id=ident,format=FORMAT,created=now(),adapter='ordinary_building_v1' if record['provenance']['adapter']=='ordinary_building_v1' else ('drawing26_state_v1' if uses_dynamic_adapter(record) else ADAPTER),
         identity=identity,record_id=record['id'],revision=record['revision'],record_name=record['name'],recipe_sha256=identity['recipe'],
         cases=rows,case_count=total,exact_matches=sum(r['exact_input_match'] for r in rows),verified_sources=list(sources.values()),
         source_checks=len(sources),engine_files=engine,execution_enabled=False,new_simulations=0,
         generated_bytes=sum(p.stat().st_size for p in work.glob('*.epJSON')),case_seconds=durations,resumed_cases=resumed)
     if selected!=sites:manifest.update(selected_site_ids=selected,scope_site_count=len(sites),partial_scope=True)
+    g59e_scope.verify_bundle(record,manifest,include_natural)
     compact_write(work/'record.json',record,root);compact_write(work/'manifest.json',manifest,root)
     from input_file_sharing import share_bundle_files
     share_bundle_files(work,rows,identity['record'])
     owned(work,root);owned(final,root);work.rename(final)
     return manifest
 
-def prepare(root,ident,output_contract='monthly_period_v1'):
+def prepare(root,ident,output_contract='monthly_period_v1',*,pair_reuse=True):
     """Freeze one model at a time using the unchanged executor's primitives."""
     import execution_inputs as ex
     root=Path(root).resolve();folder=owned(root/'data/model-inputs'/ident,root)
@@ -183,6 +186,8 @@ def prepare(root,ident,output_contract='monthly_period_v1'):
     record=read_json(folder/'record.json');manifest_hash=sha(folder/'manifest.json')
     if manifest['id']!=ident or digest(record)!=manifest['identity']['record']:raise ValueError('输入包绑定内容变化。')
     ex.validate_output(record,output_contract)
+    from g59e_scope import verify_bundle
+    override=verify_bundle(record,manifest)
     from g58_planning import guard_contract
     guard_contract(manifest,output_contract)
     reader=VerifiedReader();refs={r['path']:r['sha256'] for r in manifest['verified_sources']}
@@ -206,6 +211,7 @@ def prepare(root,ident,output_contract='monthly_period_v1'):
         elif output_contract in ex.output_resolution.CONTRACTS:
             model=ex.output_resolution.prepare(original,output_contract)
         else:model=ex.compact_model(original)
+        ex.retain_native(model,original,record)
         from stack_response import attach
         probes=attach(model,folder,row,record,output_contract)
         from wall_observations import attach as attach_walls
@@ -226,13 +232,16 @@ def prepare(root,ident,output_contract='monthly_period_v1'):
         mode=row.get('mode') or record['factors']['condition']['operation']['mode']
         if output_contract==ex.DAILY_CONTRACT and (mode!='controlled' or row['period']!=[1,1,12,31]):raise ValueError('逐日参考仅支持全年温控。')
         observer=ex.add_warmup_observer(model,engines[0])
-        identity=digest(dict(model=digest(model),dependencies=required,engine_files=engine,output_contract=output_contract))
-        if probes:identity=digest(dict(inputs=identity,stack_response=probes))
-        if observations:identity=digest(dict(inputs=identity,wall_observations=observations))
+        # Match execution_inputs.bundle, including the full probe identity.
+        inputs=dict(model=digest(model),dependencies=required,engine_files=engine,output_contract=output_contract)
+        if probes:inputs['stack_response']=probes
+        if observations:inputs['wall_observations']=observations
+        identity=digest(inputs)
         name=f'{index:03d}.epJSON';compact_write(staging/name,model,root)
         case=dict(site_id=row['site_id'],city=row['city'],mode=mode,period=row['period'],step_minutes=row['step_minutes'],
             weather=weather,dependencies=required,physical_digest=digest({k:v for k,v in model.items() if not k.startswith('Output')}),
             identity=digest(dict(inputs=identity,executor=codes)),index=index,model_file=name,model_sha256=sha(staging/name))
+        if record['factors']['building'].get('definition_status')=='checked_energyplus_import':case['native_output_scope']=1
         if climate:case['thermal_recording']=climate
         if extended:case['probe_requirements']=extended
         if observer:case['warmup_observer']=observer
@@ -248,6 +257,12 @@ def prepare(root,ident,output_contract='monthly_period_v1'):
         record_sha256=digest(record),engine=engines[0],engine_files=engine,cases=cases,case_count=len(cases),code_hashes=codes,
         output_contract=output_contract,conditioned_area_m2=record['factors']['building'].get('conditioned_area_m2'))
     if manifest.get('identity',{}).get('thermal'):plan['thermal_plan']=manifest['identity']['thermal']
+    if override is not None:plan['include_natural']=override
+    if pair_reuse and {c['mode'] for c in cases}=={'controlled','natural'}:
+        from g59e_comparison import bind
+        emit(stage='逐地点核对已有温控结果',completed=len(cases),total=len(cases))
+        bind(root,plan,staging,record=record)
     compact_write(staging/'record.json',record,root);compact_write(staging/'plan.json',plan,root)
     owned(staging,root);owned(target,root);staging.rename(target)
-    return ex.public(plan,root)
+    from g59e_comparison import public
+    return public(ex.public(plan,root),plan,root)

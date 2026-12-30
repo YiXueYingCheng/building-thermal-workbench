@@ -101,7 +101,8 @@ def _identity(root, catalog, record, plan, case, folder):
             and manifest['record_id']==record['id'] and manifest['revision']==record['revision']
             and manifest.get('probe_derivation')==plan.get('probe_derivation'),
             '原输入和保存版本不一致。')
-    entry = manifest['cases'][case['index']]
+    from g59e_scope import input_row
+    entry = input_row(manifest,case)
     require(all(entry.get(k)==case[k] for k in ('site_id','mode','period','step_minutes')),
             '原输入与运行范围不同。')
     registered = catalog.get('ordinary_buildings', {}).get(f['building']['id'])
@@ -363,7 +364,8 @@ def stock(root,store,catalog,body):
                 view=_coverage(root,db,env,raw,meta,model,rows,case,spec,contract,ref)
             if row['direct_source']:
                 anchors[row['id'],row['idx']]=identity
-            sources.append(dict(**source,**view,sql_sha256=meta['sql_sha256']))
+            sources.append(dict(**source,**view,sql_sha256=meta['sql_sha256'],
+                                model_sha256=meta['model_sha256'],layer_history=meta['layer_history']))
         except _ERRORS as e:
             if checking_large:
                 href='/?'+urlencode(dict(panel='case',section='result',**ref,thermal=1))

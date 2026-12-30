@@ -43,12 +43,28 @@ class ReferenceTests(unittest.TestCase):
     start=http.AgentContractTests.start
     call=http.AgentContractTests.call
 
-    def origin(self,size=1):
+    def start_origin(self,size=1):
         self.q,_,_,self.batch,_=fixture(self.root,size=size,pending=True)
         self.first=self.q.claim()
+
+    def finish_origin(self):
         self.result=complete(self.q,self.first)
         self.sql=self.result.parent/'run/eplusout.sql'
+
+    def origin(self,size=1):
+        self.start_origin(size)
+        self.finish_origin()
         self.new()
+
+    def late_hit(self):
+        # A genuinely late reference is absent during both preview and confirmation.
+        self.start_origin()
+        self.new()
+        self.assertEqual(self.refs,[None])
+        self.assertIsNone(self.view.get('coverage_decision'))
+        pending=self.q.submit(*self.review)['id']  # old client, no new keys
+        self.finish_origin()
+        return pending
 
     def new(self):
         p=prepare(self.root,self.first['plan']['bundle_id'])
@@ -57,7 +73,8 @@ class ReferenceTests(unittest.TestCase):
         self.refs=[r['reuse_source'] for r in self.view['cases']]
 
     def submit(self):
-        return self.q.submit(*self.review,self.view['storage']['destination'],reuse_sources=self.refs)
+        return self.q.submit(*self.review,self.view['storage']['destination'],reuse_sources=self.refs,
+                             coverage_decision=self.view.get('coverage_decision'))
 
     def rows(self,query,params=()):
         with self.q.read_db() as db:
@@ -182,8 +199,7 @@ class ReferenceTests(unittest.TestCase):
                 self.assertEqual(len(self.rows('SELECT * FROM jobs')),1)
 
     def test_invalid_pending_index_never_selects_the_last_case(self):
-        self.origin()
-        target = self.q.submit(*self.review)['id']
+        target = self.late_hit()
         plan = read_json(self.q.folder/'reviews'/self.review[0]/'plan.json')
         from navigation_cache import queue_state
         def check_views(held):
@@ -245,8 +261,7 @@ class ReferenceTests(unittest.TestCase):
         self.assertFalse(Path(item['path']).exists())
 
     def test_late_hit_respects_pause_cancel_and_shutdown(self):
-        self.origin()
-        late=self.q.submit(*self.review)['id']
+        late=self.late_hit()
         before=self.hit(late)
         self.q.control(late,'pause')
         self.assertFalse(self.q.matching_pending())
@@ -265,8 +280,7 @@ class ReferenceTests(unittest.TestCase):
         self.linked(late,'pause','resume','cancel_pending','requeue_cancelled')
 
     def test_pause_during_file_read_does_not_require_writer_lock(self):
-        self.origin()
-        late=self.q.submit(*self.review)['id']
+        late=self.late_hit()
         match=self.hit(late)
         reading=threading.Event()
         release=threading.Event()
@@ -320,7 +334,13 @@ class ReferenceTests(unittest.TestCase):
         self.assertEqual(budget.build(self.root,*self.review)['reusable'],0)
         with self.assertRaisesRegex(ValueError,'未转为实算'):self.submit()
         self.assertFalse(self.rows('SELECT id FROM batches WHERE review=?',(self.review[0],)))
-        late=self.q.submit(*self.review)['id']
+        with self.assertRaises(ValueError):
+            self.q.submit(*self.review)
+        self.view=budget.build(self.root,*self.review)
+        self.refs=[row['reuse_source'] for row in self.view['cases']]
+        self.assertEqual(self.refs,[None])
+        self.assertTrue(self.view.get('coverage_decision'))
+        late=self.submit()['id']
         key=self.hit(late)
         with self.assertRaises(queue.CacheMiss) as cm:self.q.reuse_pending(key)
         candidate=dict(self.q.next_pending(),miss=cm.exception)
@@ -363,8 +383,7 @@ class ReferenceTests(unittest.TestCase):
             self.assertEqual(budget.estimate(self.root,plan,self.review[1])['needs_compute'],1)
 
     def test_paused_during_scan_and_resumed_before_poll_is_not_a_miss(self):
-        self.origin()
-        late=self.q.submit(*self.review)['id']
+        late=self.late_hit()
         scan=worker.ReuseScan(self.q)
         self.addCleanup(scan.close)
         release=threading.Event()
@@ -383,8 +402,7 @@ class ReferenceTests(unittest.TestCase):
         self.linked(late,'pause','resume')
 
     def test_restored_result_before_launch_invalidates_a_previous_miss(self):
-        self.origin()
-        late=self.q.submit(*self.review)['id']
+        late=self.late_hit()
         scan=worker.ReuseScan(self.q)
         self.addCleanup(scan.close)
         old=self.sql.read_bytes()
@@ -406,6 +424,11 @@ class ReferenceTests(unittest.TestCase):
         self.sql.write_bytes(b'changed')
         self.new()
         self.assertEqual(self.refs,[None])
+        self.assertTrue(self.view.get('coverage_decision'))
+        for decision in (None, '0'*64):
+            with self.assertRaises(ValueError):
+                self.q.submit(*self.review,coverage_decision=decision)
+            self.assertEqual(len(self.rows('SELECT id FROM batches')),1)
         late=self.submit()['id']
         scan=worker.ReuseScan(self.q)
         self.addCleanup(scan.close)
@@ -425,8 +448,7 @@ class ReferenceTests(unittest.TestCase):
         self.assertEqual(len(self.rows('SELECT id FROM batches')),1)
 
     def test_late_hit_before_foreign_engine_or_disk_wait_no_launch(self):
-        self.origin()
-        late=self.q.submit(*self.review)['id']
+        late=self.late_hit()
         with patch.object(worker,'ProcessGroup'),patch.object(worker,'engine_pids',return_value=[121]), \
              patch.object(worker,'publish_status'),patch.object(worker,'subprocess') as processes, \
              patch.object(worker.resources,'snapshot',return_value={'available_gib':0,'disk_free_gib':0}), \

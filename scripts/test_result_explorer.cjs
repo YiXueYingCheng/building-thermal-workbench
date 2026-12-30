@@ -7,6 +7,8 @@ const source = name => fs.readFileSync(path.join(__dirname,'../building-workbenc
 
 function fixture(){
  const context=vm.createContext({document:{addEventListener(){}},esc:String,rtFreq:{},rtMD:(a,b)=>[a,b].map(v=>String(v).padStart(2,'0')).join('-')});
+ context.window=context;
+ vm.runInContext(source('layer-history'),context);
  vm.runInContext(source('result-series'),context);
  // Expose the local selection functions only inside this test context.
  const code=source('result-explorer').replace('return open;', 'return {build,defaults,restorePin,metricRows,changeMetric,controls,invalid,align,rawTable,question,csv};');
@@ -71,6 +73,13 @@ test('verified duplicates restore from either ID and produce one traceable expor
  assert.equal(items[1].at(-1),'1 | 6');
  assert.match(lib.question(x),/#1 \/ #6/);
  assert.match(lib.question(x),/variables=1&/);
+ assert.match(lib.question(x),/层序待核/);
+ x.inv.model_sha256='b'.repeat(64);
+ x.inv.layer_history={model_sha256:x.inv.model_sha256,status:'corrected'};
+ assert.match(lib.question(x),/层序已核对/);
+ x.inv.layer_history.status='native';
+ assert.doesNotMatch(lib.question(x),/层序待核|层序已核对|旧层序结果/);
+ assert.match(lib.question(x),/#1 \/ #6/);
 });
 
 test('hourly chart keeps the raw 5-minute values, page and interval mapping',()=>{

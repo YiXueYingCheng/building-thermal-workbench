@@ -7,7 +7,10 @@ const groups={sensible:'房间冷热',supply:'除湿与总量',comfort:'室内�
 const origins={main:'主结果已含',saved:'方案已设',envelope:'整栋已含',new:'本次新增'};
 const labels={
  'Zone Air System Sensible Heating Rate':'房间空气系统显热供暖功率','Zone Air System Sensible Cooling Rate':'房间空气系统显热制冷功率',
- 'Zone Mean Air Temperature':'房间室温','Site Outdoor Air Drybulb Temperature':'室外干球温度',
+ 'NaturalGas:Facility':'整栋天然气用量','Electricity:Facility':'整栋用电',
+ 'DistrictHeatingWater:Facility':'整栋区域供热','DistrictCooling:Facility':'整栋区域供冷',
+ 'Zone Air Temperature':'室内空气温度','Zone Air Relative Humidity':'室内相对湿度',
+ 'Zone Mean Air Temperature':'热区平均空气温度','Site Outdoor Air Drybulb Temperature':'室外干球温度',
  'Zone People Sensible Heating Energy':'人员显热得热量','Zone Electric Equipment Total Heating Energy':'电气设备总得热量',
  'Zone People Occupant Count':'房间人数','Schedule Value':'日程值','Zone Operative Temperature':'房间操作温度',
  'Zone Ideal Loads Zone Sensible Heating Energy':'房间供暖显热量','Zone Ideal Loads Zone Sensible Cooling Energy':'房间制冷显热量',
@@ -85,8 +88,8 @@ function rawRow(r,idx,scope){
  const variable=h(r.variable),all=r.object==='*',label=desc!==r.variable?`<b>${h(desc)}</b>`:'';
  return `<tr data-ol-raw="${idx}" data-origin="${h(r.origin)}" data-shared="${sharedRequest(r,scope)}">
  <th scope="row">${all?'所有适用对象 *':h(r.object)}${list.length?`<small>覆盖所选 ${list.length} 条</small>`:''}</th>
- <td>${label}<small>${variable}</small></td><td>${h(rate(r.frequency,scope.step))}${r.schedule?`<small>受日程 ${h(r.schedule)} 限制</small>`:''}</td>
- <td><span class="ol-origin ${r.origin==='new'?'is-new':''}">${r.origin==='new'?'新增':'原有'}</span> ${h(stages[r.stage])}<small>${h(r.id)}</small></td></tr>`;
+ <td>${label}<small>${variable}</small>${r.stage==='meter'&&r.variable.toLowerCase()==='naturalgas:facility'?'<small>只有模型实际设有用气设备，才会生成这张表。适用情况见「查可复用数据」。</small>':''}</td><td>${h(rate(r.frequency,scope.step))}${r.schedule?`<small>受日程 ${h(r.schedule)} 限制</small>`:''}</td>
+ <td><span class="ol-origin ${r.origin==='new'?'is-new':''}">${r.from_file?'原文件':r.origin==='new'?'新增':'原有'}</span> ${h(stages[r.stage])}<small>${h(r.id)}</small></td></tr>`;
 }
 function filterButtons(c,raw=false){
  const values=[['all','全部',c.total],['original','原有',c.original],['added','新增',c.added],['shared',raw?'涉及共用':'其中共用',c.shared]];
@@ -114,10 +117,11 @@ function items(scope,v){
  const matched=[];
  for(const [idx,r] of rows.entries()){
    if(v.rate&&r.frequency!==v.rate)continue;
+   if(v.filter==='file'&&!r.from_file)continue;
    if(v.filter==='shared'&&!(v.raw?sharedRequest(r,scope):r.sources.length>1))continue;
    if(v.filter==='original'&&r.origin==='new'||v.filter==='added'&&r.origin!=='new')continue;
    if(word){
-     const text=v.raw?[r.id,r.variable,r.object,translated(r),stages[r.stage],...r.selection.map(i=>terms[i])].join(' ').toLowerCase():terms[idx];
+     const text=v.raw?[r.id,r.variable,r.object,translated(r),stages[r.stage],r.from_file?'原文件':'',...r.selection.map(i=>terms[i])].join(' ').toLowerCase():terms[idx];
      if(!text.includes(word))continue;
    }
    matched.push(idx);
@@ -157,6 +161,7 @@ function listHTML(side,v){
  </div>
  <div class="ol-pane" tabindex="0" aria-label="输出清单内容">
  ${counts}
+ ${i.from_file?`<div class="ol-file"><span>原文件有 <strong>${fmt(i.from_file.variables)} 项变量、${fmt(i.from_file.meters)} 项计量表</strong>。${i.from_file.missing?'请核对未匹配项。':'原频率已保留，同一请求只列一次。'}</span> <button type="button" data-ol="file" aria-pressed="${raw&&v.filter==='file'}">只看原文件</button></div>`:''}
  <p class="ol-note">${advice}</p>
  ${side.warnings.length?`<div class="ol-warning">${side.warnings.map(h).join(' ')}</div>`:''}
  ${bar(i,v)}
@@ -167,6 +172,7 @@ function listHTML(side,v){
 function fill(d,scope,v){
  const keys=items(scope,v),limit=Math.min(keys.length,v.limit||120),raw=v.raw;
  d.querySelectorAll('[data-filter]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.filter===v.filter)));
+ d.querySelector('[data-ol=file]')?.setAttribute('aria-pressed',String(raw&&v.filter==='file'));
  const base=raw?scope.declarations.length:scope.selected.length;
  d.querySelector('.ol-match').textContent=`显示 ${fmt(limit)} / ${fmt(keys.length)} ${raw?'项请求':'条'}`;
  const body=d.querySelector('tbody');
@@ -293,6 +299,11 @@ function open(trigger,get,current){
      v.limit+=120;fill(body,side.inventory,v);body.querySelector('.ol-pane').scrollTop=y;return;
    }
    if(k==='clear'){Object.assign(v,{query:'',filter:'all',rate:'',top:0,limit:120});show();body.querySelector('input').focus();return;}
+   if(k==='file'){
+     const on=v.raw&&v.filter==='file';save();view.raw=true;
+     Object.assign(place(view,true),{filter:on?'all':'file',rate:'',query:'',top:0,limit:120});
+     show();body.querySelector('[data-ol=file]')?.focus({preventScroll:true});return;
+   }
    if(k==='raw'||k==='chosen'){
      save();view.raw=k==='raw';show();body.querySelector('.ol-tabs [aria-pressed="true"]').focus({preventScroll:true});
    }

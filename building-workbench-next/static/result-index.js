@@ -31,7 +31,7 @@ function resultIndexCard(row){
   return `<article class="index-card index-batch" id="index-${esc(row.id)}" data-index-kind="batch">
   <div class="index-batch-head"><div><h3>${esc(title)}</h3><span class="list-period">${esc(resultPeriodTitle(r.period))} · ${esc(step)}</span></div><span class="tag">${esc(row.status)}</span></div>
   <p class="list-record-sub">${esc(subtitle)} · ${esc(planVersionLabel(r))} · ${row.site_count} 地点 · ${row.case_count} 算例</p>
-  <div class="actions">${buttons}</div>
+  <div class="actions">${buttons}${row.case_count===1&&hasVerifiedBatchResult(row)&&!row.archive_scope?'<button data-external-go="batch" data-source-id="'+esc(row.id)+'">查看本次建筑与构造</button>':''}</div>
   <details class="index-source"><summary>方案与登记详情</summary><p>${esc(r.building)} · 方案时段 ${esc(periodLabel(r.period))} · 方案设定 ${r.step_minutes} min · 方案完整范围 ${r.site_count} 地点</p>
   <p>${r.material_summary.map(esc).join('；')}</p>${researchInputNoteMarkup(r.research_input_note,true)}
   <p>${esc(batchCountSummary(row.counts))}${row.adopted_count?' · 已并入 '+row.adopted_count+' 项补算':''} · ${esc(readableTime(row.created))} · 批次 ${esc(row.id.slice(-8))}</p>${row.archive_scope?'<p>'+esc(row.archive_scope)+'</p>':resultIndexVersion(r)}</details></article>`;
@@ -50,12 +50,12 @@ function resultIndexRows(){
 }
 function resultIndexView(){
  const d=S.resultIndex,f=S.resultIndexFilter;
- const head=`<div class="row"><h1>结果索引</h1><div class="row">${SavedStudy.entry()}${SavedStudy.entry(null,"map")}${SavedStudy.entry(null,"compare")}<a class="button" href="/research-flow.html">用中文提问 · 屋面与室温</a><a class="button" href="/agent-tasks.html">按对象查读数</a><button data-action="refresh-result-index">刷新索引</button></div></div>`;
+ const head=`<div class="row"><h1>结果索引</h1><div class="row"><button data-external-go="results">外部历史结果</button>${SavedStudy.entry()}${SavedStudy.entry(null,"map")}${SavedStudy.entry(null,"compare")}<a class="button" href="/research-flow.html">用中文提问 · 屋面与室温</a><a class="button" href="/agent-tasks.html">按对象查读数</a><button data-action="refresh-result-index">刷新索引</button></div></div>`;
  if(!d)return `<section class="section">${head}<p role="status">${esc(S.resultIndexError?'索引读取失败：'+S.resultIndexError:'正在读取索引…')}</p></section>`;
  const records=resultIndexAll().flatMap(resultIndexRecords);
  const buildings=[...new Map(records.map(r=>[r.building_id,r.building])).entries()].sort((a,b)=>a[1].localeCompare(b[1]));
  const steps=[...new Set([...records.map(r=>r.step_minutes),...d.batches.flatMap(b=>b.actual_steps||[])])].sort((a,b)=>a-b);
- return `<section class="section" id="result-index">${head}<p class="index-read-at muted" role="status">${esc(S.resultIndexError?'刷新失败：'+S.resultIndexError:S.resultIndexLoading?'正在刷新索引…':'读取于 '+readableTime(d.read_at||d.checked_at))}</p>
+ return `<section class="section" id="result-index">${head}${externalProjectSlot('results')}<p class="index-read-at muted" role="status">${esc(S.resultIndexError?'刷新失败：'+S.resultIndexError:S.resultIndexLoading?'正在刷新索引…':'读取于 '+readableTime(d.read_at||d.checked_at))}</p>
  <div class="index-filter"><label class="field">搜索地点、月份或方案<input id="result-index-query" type="search" value="${esc(f.query)}" placeholder="地点与月份可一起输入"></label><label class="field">记录类型<select id="result-index-kind">${options([['all','全部类型'],['comparison','已保存的比较'],['batch','计算批次'],['historical','原平台历史']],f.kind)}</select></label><label class="field">建筑<select id="result-index-building">${options([['','全部建筑'],...buildings],f.building)}</select></label><label class="field">求解步长<select id="result-index-step">${options([['','全部步长'],...steps.map(s=>[String(s),s+' min'])],f.step)}</select></label><button data-action="clear-result-index-filter">清除筛选</button></div>${d.issues.length?`<details class="warning index-issues"><summary>${d.issues.length} 条记录未纳入索引，需核对</summary>${d.issues.map(x=>`<p>${esc(x.id)}：${esc(x.message)}</p>`).join('')}</details>`:''}<div id="result-index-rows">${resultIndexRows()}</div><details class="index-source"><summary>索引范围与核对口径</summary><p>${esc(d.note)}</p></details></section>`;
 }
 function resultIndexReturnView(){

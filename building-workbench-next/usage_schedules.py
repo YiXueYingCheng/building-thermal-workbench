@@ -4,19 +4,23 @@ from foundation import ROOT,read_json,digest
 from component_library import Library,verify,payload_hash
 
 DAYS=('weekday','weekend')
+# The ordinary two-day layout stays unchanged. In native_source, weekend is Saturday.
+NATIVE_DAYS=(*DAYS,'sunday')
 def finite(x):return type(x) in (int,float) and math.isfinite(x)
 def daily(values,fraction=False,binary=False):
  if not isinstance(values,list) or len(values)!=24 or any(not finite(v) or v<0 or (fraction and v>1) or (binary and v not in (0,1)) for v in values):raise ValueError('日计划需 24 个有限非负数；比例须为 0–1，空调可用计划须为 0/1。')
  return values
-def pair(value,fraction=False,binary=False):
- if not isinstance(value,dict) or set(value)!=set(DAYS):raise ValueError('请保留工作日和周末两份日计划。')
+def pair(value,fraction=False,binary=False,native=False):
+ if not isinstance(value,dict) or set(value)!=set(NATIVE_DAYS if native else DAYS):
+  raise ValueError('请分别保留工作日、周六和周日的计划。' if native else '请保留工作日和周末两份日计划。')
  for values in value.values():daily(values,fraction,binary)
  return value
-def available(value):
- if not isinstance(value,dict) or set(value)-{*DAYS,'references'}:raise ValueError('空调可用计划字段不正确。')
- pair({d:value.get(d) for d in DAYS},binary=True)
+def available(value,native=False):
+ days=NATIVE_DAYS if native else DAYS
+ if not isinstance(value,dict) or set(value)-{*days,'references'}:raise ValueError('空调可用计划字段不正确。')
+ pair({d:value[d] for d in days if d in value},binary=True,native=native)
  refs=value.get('references',{})
- if not isinstance(refs,dict) or set(refs)-set(DAYS):raise ValueError('日计划引用位置无效。')
+ if not isinstance(refs,dict) or set(refs)-set(days):raise ValueError('日计划引用位置无效。')
  for day,snapshot in refs.items():
   content=validate_profile(verify(snapshot,'daily')['content'])
   if content['values']!=value[day]:raise ValueError('空调可用计划已修改，请解除原日计划绑定。')
@@ -26,30 +30,33 @@ def validate_profile(content):
  daily(content['values'],fraction=True)
  if not isinstance(content['notes'],str) or len(content['notes'])>1000:raise ValueError('计划说明不超过 1000 字。')
  return content
-def validate_load(value,channel,area):
+def validate_load(value,channel,area,native=False):
+ days=NATIVE_DAYS if native else DAYS
  if not isinstance(value,dict):raise ValueError('房间计划格式无效。')
- if 'kind' not in value:return pair(value)
- required={'kind','unit','minimum','maximum',*DAYS}
+ if 'kind' not in value:return pair(value,native=native)
+ required={'kind','unit','minimum','maximum',*days}
+ if native and 'sunday' not in value:raise ValueError('请保留独立的周日比例计划。')
  if value.get('kind')!='scaled' or not required<=set(value) or set(value)-required-{'references','basis'}:raise ValueError('比例作息需要上下限、单位和工作日/周末比例。')
  units=('people','people/m2') if channel=='people' else ('W','W/m2')
  if value['unit'] not in units:raise ValueError('人数/功率单位与当前通道不符。')
  lo,hi=value['minimum'],value['maximum']
  if not finite(lo) or not finite(hi) or not 0<=lo<=hi:raise ValueError('上下限须为有限非负数，且下限不能超过上限。')
- for day in DAYS:daily(value[day],fraction=True)
+ for day in days:daily(value[day],fraction=True)
  refs=value.get('references',{})
- if not isinstance(refs,dict) or set(refs)-set(DAYS):raise ValueError('日计划引用位置无效。')
+ if not isinstance(refs,dict) or set(refs)-set(days):raise ValueError('日计划引用位置无效。')
  for day,snapshot in refs.items():
   content=validate_profile(verify(snapshot,'daily')['content'])
   if content['values']!=value[day]:raise ValueError('日计划数值已变，请解除旧计划绑定或显式选择新版本。')
  if 'basis' in value and (not isinstance(value['basis'],str) or len(value['basis'])>300):raise ValueError('作息取值依据不正确。')
  actual=actual_pair(value,area)
- if any(not finite(v) for d in DAYS for v in actual[d]):raise ValueError('换算后的实际人数/功率超出有效数值范围。')
+ if any(not finite(v) for d in days for v in actual[d]):raise ValueError('换算后的实际人数/功率超出有效数值范围。')
  return value
 def actual_pair(value,area):
  if value.get('kind')!='scaled':return copy.deepcopy(value)
  scale=area if value['unit'].endswith('/m2') else 1
- return {day:[scale*(value['minimum']+f*(value['maximum']-value['minimum'])) for f in value[day]] for day in DAYS}
+ return {day:[scale*(value['minimum']+f*(value['maximum']-value['minimum'])) for f in value[day]] for day in (NATIVE_DAYS if 'sunday' in value else DAYS)}
 def expanded(value,area=1):
+ if 'sunday' in value:raise ValueError('三日计划须按原模型日历展开。')
  p=actual_pair(value,area);return [v for d in range(365) for v in p[DAYS[d%7>=5]]]
 def gain_defaults(model):
  result={}

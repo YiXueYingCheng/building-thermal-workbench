@@ -97,6 +97,8 @@ function copySiteLoadQuestion(view) {
     `模拟时段 ${siteLoadRange(view)}，实际求解步长 ${row.step_minutes} 分钟。`,
     singleMonthNote(view) || `当前图表按${frequency === 'daily' ? '日' : '月'}累计，共 ${points.length} 条读数。`
   ];
+  const order = LayerHistory.text(source);
+  if (order) lines.push(order);
   if (siteLoadOrigin(view).warning) lines.push(siteLoadOrigin(view).warning);
   if (view.loadFrequencies?.length) lines.push('显热需求已登记的保存频率：'+view.loadFrequencies.map(f=>rtFreq[f] || f).join('、')+'。');
   if (frequency === 'monthly') lines.push(view.daily?.length ? `可切换到逐日图查看 ${view.daily.length} 天的读数。` : '当前图表没有可切换的整栋建筑逐日读数。');
@@ -185,7 +187,7 @@ function showSiteLoadPlot(view, frequency) {
   const note = [siteLoadRange(view), `${name} · ${points.length} ${frequency==='daily'?'天':'个月度值'}`, view.row.status_label].join(' · ');
   const monthNote = singleMonthNote(view);
   const origin = siteLoadOrigin(view);
-  body.innerHTML = `<div class="site-load-tools"><strong>${esc(note)}</strong><div class="actions">${tabs}</div></div>
+  body.innerHTML = LayerHistory.render(view.row.evidence)+`<div class="site-load-tools"><strong>${esc(note)}</strong><div class="actions">${tabs}</div></div>
     <section data-site-reader aria-label="${name}读数">
       <p data-site-origin class="muted"><strong>${esc(siteLoadProvenance(view))}</strong></p>
       ${origin.warning ? `<p class="warning" role="alert">${esc(origin.warning)}</p>` : ''}

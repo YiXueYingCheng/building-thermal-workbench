@@ -90,7 +90,7 @@ def apply(relation,records,sources,mode,catalog,root,with_controls):
     if not saved and not with_controls:return {},{}
     controls={}
     waivers={}
-    issues=compatible(*records,mode,relation['metric'])
+    issues=compatible(*records,mode,relation['metric'],sources=sources)
     ids=set(sources[0]['cases'])|set(sources[1]['cases'])
     for site in ids:
         rows=[s['cases'].get(site) for s in sources]
@@ -142,7 +142,7 @@ def choose(root,catalog,body):
     elif body['action'] in ('select','waive'):
         if old and not (old.get('kind')=='waiver' and body['action']=='select'):
             raise ValueError('此地点已有选用记录，请刷新。')
-        if compatible(*records,mode,relation['metric']) or not catalog['sites'].get(site,{}).get('eligible',True):
+        if compatible(*records,mode,relation['metric'],sources=sources) or not catalog['sites'].get(site,{}).get('eligible',True):
             raise ValueError('双方方案或地点不符合配对条件。')
         rows=[s['cases'].get(site) for s in sources]
         pins=[pin(r) for r in rows]

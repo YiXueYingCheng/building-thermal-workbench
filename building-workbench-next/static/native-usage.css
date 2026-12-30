@@ -1,0 +1,29 @@
+/* Same 24-hour scale for the three native day types. */
+.native-usage { overflow-wrap:anywhere; }
+.native-usage-hour, .native-usage-hour label, .native-usage-day > div { display:flex;align-items:center;gap:10px; }
+.native-usage-hour, .native-usage-day > div { justify-content:space-between; flex-wrap:wrap; }
+.native-usage-hour { margin:12px 0; }
+.native-usage-hour label { color:#263e34;font-weight:600; }
+.native-usage-hour select { width:auto; font-weight:400; }
+.native-usage-hour span, .native-usage-day span, .native-usage-day small { font-size:.91em; color:#50665b; }
+.native-usage-days, .room-periods.native-usage-periods { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px; }
+.native-usage-day { padding:14px 16px 10px; border-radius:12px; background:#f5f8f6; border:1px solid #d5e1d8; min-width:0; font-variant-numeric:tabular-nums; }
+.native-usage-day > div { gap:4px 8px; padding-bottom:10px; }
+.native-usage-day b { font-size:1.15em; margin-right:10px; color:#234836; }
+.native-usage-day .native-modified { color:#8b5114; font-weight:600; }
+.native-usage-day svg { display:block; width:100%; margin:6px auto; }
+.native-usage-day svg text { font-size:11px; fill:#466054; }
+.native-usage-policy { border-left:3px solid #709381; background:#eff5f1; padding:8px 12px; line-height:1.6; }
+.native-usage .native-fill { display:grid; align-items:end; grid-template-columns:1.35fr 1fr 1fr 1.55fr auto; gap:10px; }
+.native-usage .native-fill label { display:grid; gap:5px; min-width:0; }
+.native-usage .native-fill :is(input,select) { width:100%; min-width:0; }
+.native-usage .native-profile { grid-template-columns:minmax(0,2fr) minmax(0,1fr) auto; }
+.native-usage .schedule-controls > details { margin:14px 0; }
+.native-usage .schedule-controls > h4 { margin-top:6px; }
+@media (max-width:900px) {
+ .native-usage .native-fill { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .native-usage-days, .room-periods.native-usage-periods { grid-template-columns:1fr; }
+ .native-usage-day svg { max-width:320px; }
+}
+@media (max-width:520px) { .native-usage .native-fill { grid-template-columns:1fr; } }
+

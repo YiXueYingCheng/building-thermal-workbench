@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from foundation import ROOT,config,read_json,write_json,sha,digest,now,owned
 
 JOBS={};LOCK=threading.Lock()
+OLD_ORDER_NOTICE='这份待加入的 DeST 模型缺少新版外墙和屋面层序核对，请重新检查原数据库并转换。已有建筑和结果会保留。'
 class ImportCancelled(ValueError):pass
 
 def check_cancel(p):
@@ -211,7 +212,10 @@ def options(catalog,root):
  from starter_library import usage_templates,describe_choice
  choices,donors=usage_templates()
  frozen=catalog.get('global_bundle',{}).get('building_source',{}).get('building')
- for bid,label in ([(frozen['id'],frozen['name'])] if frozen else [])+[(k,v['building']['name']) for k,v in catalog.get('ordinary_buildings',{}).items()]:
+ # Native EnergyPlus schedules and gains are not DeST daily-room templates.
+ buildings=[(k,v['building']['name']) for k,v in catalog.get('ordinary_buildings',{}).items() if not v.get('native_import')]
+ if frozen:buildings.insert(0,(frozen['id'],frozen['name']))
+ for bid,label in buildings:
   base,m,job=baseline(catalog,building_id=bid);gains=gain_defaults(m)
   sources=source_snapshot(root)['rooms'] if bid=='drawing26_global_frozen' else catalog['ordinary_buildings'][bid]['usage_sources']
   for room in base['rooms']:
@@ -258,6 +262,10 @@ def status(root,ident):
  for k in ('inspection','acceptance'):
   if (p/(k+'.json')).exists():
    item=read_json(p/(k+'.json'));v[k]={x:y for x,y in item.items() if x not in ('table_refs','source_refs')}
+ acceptance=v.get('acceptance',{})
+ if v['stage']=='review' and acceptance.get('building',{}).get('definition_status')=='checked_accdb_import':
+  from layer_audit import RULE
+  if acceptance.get('layer_order_rule')!=RULE:v['message']=OLD_ORDER_NOTICE
  return v
 
 def listing(root):
@@ -314,14 +322,28 @@ def publish(root,ident,expected):
   if state['stage'] not in ('review','published') or expected!=accept['sha256']:raise ValueError('导入核对内容已变，请刷新后确认。')
   payload=read_json(p/'source-record.json')
   if digest(payload)!=expected:raise ValueError('转换后的建筑记录校验失败。')
+  from manage import current
+  catalog=current(root);bid=payload['building']['id'];target=Path(root)/'data/imported-buildings'/(ident+'.json')
+  existing=catalog.get('ordinary_buildings',{}).get(bid)
+  if existing is not None:
+   if existing!=payload:raise ValueError('已登记建筑与本次转换不同。')
+  else:
+   if target.exists() or payload['record']['id'] in catalog['records'] or payload['site']['id'] in catalog['sites']:
+    raise ValueError('本次导入编号与已有登记冲突，未覆盖原建筑。请重新检查文件。')
+   # Previously staged conversions survive upgrades. Only register a new DeST
+   # source with a versioned check bound into the reviewed payload digest.
+   if payload['building'].get('definition_status')=='checked_accdb_import':
+    from layer_audit import RULE
+    evidence=payload.get('evidence',{})
+    if (bid!='accdb_'+ident.removeprefix('import_') or evidence.get('layer_order_rule')!=RULE
+        or accept.get('layer_order_rule')!=RULE or evidence.get('exterior_order',{}).get('rule')!=RULE
+        or evidence['exterior_order']!=accept.get('exterior_order')):
+     raise ValueError(OLD_ORDER_NOTICE)
   from model_adapter import VerifiedReader
   reader=VerifiedReader()
   for r in [*payload['models'].values(),payload['weather'],*payload['dependencies'],*payload['source_refs']]:reader.check(r)
-  from manage import current
-  catalog=current(root);bid=payload['building']['id'];target=Path(root)/'data/imported-buildings'/(ident+'.json')
-  if bid in catalog.get('ordinary_buildings',{}):
-   if catalog['ordinary_buildings'][bid]!=payload:raise ValueError('已登记建筑与本次转换不同。')
-  else:
+  if existing is None:
    value={bid:payload};save(target,dict(data=value,sha256=digest(value)),root)
-  save(p/'status.json',dict(id=ident,stage='published',updated=now(),message='已加入建筑列表；尚未提交计算',record_id=payload['record']['id']),root)
+  if state['stage']!='published':
+   save(p/'status.json',dict(id=ident,stage='published',updated=now(),message='已加入建筑列表；尚未提交计算',record_id=payload['record']['id']),root)
   return dict(id=ident,record_id=payload['record']['id'],new_simulations=0)

@@ -207,6 +207,12 @@ function queueResultLabel(batch){
  if(hasVerifiedBatchResult(batch))return '查看'+role+'结果';
  return role+' · '+batchResultLinkText(batch);
 }
+function queueDispatchBasis(batch){
+ const basis=batch.dispatch_basis,info=basis?.dispatch;
+ if(!info||!basis.review||!basis.plan_sha256)return '';
+ return `<div class="ar-finished"><b>原安排 ${esc(info.requested)} 份 · 复用 ${esc(info.reused)} 份 · 本批次只派发 ${esc(info.pending)} 份</b>
+  <button type="button" data-historical-budget="${esc(basis.review)}" data-checksum="${esc(basis.plan_sha256)}">查看原预算与复用结果</button></div>`;
+}
 function queueBatchCard(b,grouped=false,showResult=true){
  const c=b.counts,retryable=b.jobs.filter(queueJobRetryable);
  const retryCount=retryable.some(job=>!job.step_followup)?retryable.length:0;
@@ -214,7 +220,7 @@ function queueBatchCard(b,grouped=false,showResult=true){
  const unfinished=c.pending+c.running;
  const stale=c.running&&!S.execution.worker?.online;
  const role=queueRoleLabel(b),prefix=role?esc(role)+' · ':'';
- return `<article class="control" id="batch-${esc(b.id)}"><div class="row"><div>${grouped?`<h4>${prefix}${esc(resultSitePreview([...new Set(b.jobs.map(job=>job.city))]))} · ${esc(outputResolutionLabel(b.output_contract))}</h4>`:`<h3>${prefix}${esc(b.record_name)} · ${esc(outputResolutionLabel(b.output_contract))}</h3>`}<p class="muted">版本 ${esc(b.revision)} · ${b.case_count} 个算例 · ${esc(readableTime(b.created))}</p></div><span class="tag">${stale?'运行状态待核对':!unfinished?(c.review?'计算结束 · 警告待复核':c.failed||c.interrupted?queueFailureLabel(b,retryCount):c.cancelled?'批次结束 · 含取消':'已完成'):b.mode==='pause'?(c.running?'等待当前完成后暂停':'已暂停'):b.mode==='cancel'?'已取消排队项':c.running?'计算中':S.execution?.dispatch_enabled===false?'排队中 · 预览模式':'排队中'}</span></div><details ${queueDetailAttributes(b.id,'storage')}><summary>${c.reused===b.case_count?'原件与引用':'结果保存位置'}</summary>${c.reused===b.case_count?'<p class="muted">原件保留在来源批次。展开算例查看来源和可用范围。</p>':`<p class="muted">结果位置：${esc(b.storage?.label||'工作区结果目录')}<small class="output-path">${esc(b.storage?.path||'')}</small></p>`}</details><p>${esc(batchCountSummary(c))}</p><p class="worker-batch-note">${b.mode==='pause'&&unfinished?'此批次已暂停。启动后台不会自动继续；请选择继续排队项或重试中断项。':''}</p><div class="actions">${c.pending||c.running?`<button data-batch="${b.id}" data-control="${b.mode==='pause'?'resume':'pause'}">${b.mode==='pause'?'继续此批次的排队项':'完成当前后暂停'}</button><button data-batch="${b.id}" data-control="cancel_pending">取消排队项</button>`:''}${retryCount?`<button data-batch="${b.id}" data-control="retry">重试 ${retryCount} 个失败或中断算例并继续此批次${includesFollowup?'（含已有后续结果的原版本）':''}</button>`:''}${showResult?`<button data-batch-results="${esc(b.id)}" title="查看负荷、警告和复核结论">${esc(queueResultLabel(b))}</button>`:''}<button data-ra-batch="${esc(b.id)}" title="检查文件是否齐全，以及可继续进行哪些分析">检查结果文件</button></div><details ${queueDetailAttributes(b.id,'cases')}><summary>查看 ${b.case_count} 个算例</summary><table class="table"><thead><tr><th>地点</th><th>模式 / 时段</th><th>状态</th></tr></thead><tbody>${b.jobs.map(j=>j.registration_issue?`<tr><td>算例登记待核</td><td>—</td><td class="warning">${esc(j.registration_issue)}  请检查原批次清单。</td></tr>`:`<tr><td>${esc(j.city)}</td><td>${esc(modes[j.mode])}<small>${j.period.slice(0,2).join('-')} 至 ${j.period.slice(2).join('-')} · ${j.step_minutes} min</small></td><td>${stale&&j.status==='running'?'调度失联，运行状态待核对':queueJobStatus(j)}${queueJobActions(b,j)}${j.attempt&&['running','passed','review','failed'].includes(j.status)?` <button data-warmup-batch="${esc(b.id)}" data-warmup-index="${j.idx}" data-warmup-attempt="${esc(j.attempt)}" data-warmup-failed="${j.status==='failed'}" data-warmup-city="${esc(j.city)}">查看预热趋势</button>`:''}${j.error?'<small class="warning">'+esc(j.calendar_adoption?'原预热核验未通过':j.error)+'</small>':''}</td></tr>`).join('')}</tbody></table></details></article>`;
+ return `<article class="control" id="batch-${esc(b.id)}"><div class="row"><div>${grouped?`<h4>${prefix}${esc(resultSitePreview([...new Set(b.jobs.map(job=>job.city))]))} · ${esc(outputResolutionLabel(b.output_contract))}</h4>`:`<h3>${prefix}${esc(b.record_name)} · ${esc(outputResolutionLabel(b.output_contract))}</h3>`}<p class="muted">版本 ${esc(b.revision)} · ${b.case_count} 个算例 · ${esc(readableTime(b.created))}</p></div><span class="tag">${stale?'运行状态待核对':!unfinished?(c.review?'计算结束 · 警告待复核':c.failed||c.interrupted?queueFailureLabel(b,retryCount):c.cancelled?'批次结束 · 含取消':'已完成'):b.mode==='pause'?(c.running?'等待当前完成后暂停':'已暂停'):b.mode==='cancel'?'已取消排队项':c.running?'计算中':S.execution?.dispatch_enabled===false?'排队中 · 预览模式':'排队中'}</span></div>${queueDispatchBasis(b)}<details ${queueDetailAttributes(b.id,'storage')}><summary>${c.reused===b.case_count?'原件与引用':'结果保存位置'}</summary>${c.reused===b.case_count?'<p class="muted">原件保留在来源批次。展开算例查看来源和可用范围。</p>':`<p class="muted">结果位置：${esc(b.storage?.label||'工作区结果目录')}<small class="output-path">${esc(b.storage?.path||'')}</small></p>`}</details><p>${esc(batchCountSummary(c))}</p><p class="worker-batch-note">${b.mode==='pause'&&unfinished?'此批次已暂停。启动后台不会自动继续；请选择继续排队项或重试中断项。':''}</p><div class="actions">${c.pending||c.running?`<button data-batch="${b.id}" data-control="${b.mode==='pause'?'resume':'pause'}">${b.mode==='pause'?'继续此批次的排队项':'完成当前后暂停'}</button><button data-batch="${b.id}" data-control="cancel_pending">取消排队项</button>`:''}${retryCount?`<button data-batch="${b.id}" data-control="retry">重试 ${retryCount} 个失败或中断算例并继续此批次${includesFollowup?'（含已有后续结果的原版本）':''}</button>`:''}${showResult?`<button data-batch-results="${esc(b.id)}" title="查看负荷、警告和复核结论">${esc(queueResultLabel(b))}</button>`:''}<button data-ra-batch="${esc(b.id)}" title="检查文件是否齐全，以及可继续进行哪些分析">检查结果文件</button></div><details ${queueDetailAttributes(b.id,'cases')}><summary>查看 ${b.case_count} 个算例</summary><table class="table"><thead><tr><th>地点</th><th>模式 / 时段</th><th>状态</th></tr></thead><tbody>${b.jobs.map(j=>j.registration_issue?`<tr><td>算例登记待核</td><td>—</td><td class="warning">${esc(j.registration_issue)}  请检查原批次清单。</td></tr>`:`<tr><td>${esc(j.city)}</td><td>${esc(modes[j.mode])}<small>${j.period.slice(0,2).join('-')} 至 ${j.period.slice(2).join('-')} · ${j.step_minutes} min</small></td><td>${stale&&j.status==='running'?'调度失联，运行状态待核对':queueJobStatus(j)}${queueJobActions(b,j)}${j.attempt&&['running','passed','review','failed'].includes(j.status)?` <button data-warmup-batch="${esc(b.id)}" data-warmup-index="${j.idx}" data-warmup-attempt="${esc(j.attempt)}" data-warmup-failed="${j.status==='failed'}" data-warmup-city="${esc(j.city)}">查看预热趋势</button>`:''}${j.error?'<small class="warning">'+esc(j.calendar_adoption?'原预热核验未通过':j.error)+'</small>':''}</td></tr>`).join('')}</tbody></table></details></article>`;
 }
 function submissionReceiptView(receipt){
  if(!receipt)return '';
@@ -231,25 +237,34 @@ function recordSubmissionReceipt(plan,result){
  const dispatch=result.pending===0&&result.referenced?'已登记 '+result.referenced+' 项原结果，无需启动计算。':disabled?'核对时计算派发已关闭。启用派发后，队列才会启动待算项。':
   warning?'计算后台启动失败，请在计算队列查看启动诊断。':
   startup?.ready?'提交时计算后台已就绪。':'';
- const title=reused?'这份预算已登记':result.pending===0&&result.referenced?'复用已登记':result.referenced?'已复用 '+result.referenced+' 项，另有 '+result.pending+' 项排队':'已新建计算批次';
+ const title=result.dispatch?
+  `${reused?'原批次已登记':'已提交'} · 复用 ${result.dispatch.reused} 份，${result.dispatch.pending} 份列入计算`:
+  reused?'这份预算已登记':result.pending===0&&result.referenced?'复用已登记':result.referenced?'已复用 '+result.referenced+' 项，另有 '+result.pending+' 项排队':'已新建计算批次';
  const query=new URLSearchParams({panel:'budget',review:plan.id,record:plan.record_id,revision:plan.revision,sha:plan.plan_sha256}).toString();
  S.submissionReceipt={title,dispatch,warning,reused,query,id:result.id,name:plan.record_name,revision:plan.revision};
  budgetReads.clear();S.changedSubmitBudget=null;
  invalidateWorkflowAfterSubmission(plan.record_id,plan.revision,result.id);S.executionReview=null;
  notice(title+'。'+dispatch,warning?'warning':'status');
 }
+function executionBudgetHeading(p,d){
+ if(d?.direct_result)return '已有完整结果 · 无需提交';
+ if(p.existing_batch||d?.dispatch&&(d.existing_batch||Object.keys(d.existing_counts||{}).length))return '已提交的计算清单';
+ if(d?.dispatch?.pending===0)return '已有完整结果 · 无需提交';
+ return S.boot?.simulation_allowed===false?'核对计算预算 · 未启动计算':'计算预算与提交确认';
+}
 function executionReview(){
  const p=S.executionReview;if(!p)return S.foldedBudget?foldedBudgetView(S.foldedBudget):submissionReceiptView(S.submissionReceipt);
- const heading=p.existing_batch?'已提交的计算清单':'计算预算与提交确认';
+ const heading=executionBudgetHeading(p,S.calculationBudget?.id===p.id?S.calculationBudget:null);
  const steps=[...new Set(p.cases.map(c=>c.step_minutes))];
  const periods=[...new Set(p.cases.map(c=>resultPeriodTitle(c.period)))];
- const scope=[`v${p.revision}`,`${p.case_count} 个算例`,periods.length===1?periods[0]:`${periods.length} 个时段`,steps.join(' / ')+' min',p.probe_derivation?.tier==='variables'?'全变量逐步 · 保留原汇总':outputResolutionLabel(p.output_contract)];
+ const scope=[`v${p.revision}`,p.reuse_review?`本次共 ${p.reuse_review.requested} 份`:`${p.case_count} 个算例`,periods.length===1?periods[0]:`${periods.length} 个时段`,steps.join(' / ')+' min',p.probe_derivation?.tier==='variables'?'全变量逐步 · 保留原汇总':outputResolutionLabel(p.output_contract)];
  return `<section class="section budget-page" id="execution-review">
  <header class="budget-reading-bar"><h2>${heading}</h2><div class="actions">${designQueueBack()}<button type="button" data-action="discard-execution-review">收起清单</button></div></header>
  <div class="budget-page-head"><div><h3>${esc(p.record_name)}</h3><p>${esc(scope.join(' · '))}</p></div></div>
  ${p.probe_derivation?probeBudgetOrigin(p.probe_derivation):''}
  ${calculationBudgetView(p)}
  <details class="budget-fold" ${queueDetailAttributes(p.id,'inputs')}><summary>冻结的算例与输出设置</summary>
+ ${p.reuse_review?.reused&&p.reuse_review.requested===p.reuse_review.reused+p.cases.length?`<p class="muted">准备时已单独引用 ${p.reuse_review.reused} 份温控原结果。下表保留其余 ${p.cases.length} 份输入的原始顺序，实际需算范围见上方预算。</p>`:''}
  ${caseListView('review')}${outputResolutionSummary(p)}
  <p class="muted">${p.output_contract==='daily_sensible_reference_v1'?'保存逐日显热冷热需求 CSV、月度与全年汇总、运行日志和核验依据。待复核结果须先完成复核。':'保存所选频率的明细、月度与整个时段汇总、运行日志和核验依据。自然室温单独汇总。'}</p></details></section>`;
 }
@@ -261,7 +276,7 @@ function executionResults(){
 function executionView(){
  queueRead.held=false;
  const e=S.execution;if(!e)return '<p>正在读取队列…</p>';const p=S.resourceDraft||e.resources;
- return `<section class="section queue-monitor"><div class="row"><h1>计算队列与设备投入</h1><div class="actions">${S.executionReview?'':designQueueBack()}<button data-action="toggle-queue-refresh">${queueRead.paused?'恢复自动刷新':'暂停自动刷新'}</button><button data-action="refresh-execution">刷新</button></div></div><div class="muted" id="queue-read-status" role="status">${queueReadSummary()}</div><div id="execution-status">${executionStatus()}</div><details class="queue-settings" ${queueDetailAttributes('workspace','resources')}><summary>设备投入与结果保存位置</summary><div class="grid2"><label class="field">设备投入<select id="resource-profile">${options([['light','轻量 · 最多 1 路，保留 3 GiB'],['balanced','平衡 · 最多 4 路，保留 2 GiB'],['high','集中计算 · 最多 8 路，保留 2 GiB'],['custom','自定义']],p.profile)}</select></label><label class="field">并行上限<input id="resource-parallel" type="number" min="1" max="8" step="1" value="${p.max_parallel}"></label><label class="field">保留内存 / GiB<input id="resource-memory" type="number" min="1" max="64" value="${p.reserve_gib}" step="0.5"></label><label class="field">保留磁盘 / GiB<input id="resource-disk" type="number" min="2" max="1000" value="${p.disk_reserve_gib}" step="1"></label></div>${resourceCpuSettings(p)}<p id="resource-edit-status" class="muted">${esc(resourceEditStatus())}</p><div class="row"><p class="muted">手动修改数值会自动切换到自定义，点击“应用设备投入”后生效。设置对本工作区所有批次共同生效。提高上限后，有资源余量才新增进程；降低上限会等当前算例完成。${S.execution.shared_dispatch?.enabled?'同组计算共用上限，未登记的引擎仍会阻止新增派发。':'其他平台的计算运行时，本工作区暂停派发。'}</p><button data-action="save-resources" class="primary">应用设备投入</button></div>${sharedLimitSettings(S.execution)}${outputStorageSummary()}</details></section>${executionReview()}${executionResults()}<section class="section queue-list-section"><div class="row"><h2>批次与进度</h2></div><div id="execution-batches">${executionBatches()}</div></section>`;
+ return `<section class="section queue-monitor"><div class="row"><h1>计算队列与设备投入</h1><div class="actions">${S.executionReview?'':designQueueBack()}<button data-action="toggle-queue-refresh">${queueRead.paused?'恢复自动刷新':'暂停自动刷新'}</button><button data-action="refresh-execution">刷新</button></div></div><div class="muted" id="queue-read-status" role="status">${queueReadSummary()}</div><div id="execution-status">${executionStatus()}</div>${externalProjectSlot('queue')}<details class="queue-settings" ${queueDetailAttributes('workspace','resources')}><summary>设备投入与结果保存位置</summary><div class="grid2"><label class="field">设备投入<select id="resource-profile">${options([['light','轻量 · 最多 1 路，保留 3 GiB'],['balanced','平衡 · 最多 4 路，保留 2 GiB'],['high','集中计算 · 最多 8 路，保留 2 GiB'],['custom','自定义']],p.profile)}</select></label><label class="field">并行上限<input id="resource-parallel" type="number" min="1" max="8" step="1" value="${p.max_parallel}"></label><label class="field">保留内存 / GiB<input id="resource-memory" type="number" min="1" max="64" value="${p.reserve_gib}" step="0.5"></label><label class="field">保留磁盘 / GiB<input id="resource-disk" type="number" min="2" max="1000" value="${p.disk_reserve_gib}" step="1"></label></div>${resourceCpuSettings(p)}<p id="resource-edit-status" class="muted">${esc(resourceEditStatus())}</p><div class="row"><p class="muted">手动修改数值会自动切换到自定义，点击“应用设备投入”后生效。设置对本工作区所有批次共同生效。提高上限后，有资源余量才新增进程；降低上限会等当前算例完成。${S.execution.shared_dispatch?.enabled?'同组计算共用上限，未登记的引擎仍会阻止新增派发。':'其他平台的计算运行时，本工作区暂停派发。'}</p><button data-action="save-resources" class="primary">应用设备投入</button></div>${sharedLimitSettings(S.execution)}${outputStorageSummary()}</details></section>${executionReview()}${executionResults()}<section class="section queue-list-section"><div class="row"><h2>批次与进度</h2></div><div id="execution-batches">${executionBatches()}</div></section>`;
 }
 function confirmExclusiveStart(batch,job){
  const dialog=document.createElement('dialog');
@@ -303,6 +318,7 @@ async function executionAction(button){
  case 'prepare-execution':if(!S.generated||S.dirty)throw new Error('请先保存方案并生成对应版本的模型输入。');await openPreparedInput(S.generated.id);return true;
  case 'submit-execution':{
   const p=S.executionReview,budget=S.calculationBudget;
+  if(budgetSubmitBlocked(p,budget))return true;
   if(!p||p.existing_batch||!budget?.storage?.destination||budget.id!==p.id||budget.plan_sha256!==p.plan_sha256)
    throw Error('请先核对待提交清单与结果保存位置。');
   const label=button.textContent;
@@ -311,18 +327,27 @@ async function executionAction(button){
    await refreshCalculationBudget();
    if(S.executionReview!==p)return true;
    const latest=S.calculationBudget;
-   if(!latest)return true;
+   if(!latest||S.boot?.simulation_allowed===false)return true;
    let result;
-   if(Object.keys(latest.existing_counts||{}).length){
+   if(latest.existing_batch?.id||Object.keys(latest.existing_counts||{}).length){
     await loadExecution();
-    const batch=S.execution.batches.find(b=>b.review===p.id);
+    if(S.executionReview!==p)return true;
+    const batch=S.execution.batches.find(b=>(b.review===p.id||b.dispatch_basis?.review===p.id)&&
+      (!latest.existing_batch?.id||b.id===latest.existing_batch.id));
     if(!batch)throw Error('清单已有提交记录，请刷新队列。');
-    result={id:batch.id,reused_submission:true};
+    result={id:batch.id,reused_submission:true,dispatch:latest.dispatch};
+   }else if(budgetSubmitBlocked(p,latest)){
+    return true;
    }else if(budgetDecisionKey(latest)!==budgetDecisionKey(budget)){
     S.changedSubmitBudget=latest;return true;
    }else{
     result=await api('/api/execution/submit',{review_id:p.id,plan_sha256:p.plan_sha256,destination:latest.storage.destination,
-     reuse_sources:latest.cases.map(row=>row.reuse_source||null)});
+     reuse_sources:latest.cases.map(row=>row.reuse_source||null),coverage_decision:latest.coverage_decision});
+   }
+   if(result.direct_reference){
+    if(S.executionReview===p)await refreshCalculationBudget();
+    notice('已有结果足够，无需新建批次。请在预算中直接查看原结果。');
+    return true;
    }
    recordSubmissionReceipt(p,result);
    // A queue refresh can fail after registration has already succeeded.

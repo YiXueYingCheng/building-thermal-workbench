@@ -20,8 +20,10 @@ function materialControlSummary(record, draft=false){
   const resistance=targets(feedback.filter(c=>c.application_id===orientation.application_id));
   for(const surface of orientation.target_ids||[])if(resistance.has(surface))overlap.add(surface);
  }
+ const building=record?.factors?.building||{},edits=Object.keys(building.envelope_overrides||{}).length;
+ const structure=edits?'已单独修改 '+edits+' 个构件的构造或参数':building.library_constructions&&Object.keys(building.library_constructions).length?'已采用构造库设置':'沿用原建筑构造';
  const title=overlap.size?'耦合工况 · '+overlap.size+' 个构件同时进行表面光学切换和热阻调节':
-  flip.length&&feedback.length?'两项控制分别作用于不同构件':flip.length?'仅表面光学切换':feedback.length?'仅热阻调节':controls.length?'固定热阻与固定光学参数组':'沿用原建筑构造';
+  flip.length&&feedback.length?'两项控制分别作用于不同构件':flip.length?'仅表面光学切换':feedback.length?'仅热阻调节':controls.length?'固定热阻与固定光学参数组':structure;
  const label=(text,rows)=>`<span class="mode-flag${rows.length?' mode-enabled':''}">${text} · ${rows.length?'已启用（'+targets(rows).size+' 个构件）':'未启用'}</span>`;
  return `<section class="material-mode-summary" aria-label="材料工况设置"><strong>${draft?'当前草稿':'方案 v'+esc(record.revision)} · ${title}</strong><div>${label('表面光学切换',flip)}${label('热阻调节',feedback)}</div></section>`;
 }
@@ -58,10 +60,16 @@ function workflowDetail(d){
  return `<div id="flow-detail" class="flow-detail"><div class="row"><h3>${esc(n.title)} · ${esc(n.label)}</h3><button data-flow-node="${esc(n.id)}" aria-label="收起阶段详情">收起</button></div><p>${esc(n.note)}</p>${['prepare','reference','calendar','orientation'].includes(n.id)?'':`<p class="muted">依据：当前已保存 v${d.revision} 的记录。</p>`}${content}</div>`;
 }
 function thermalWorkflowSummary(record){
- const op=record.factors.condition.operation,t=op.thermal_control;
+ const op=record.factors.condition.operation,source=ThermalFlow.original(record),control=op.thermal_control;
+ const t=control||source;
  if(!op.mode||op.mode==='inherited')return '';
- const name=op.mode==='natural'?'自然室温':t?'双设定点 '+t.heating+'–'+t.cooling+' ℃':'启停温控';
- const notes=[op.mode==='both'?'另算自然室温':'',t?.humidity?'主动除湿目标 '+t.humidity+'%':'',t?.zones.length?'指定 '+t.zones.length+' 间，其余沿用原启停':'',t?.availability==='always'?'全天可用':''].filter(Boolean);
+ const natural=op.mode==='natural';
+ const name=natural?'自然室温':(!control&&source?'沿用原模型 · ':'')+ThermalFlow.modeName(t);
+ const h=t?.humidity===undefined&&t?.mode==='legacy'?source?.humidity:t?.humidity;
+ const notes=natural?[]:[op.mode==='both'?'另算自然室温':'',
+  h===undefined?'':ThermalFlow.humidityText(h,source),
+  t?.zones?.length?'指定 '+t.zones.length+' 间，其余沿用'+(source?'原模型':'原启停'):'',
+  t?.availability==='always'?'全天可用':''].filter(Boolean);
  return '<div class="th-summary"><div><strong>'+esc(name)+'</strong> '+esc(notes.join(' · '))+'</div>'+workflowButton('planning','选择温控与保存数据')+'</div>';
 }
 function planWorkflowView(){
@@ -69,7 +77,7 @@ function planWorkflowView(){
  const content=d?`${S.dirty?`<p class="warning flow-draft">有未保存编辑：准备与光学切换分支按当前编辑检查；输入、清单、批次和比较仍属于已保存 v${d.revision}。${d.same_recipe?'计算输入配方未变，仍需保存后准备计算。':'当前编辑尚无对应计算结果。'}</p>`:''}${workflowSteps(d.nodes)}<div class="flow-tools"><span class="muted">点选阶段查看依据与下一步操作。</span><button data-flow-open="branch" aria-expanded="${!!workflowBranchVisible()}"${S.record.factors.condition.controls.some(c=>c.mode==='calendar')?' disabled':''}>${S.record.factors.condition.controls.some(c=>c.mode==='calendar')?'光学切换分支（当前已启用）':workflowBranchVisible()?'收起光学切换分支':currentCalendarInspection()?.pending?'查看后台核对进度':currentCalendarInspection()?.job?.state==='ready'?'查看已有核对结果':'查看表面光学切换研究分支'}</button></div>${d.branches?`<div class="flow-branch"><h3>表面光学切换研究分支${d.branches.optional?' · 可选':''}</h3><p class="muted">${d.branches.optional?'当前为固定工况；下列准备不影响固定工况主线。':'按当前表面光学切换控制检查参考与日历。'}</p><p class="muted">${esc(calendarInspectionMessage())}</p>${workflowButton('branch-refresh','重新核对',currentCalendarInspection()?.pending?'disabled':'')}${workflowSteps(d.branches.nodes,true)}${d.branches.issues.length?`<p class="warning">${esc(d.branches.issues.join('；'))}</p>`:''}</div>`:workflowBranchVisible()?workflowBranchStatus(d):''}${workflowDetail(d)}${d.issues.length?`<details class="warning"><summary>部分记录需核对，流程可能不完整</summary>${d.issues.map(x=>`<p>${esc(x)}</p>`).join('')}</details>`:''}<p class="muted flow-stamp">读取于 ${esc(d.checked_at.replace('T',' '))} · ${d.scope_sites} 个范围地点 · 查看流程不启动计算</p>`:`<p class="${S.workflowError?'warning':'muted'}" role="status">${esc(S.workflowError||'正在读取当前方案状态…')}</p>`;
  return `<section id="plan-workflow" class="section plan-workflow" aria-label="方案流程总览"><div class="row"><div><h2>方案流程总览</h2><p class="muted">${esc(S.record.name)} · 已保存 v${S.record.revision}</p></div><button data-flow-open="refresh"${S.workflowPending?' disabled':''}>${S.workflowPending?'正在核对…':'刷新流程'}</button></div>${materialControlSummary(S.record,S.dirty)}${thermalWorkflowSummary(S.record)}${!d&&adoptedCalendarSnapshots().length?workflowButton('calendar','查看已采用日历'):''}${content}</section>`;
 }
-function updateWorkflowDOM(){const el=document.getElementById('plan-workflow');if(el)el.outerHTML=planWorkflowView();}
+function updateWorkflowDOM(){const el=document.getElementById('plan-workflow');if(el)el.outerHTML=planWorkflowView();globalThis.ArrangementReuse?.syncHistory?.();}
 function alignWorkflowIdentity(){
  const identity=JSON.stringify([S.saved.id,S.saved.revision]);
  if(identity!==workflowIdentity){workflowIdentity=identity;++workflowEpoch;clearTimeout(workflowTimer);workflowTimer=null;workflowScheduledKey=null;S.workflowNode=null;S.workflowBatch=null;S.workflowBranch=false;S.workflow=null;S.workflowPending=false;}

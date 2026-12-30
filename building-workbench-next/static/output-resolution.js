@@ -67,7 +67,8 @@ const recordTiers=[
  ['full','全量记录','算后探索更多变量']
 ];
 function recordScope(m){
- const period=S.record.factors.scope.period, step=S.record.numerics.step_minutes;
+ const period=S.record.factors.scope.period;
+ const step=typeof ThermalFlow!=='undefined'?ThermalFlow.stepMinutes(m):S.record.numerics.step_minutes;
  const d=(mo,day)=>Date.UTC(2025,mo-1,day),days=(d(period[2],period[3])-d(period[0],period[1]))/86400000+1;
  const steps=days*1440/step;
  const contract=m.outputContract||m.prepared?.output_contract||'monthly_period_v1';
@@ -325,7 +326,7 @@ function outputResolutionMarkup(m,editor=''){
   const clue=id==='full'?check.title:locked?'最多 31 天，请缩短时段。':desc;
   return `<label class="rec-card${locked?' rec-locked':''}"><input type="radio" name="record-tier" data-record-tier="${id}" value="${id}"${active===id?' checked':''}${noChange||locked?' disabled':''}><span>${title}</span><small>${esc(clue)}</small></label>`;
  }).join('');
- const mode=isFull?data?.mode:S.record.factors.condition.operation.mode;
+ const mode=isFull?data?.mode:typeof ThermalFlow!=='undefined'?ThermalFlow.runMode(m):S.record.factors.condition.operation.mode;
  const loads=['controlled','both'].includes(mode);
  const frequency=contract==='timeseries_daily_v1'?'逐日':contract==='timeseries_hourly_v1'?'逐时':contract==='monthly_period_v1'?'逐月':'每 '+step+' 分钟';
  const n=contract==='timeseries_daily_v1'?days:contract==='timeseries_hourly_v1'?days*24:contract==='monthly_period_v1'?period[2]-period[0]+1:steps;

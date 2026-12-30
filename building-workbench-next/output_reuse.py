@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import sqlite3
 
-from execution_inputs import observer_checksum, OUTPUT_CONTRACT
+from execution_inputs import observer_checksum, OUTPUT_CONTRACT, reviewed_executor
 from foundation import digest, owned
 from history_locations import engine_location
 from model_adapter import VerifiedReader
@@ -110,7 +110,8 @@ def _registered(root, ref, reader):
 
 
 def _codes(plan):
-    codes = plan['code_hashes']
+    codes = plan.get('code_hashes')
+    require(isinstance(codes, dict) and codes, '缺少执行程序登记。')
     simple = {Path(k).name: v for k, v in codes.items()}
     require(len(simple) == len(codes) and all(_hash(h) for h in simple.values()), '执行程序登记不唯一。')
     return simple
@@ -156,11 +157,11 @@ def _compatible_codes(a, b, original=None, *, root=None):
                 or derivation.get('model_sha256') != parent[0]['model_sha256']):
             return False
     if before == after:
-        return True
+        return reviewed_executor(before)
     if not original or source_ref != original:
         return False
     from foundation import ROOT, read_json
-    from execution_inputs import code_hashes, verified_output_updates
+    from execution_inputs import code_hashes, verified_output_updates, output_versions
     contract = read_json(ROOT.parent/'EXECUTOR_COMPATIBILITY.json')
     running = {Path(k).name: v for k, v in code_hashes().items()}
     updates = verified_output_updates(contract, running)
@@ -179,10 +180,9 @@ def _compatible_codes(a, b, original=None, *, root=None):
                 return False
         elif tier not in ('selected', 'envelope') or full or not cases[0].get('probe_requirements'):
             return False
-        thermal = updates['thermal_recording_update']['to']
-        reviewed = updates['thermal_compatibility_update']['to']
+        thermal = output_versions(updates, 'thermal_recording_update')
         for plan, codes in ((a, before), (b, after)):
-            if (codes not in (thermal, reviewed, running)
+            if (codes not in thermal
                     and (plan.get('thermal_plan') or any(c.get('thermal_recording') for c in plan['cases']))):
                 return False
 

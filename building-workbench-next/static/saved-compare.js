@@ -45,6 +45,8 @@ SavedStudy.register('compare',t=>{
    if(pr)list.push(['补测前原批次',pr.batch+' / #'+pr.index+' · '+pr.sha]);
    list.push(['温控',side.control_label],['气象与时段',side.city+' · '+t.showPeriod(side.period)+' · '+side.step_minutes+' 分钟'],
      ['气象指纹',side.weather_sha256],['结果摘要',side.ref.sha],['结果库指纹',side.sql_sha256],['模型指纹',side.model_sha256]);
+   const order=LayerHistory.text(side);
+   if(order)list.push(['构造层序',order]);
    if(side.systems?.length)list.push(['设备对象',side.systems.join('、')]);
    list.push(['原结果核对',side.acceptance_note],['取数依据',src?.source_label||src?.reason||'未核实']);
    if(src?.formula)list.push(['组合项',src.formula]);
@@ -267,7 +269,7 @@ SavedStudy.register('compare',t=>{
  }
  function paint(st,el){
    if(st.opts?.legacyArchive){
-     el.innerHTML='<div class="sx-msg sx-alert" role="alert"><b>此链接来自隔离体验</b><p>这份对照只在原体验工作台提供。当前工作台没有附带这份归档，未改用其他结果。</p>'+btn('cmp-clear','自行选择两批')+'</div>';
+     el.innerHTML='<div class="sx-msg sx-alert" role="alert"><b>这份对照归档不可用</b><p>当前工作区未附带这份归档，未改用其他结果。</p>'+btn('cmp-clear','自行选择两批')+'</div>';
      return;
    }
    const {pair:d}=st.data;
@@ -275,8 +277,9 @@ SavedStudy.register('compare',t=>{
      el.innerHTML='<div class="sx-msg"><h3>选择另一份算例</h3>从「对照」中任选一份已有结果，将核对双方的共同日期、原始频率和温控条件。<br>同一份执行结果只能核对读数，不能当作两次独立试验。</div>';
      return;
    }
+   if(d.kind==='room_conditions')return SavedComfort.paint(t,st,el,calendarOptions(d));
    const weather=d.left.weather_sha256&&d.right.weather_sha256&&d.left.weather_sha256!==d.right.weather_sha256;
-   el.innerHTML=`<div class="sx-conditions">${sideDescription(d,'left')}${sideDescription(d,'right')}</div>
+   el.innerHTML=LayerHistory.pair(d.left,d.right)+`<div class="sx-conditions">${sideDescription(d,'left')}${sideDescription(d,'right')}</div>
      ${weather?'<p class="sx-alert">两侧气象文件不同。图中差值包含气象影响，不能单独归因于方案变化。</p>':''}
      <div class="sx-pair-layout">${d.calendar.days?'<div data-pair-location></div>':''}
      <div class="sx-pair-result">${edit(st)}<div class="sx-reply"></div></div></div>`;
@@ -298,6 +301,7 @@ SavedStudy.register('compare',t=>{
      if(st.opts.other||st.opts.otherIndex!==undefined&&String(st.opts.otherIndex)!==''||st.opts.otherSha)throw Error('指定的对照批次或结果摘要未找到。请自行选择，未换用其他结果。');
      return {source:{batch:left.batch,index:left.index,summary_sha256:left.sha}};
    }
+   if(SavedComfort.isIndoor(st,c))return SavedComfort.load(t,st,c,force);
    const right=c.other.ref;
    const query={left,right,...activeQuery(c)};
    const pair=await t.memo('contrast',query,force);
@@ -310,7 +314,9 @@ SavedStudy.register('compare',t=>{
    const c=st.c;
    const left=which==='cmp-left'?next:st.sel;
    const right=which==='cmp-right'?next:c.other;
-   const args={...pinRef(right),metric:c.metric,locate:st.roomMap?.open?'1':'',delta:c.delta};
+   const room=left?.mode==='natural'||right?.mode==='natural';
+   const args={...pinRef(right),metric:room?(SavedComfort.key(c.metric)?c.metric:'t'):(c.indoor?'zt':c.metric),
+     locate:st.roomMap?.open?'1':'',delta:c.delta};
    // New objects use their own shared calendar. Do not carry an old room into a different building.
    t.activate('compare',left,args,'',true);
  }
@@ -343,6 +349,7 @@ SavedStudy.register('compare',t=>{
  return {name:'自选两批对照',tab:'03　两批对照',title:'对照两份已有结果',wait:'正在核对两侧来源、气象与共同时间',params:parse,standalone:st=>!!st.opts?.legacyArchive,
    head,load,paint,
    change(st,a,b){
+     if(a?.startsWith('indoor-'))return SavedComfort.change(t,st,a,b.value);
      if(!a?.startsWith('cmp-'))return;
      const value=b.value;
      if(a==='cmp-left'||a==='cmp-right'){if(value!=='')reselect(st,a,t.rows[+value]);return;}

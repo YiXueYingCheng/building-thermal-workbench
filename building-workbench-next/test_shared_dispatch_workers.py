@@ -12,21 +12,23 @@ from unittest.mock import patch
 
 import execution_worker as worker
 from execution_queue import Queue
-from execution_inputs import code_hashes
-from foundation import sha
+from execution_inputs import load_review
+from test_site_recalculation import frozen_review
 import shared_dispatch as shared
 from worker_runtime import process_info
 
 
 def exercise(root,barrier,fault):
     root=Path(root)
-    plan=json.loads((root/'probe-plan.json').read_text())
+    review=json.loads((root/'probe-plan.json').read_text())
+    plan=load_review(root,*review)
+    assert Path(plan['engine']).read_bytes()==b'engine fixture'
     def event(action,**kw):
         with (root/'events.jsonl').open('a') as f:
             f.write(json.dumps(dict(site=root.name,action=action,at=time.monotonic_ns(),**kw))+'\n')
     def load(*args,**kwargs):
         if fault=='input':raise ValueError('injected frozen-input failure')
-        return plan
+        return load_review(*args,**kwargs)
     original_claim=Queue.claim
     def claimed(q,*args,**kwargs):
         row=original_claim(q,*args,**kwargs)
@@ -34,7 +36,7 @@ def exercise(root,barrier,fault):
         return row
     original_launch=subprocess.Popen
     def launch(command,**kwargs):
-        if command[0]!='shared-worker-test-child':return original_launch(command,**kwargs)
+        if command[0]!=plan['engine']:return original_launch(command,**kwargs)
         child=original_launch([sys.executable,'-c','import time;time.sleep(1.2)'],**kwargs)
         event('start',pid=child.pid)
         return child
@@ -66,13 +68,10 @@ def run_workers(parent,faults):
     for i,fault in enumerate(faults):
         root=parent/f'workspace-{i+1}';root.mkdir()
         (root/'config.json').write_text(json.dumps(dict(shared_dispatch_directory=str(folder))))
-        q=Queue(root);review=q.folder/'reviews/probe';review.mkdir(parents=True)
-        model=review/'0.epJSON';model.write_text('{}')
-        case=dict(index=0,identity='test-'+str(i),mode='controlled',city='fixture',site_id='site',step_minutes=1,
-                  period=[1,1,1,1],weather='unused',model_file=model.name,model_sha256=sha(model))
-        plan=dict(id='probe',revision=1,record_name='fixture',engine='shared-worker-test-child',code_hashes=code_hashes(),case_count=1,cases=[case])
-        (root/'probe-plan.json').write_text(json.dumps(plan))
-        with patch('execution_queue.load_review',return_value=plan):q.submit('probe','fixture')
+        q=Queue(root)
+        review=frozen_review(root,step=1)
+        (root/'probe-plan.json').write_text(json.dumps(review))
+        q.submit(*review)
         workers.append((root,multiprocessing.Process(target=exercise,args=(root,barrier,fault))))
     try:
         for root,proc in workers:proc.start()

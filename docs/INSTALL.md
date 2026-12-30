@@ -1,6 +1,6 @@
 # 安装与首次使用
 
-> 当前版本为 v0.73.21 公开预览版。已有 v0.72.2、v0.73.11 至 v0.73.20 或 v0.73.14-rc.1 至 rc.9 用户请看 [升级与备份恢复](UPGRADE_TO_0_73_21.md)，使用新包中的 Upgrade Workbench.cmd；不要直接覆盖旧工作区。
+> 当前版本为 v0.73.22 公开预览版。已有 v0.72.2、v0.73.11 至 v0.73.21 或 v0.73.14-rc.1 至 rc.9 用户请看 [升级与备份恢复](UPGRADE_TO_0_73_22.md)，使用新包中的 Upgrade Workbench.cmd；不要直接覆盖旧工作区。
 
 > 普通建筑导入可使用 [Drawing26 门洞修补版](../examples/drawing26-repaired/README.md)。
 
@@ -31,7 +31,7 @@
 3. 选择模型数据库，而不是只有计算结果的数据库。两者可能使用相同后缀；先“检查所选文件”，核对识别出的房间数、楼层和面积。
 4. 如果模型由他人创建，向提供者索取项目模型数据库。无需先用 Access 打开或另存。
 
-其他格式后续按来源接入各自的读取和核查流程；当前通用入口名称不意味着已支持 IDF、epJSON、IFC、gbXML 或 CAD 图纸。各格式接入后仍需明确模型、构造与作息的保留、缺失及映射情况。
+IDF 和 epJSON 请从[外部研究库](EXTERNAL_MODELS.md)打开，核对原模型、构造与作息的保留情况，再决定是否导入方案。这里的 DeST 入口只读取模型数据库。工作台暂不直接读取 IFC、gbXML 或 CAD 图纸。
 
 需要 64 位 PowerShell 可读取的 Microsoft Access ODBC 驱动，参考 [Microsoft 365 Access Runtime 官方安装说明](https://support.microsoft.com/en-gb/access/download-and-install-microsoft-365-access-runtime)。先核对已有 Office 的位数和安装方式。应用读取源文件副本；会检查房间、作息、得热、温控、遮阳和地面条件，检查通过后才加入列表。
 

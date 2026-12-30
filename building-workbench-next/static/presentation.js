@@ -66,7 +66,7 @@ function libraryButton(r){
  const selected=S.saved?.id===r.id,current=selected?S.saved:null,scope=current?.factors.scope;
  const version=r.status==='draft'?'版本 '+(current?.revision??r.revision):'只读来源';
  const sites=scope?.site_ids.length??r.site_count,period=scope?.period??r.period,step=current?.numerics.step_minutes??r.step_minutes;
- return `<button type="button" data-record="${esc(r.id)}" aria-pressed="${selected}">${esc(current?.name??r.name)}<small>${selected?'正在查看 · ':''}${esc(version)}${regionalOrigin(r)?' · 平台派生':''}${r.batch_count?' · 已有计算批次':''}</small><small>${sites} 地点 · ${esc(periodLabel(period))} · ${esc(step)} min</small></button>`;
+ return `<button type="button" data-record="${esc(r.id)}" aria-pressed="${selected}">${esc(current?.name??r.name)}<small>${selected?'正在查看 · ':''}${esc(version)}${LayerReview.badge(current||r)}${regionalOrigin(r)?' · 平台派生':''}${r.batch_count?' · 已有计算批次':''}</small><small>${sites} 地点 · ${esc(periodLabel(period))} · ${esc(step)} min</small></button>`;
 }
 function libraryList(){
  const rows=filteredRecords();
@@ -78,7 +78,7 @@ function libraryList(){
   return `<details class="library-group" data-library-group="${key}"${(S.search?(S.librarySearchGroups[key]??true):S.libraryGroups[key])?' open':''}><summary>${libraryTitles[key]} <span class="tag">${S.search?filtered.length:all.length}</span></summary>${key==='sources'?'<p class="muted">可另存为本工作区方案；原来源保持只读。</p>':''}${filtered.map(libraryButton).join('')||'<p class="muted">暂无记录。</p>'}</details>`;
  }).join('')||'<p class="empty">没有匹配项；需要时可勾选“包含已归档来源”。</p>';
 }
-function librarySidebar(){return `<aside class="sidebar plan-library"><h2>方案库</h2>${buildingSourcePicker()}<label class="field">查找方案<input id="search" value="${esc(S.search)}" placeholder="方案、建筑、地点或月份"></label><label class="check"><input id="archived" type="checkbox"${S.archived?' checked':''}>包含已归档来源</label><div class="record-list">${libraryList()}</div></aside>`;}
+function librarySidebar(){return `<aside class="sidebar plan-library"><h2>方案库</h2>${buildingSourcePicker()}${externalProjectSlot('editor')}<label class="field">查找方案<input id="search" value="${esc(S.search)}" placeholder="方案、建筑、地点或月份"></label><label class="check"><input id="archived" type="checkbox"${S.archived?' checked':''}>包含已归档来源</label><div class="record-list">${libraryList()}</div></aside>`;}
 function comparisonCatalogControl(){return `<label class="field comparison-catalog">选择方案的范围<select id="comparison-catalog">${options([['workspace','本工作区方案'],['sources','原平台来源'],['archived','已归档来源'],['all','全部记录']],S.compareCatalog)}</select><small>改变此范围只筛选候选项，已选方案和保存版本保持。</small></label>`;}
 function comparisonPlanOptions(side){
  const selected=S[side],rows=S.boot.records.filter(r=>S.compareCatalog==='all'||recordGroup(r)===S.compareCatalog),outside=!rows.some(x=>x.id===selected)&&(S.boot.records.find(r=>r.id===selected)||[S.comparison?.left,S.comparison?.right].find(r=>r?.id===selected));

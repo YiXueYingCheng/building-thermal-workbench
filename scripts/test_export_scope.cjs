@@ -6,8 +6,9 @@ const source=name=>fs.readFileSync(path.join(__dirname,'../building-workbench-ne
 function fixture(){
  const context=vm.createContext({document:{addEventListener(){}},S:{},esc:String,rtFreq:{Daily:'逐日',Hourly:'逐时'},
    rtMD:(m,d)=>[m,d].join('-'),monthPeriodText:()=> '7月',URL,URLSearchParams,location:{origin:'http://localhost'}});
+ context.window=context;
  const run=code=>vm.runInContext(code,context);
- for(const name of ['recent-views','group-candidates','result-series','site-load-chart','batch-results'])run(source(name));
+ for(const name of ['layer-history','recent-views','group-candidates','result-series','site-load-chart','batch-results'])run(source(name));
  const lib=run(source('result-explorer').replace('return open;','return {build,restorePin,exportScope,source,question,csv,align};')+'\nopenExplorer');
  return {context,lib};
 }
@@ -123,7 +124,9 @@ test('explorer preview, source, question and CSV agree on owner, range, units an
  const id=42,sha='f'.repeat(64);
  const variable={KeyValue:'A',Name:'Zone Ideal Loads Zone Sensible Cooling Energy',Units:'J',Type:'Sum',
    ReportDataDictionaryIndex:id,ReportingFrequency:'Zone Timestep',source_sql_ids:[42,56]};
- const x=lib.build({batch:'child',index:0,summary_sha256:sha,sql_sha256:sha,period:[7,1,7,1],step_minutes:30,
+ const model='a'.repeat(64);
+ const x=lib.build({batch:'child',index:0,summary_sha256:sha,sql_sha256:sha,model_sha256:model,
+  layer_history:{model_sha256:model,status:'legacy'},period:[7,1,7,1],step_minutes:30,
   dictionary:[variable],city:'X',registered_status:'review',acceptance_note:'待复核'});
  x.ref={original_failure:{batch_id:'parent',index:3}};
  const p={ids:[56],start:'7-1',end:'7-1',bin:'day',point:0};
@@ -150,4 +153,9 @@ test('explorer preview, source, question and CSV agree on owner, range, units an
  assert.equal(values.display_value,48);assert.equal(values.equivalent_sql_ids,'42 | 56');
  assert.equal(values.status,'review');
  assert.match(lib.question(x),/batch=child&index=0/);
+ assert.match(lib.question(x),/旧层序结果.*不能代表修正后的表现/);
+ // A matching summary is insufficient if the recorded model does not match.
+ x.inv.layer_history={model_sha256:sha,status:'corrected'};
+ assert.match(lib.question(x),/层序待核/);
+ assert.doesNotMatch(lib.question(x),/层序已核对|旧层序结果/);
 });

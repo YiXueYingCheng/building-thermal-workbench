@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import batch_results
 import execution_inputs as ex
+import g59e_reuse
 from foundation import digest, read_json
 from output_reuse import _compatible_codes
 from preparation_recovery import _registered_preparation
@@ -22,7 +23,8 @@ CALIBRATION = '4'*64
 
 
 def local(codes, root=ex.ROOT):
-    return {str(root / name): checksum for name, checksum in codes.items()}
+    paths = {Path(name).name:name for name in ex.CODE_FILES}
+    return {str(root / paths.get(name,name)): checksum for name, checksum in codes.items()}
 
 
 def observation(before, after, *, full=False):
@@ -118,7 +120,8 @@ class Compatibility(unittest.TestCase):
                 self.assertFalse(ex.verified_output_updates(c, self.running))
 
     def test_same_path_budget_vs_history_read(self):
-        for previous in (self.v20, self.recording):
+        for previous in (self.v20, self.recording, self.releases['0.73.21'],
+                         self.contract['weather_binding_update']['to']):
             with self.subTest(files=len(previous)):
                 same, moved = local(previous), local(previous, self.root)
                 self.assertEqual(ex.execution_revision(same, self.root)['kind'], 'audited_scheduling_update')
@@ -128,6 +131,100 @@ class Compatibility(unittest.TestCase):
                 for bad in (dict(moved, **{next(iter(moved)): '0'*64}), {**moved, **same}):
                     with self.assertRaises(ValueError):
                         ex.execution_revision(bad, self.root, historical=True)
+
+    def test_previous_public_and_nested_executors(self):
+        for version, previous in self.releases.items():
+            with self.subTest(version=version):
+                frozen = local(previous)
+                self.assertTrue(ex.execution_revision(frozen, self.root, historical=True))
+                self.assertTrue(ex.reviewed_executor(previous))
+                if version in {'0.73.16','0.73.17','0.73.18','0.73.19','0.73.20','0.73.21'}:
+                    result = ex.execution_revision(frozen, self.root)
+                    self.assertEqual(result['kind'],'audited_scheduling_update')
+                    if version == '0.73.21':
+                        self.assertEqual(result['id'],'native-input-v1')
+                else:
+                    with self.assertRaises(ValueError):
+                        ex.execution_revision(frozen, self.root)
+        self.assertEqual(local(self.running),ex.code_hashes())
+        nested = local(self.contract['weather_binding_update']['to'])
+        self.assertEqual(next(ex.prior_local_executors(self.root,ex.code_hashes())),nested)
+        nested[str(ex.ROOT/'reuse_applicability.py')] = nested.pop(str(ex.ROOT/'external_models/reuse_applicability.py'))
+        self.assertTrue(ex.execution_revision(nested,self.root,historical=True))
+        with self.assertRaises(ValueError):
+            ex.execution_revision(nested,self.root)
+
+    def test_every_intermediate_signature_is_required(self):
+        keys = [key for key,_ in ex.OUTPUT_UPDATES]
+        for i in range(keys.index('native_input_update'),len(keys)):
+            key = keys[i]
+            with self.subTest(update=key):
+                c = deepcopy(self.contract)
+                c[key]['id'] = 'unreviewed'
+                self.assertFalse(ex.verified_output_updates(c,self.running))
+                c = deepcopy(self.contract)
+                c[key]['from']['execution_inputs.py'] = '9'*64
+                c[keys[i-1]]['to']['execution_inputs.py'] = '9'*64
+                self.assertFalse(ex.verified_output_updates(c,self.running))
+        self.assertFalse(ex.verified_output_updates(dict(self.contract,to_version='0.73.21'),self.running))
+        c = deepcopy(self.contract)
+        del c['historical_baselines']['0.73.21']
+        self.assertFalse(ex.verified_output_updates(c,self.running))
+
+    def test_cross_output_reuse_needs_verified_direction_and_execution_record(self):
+        old = dict(code_hashes=local(self.releases['0.73.21']))
+        current = dict(code_hashes=ex.code_hashes())
+        native = dict(native_output_scope='local')
+        runtime = g59e_reuse._same_runtime
+        revision = ex.execution_revision(old['code_hashes'],self.root)
+        self.assertTrue(runtime(current,{},old,{}))
+        self.assertTrue(g59e_reuse._execution_ok(old,{},revision))
+        self.assertFalse(g59e_reuse._execution_ok(old,{},dict(revision,id='wrong')))
+        self.assertFalse(g59e_reuse._execution_ok(old,{},dict(revision,kind='audited_historical_result_read')))
+        self.assertFalse(runtime(old,{},current,{}))
+        self.assertFalse(runtime(current,native,old,native))
+        modern = dict(code_hashes=local(self.contract['native_weather_update']['to']))
+        self.assertTrue(runtime(current,native,modern,native))
+        self.assertFalse(runtime(current,native,modern,{}))
+        self.assertTrue(runtime(current,{},current,{}))
+        self.assertTrue(runtime(old,{},old,{}))
+        bogus = dict(self.running)
+        bogus['execution_inputs.py'] = '0'*64
+        self.assertFalse(_compatible_codes(*observation(bogus,bogus),SOURCE))
+        unknown = dict(code_hashes=local(bogus))
+        self.assertFalse(runtime(unknown,{},unknown,{}))
+        self.assertFalse(runtime(current,{},unknown,{}))
+        for malformed in ({},dict(code_hashes={}),dict(code_hashes=None)):
+            with self.assertRaises(ValueError):
+                runtime(malformed,{},malformed,{})
+            with self.assertRaises(ValueError):
+                _compatible_codes(malformed,malformed,SOURCE)
+
+    def test_released_thermal_coverage_stays_source_bound(self):
+        a,b = observation(self.releases['0.73.21'],self.running)
+        a['cases'][0]['thermal_recording'] = dict(enabled=True)
+        b['thermal_plan'] = dict(enabled=True)
+        self.assertTrue(_compatible_codes(a,b,SOURCE))
+        self.assertFalse(_compatible_codes(a,b,dict(SOURCE,index=1)))
+        b['probe_derivation']['model_sha256'] = '0'*64
+        self.assertFalse(_compatible_codes(a,b,SOURCE))
+
+    def test_frozen_record_versions_keep_their_original_type(self):
+        same = g59e_reuse._same_record_version
+        for revision in (1,2,'source_example_v1','002','2'):
+            plan = dict(record_id='fixture',revision=revision)
+            record = dict(id='fixture',revision=revision)
+            self.assertTrue(same(plan,record))
+            self.assertTrue(same(plan,record,dict(plan)))
+            self.assertFalse(same(plan,dict(record,id='other')))
+            self.assertFalse(same(plan,record,dict(plan,record_id='other')))
+            for bad in (False,True,None,1.0,2.0,'','  ',0,-1,[],{},'002',2,'2'):
+                if type(revision) is type(bad) and revision == bad:
+                    continue
+                self.assertFalse(same(plan,dict(record,revision=bad)))
+                self.assertFalse(same(plan,record,dict(plan,revision=bad)))
+        for invalid in (None,'','  ',True,False,1.0,0,-1,{},[]):
+            self.assertFalse(same(dict(record_id='a',revision=invalid),dict(id='a',revision=invalid)))
 
     def test_read_only_record_cannot_be_promoted_or_chained(self):
         old = local({'old.py': 'a'*64})
@@ -248,6 +345,8 @@ class Compatibility(unittest.TestCase):
             self.assertEqual(_existing_intent(self.root, identity, False), old)
             nearer = register(db, self.recording)
             self.assertEqual(_existing_intent(self.root, identity, False), nearer)
+            nearer = register(db,self.contract['weather_binding_update']['to'])
+            self.assertEqual(_existing_intent(self.root,identity,False),nearer)
             for change in (dict(source=dict(SOURCE, index=1)), dict(requirements=['air']), dict(token='new')):
                 other = {**identity, **change}
                 self.assertEqual(_existing_intent(self.root, other, False), digest(other))

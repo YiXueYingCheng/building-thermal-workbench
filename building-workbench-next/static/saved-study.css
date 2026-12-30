@@ -342,3 +342,32 @@
 @media(min-width:940px) and (min-height:680px){
  #saved-study .sx-pair-spatial [data-pair-location]{position:sticky;top:0}
 }
+
+/* Measured room state, with the paired floor plan inline on wide screens. */
+#saved-study .sx-room-head{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 16px;background:#eff6f1;border-radius:10px;padding:11px 14px;color:#224e3d;font-size:.91rem}
+#saved-study .sx-room-head strong{font-size:1rem}
+#saved-study .sx-room-head span:last-child{margin-left:auto;color:var(--sx-muted)}
+#saved-study .sx-room-compare .sx-room-controls{grid-template-columns:1.14fr 1.44fr 1.08fr .93fr .93fr;gap:8px;padding-top:0}
+#saved-study .sx-room-compare .sx-room-controls select{padding-inline:6px}
+#saved-study .sx-room-compare [data-room-pair-map]{margin-bottom:9px}
+#saved-study .sx-room-compare .sx-pair-result>.sx-footnote{margin-top:9px}
+#saved-study .sx-room-compare .sx-pair-spatial .rl-plane svg.tm-plan{max-height:clamp(200px,32dvh,308px)}
+#saved-study .sx-room-compare .sx-dual .sx-cell{grid-template-columns:minmax(0,1fr) auto}
+#saved-study .sx-room-compare .sx-dual .sx-gap:after{content:var(--sx-compare-direction,"")}
+@media(min-width:940px){
+ #saved-study .sx-room-compare .sx-pair-spatial{grid-template-columns:minmax(235px,31.5%) minmax(0,1fr);gap:15px}
+}
+@media(max-width:1060px){
+ #saved-study .sx-room-compare .sx-room-controls{grid-template-columns:repeat(6,minmax(0,1fr))}
+ #saved-study .sx-room-compare .sx-room-controls label{grid-column:span 2}
+ #saved-study .sx-room-compare .sx-room-controls label:nth-child(n+4){grid-column:span 3}
+}
+@media(max-width:600px){
+ #saved-study .sx-room-compare .sx-room-head{font-size:.81rem;gap:2px 11px;padding:8px 10px}
+ #saved-study .sx-room-compare .sx-room-head span:last-child{margin-left:0}
+ #saved-study .sx-room-compare .sx-room-controls{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+ #saved-study .sx-room-compare .sx-room-controls label:nth-child(n){grid-column:auto}
+ #saved-study .sx-room-compare .sx-room-controls label:first-child{grid-column:1/-1}
+ #saved-study .sx-room-compare .sx-read strong{font-size:1rem}
+ #saved-study .sx-room-compare .sx-room-controls select{font-size:.86rem}
+}

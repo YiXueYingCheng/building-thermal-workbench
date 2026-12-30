@@ -23,13 +23,15 @@ def original_match(record,catalog):
         return original
     return None
 
-def preview(record,catalog):
+def preview(record,catalog,*,include_natural=None):
     from model_adapter import capability
     record=normalize(record)
     errors=validate(record,catalog['sites'])
     if errors:return dict(valid=False,errors=errors,execution_enabled=False,cases=[],case_count=None)
     f=record['factors'];mode=f['condition']['operation']['mode']
-    modes=['natural','controlled'] if mode=='both' else [mode]
+    # Preview and frozen rows share the same order, even for saved dual runs.
+    from g58_arrangement import run_modes
+    modes=run_modes(record,include_natural)
     unresolved=mode=='inherited'
     notes=[]
     if unresolved:notes.append('运行模式仍由旧输入快照决定；暂不推算实际计算数量。')
@@ -90,7 +92,8 @@ def preview(record,catalog):
                         input_checks_passed=all(r['status']=='verified' for r in [job['model'],job['weather'],job['result'],*job['dependencies']]))
             candidates.append(row)
     if held:notes.append('以下地点保留未接受状态：'+'、'.join(held))
-    if not original:notes.append('研究输入已改变，源方案历史结果不能作为本方案的新结果。')
+    if len(modes)==2:notes.append('先按地点准备温控和自然室温两份输入。准备预算时核对已有温控结果。')
+    elif not original:notes.append('研究输入已改变，源方案历史结果不能作为本方案的新结果。')
     if source_adapter=='legacy_plan_v011':notes.append('旧方案配置已映射；已完成代表性新旧路径实跑核对，当前方案仍按其输入独立运行和核验。')
     return dict(valid=True,errors=[],requirements=list(dict.fromkeys(requirements)),notes=list(dict.fromkeys(notes)),
         execution_enabled=False,execution_status='本预览不启动计算；生成输入后可准备清单并提交统一队列',generation=capability(record,catalog),cases=candidates,

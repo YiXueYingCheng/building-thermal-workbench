@@ -18,7 +18,7 @@ def summary(data):
     notes=[]
     for review in reviews(data):
         d=review['user_decision']
-        notes.append(('用户强制采用' if d.get('acceptance_mode')=='bulk_force' else '用户审阅后采用')+'；审阅人：'+d['reviewer']+'；理由：'+d['reason']+'；用途：'+d['scope']+'；未自动证明警告无害')
+        notes.append(('用户强制采用' if d.get('acceptance_mode')=='bulk_force' else '附说明采用')+'。审阅人 '+d['reviewer']+'。采用理由 '+d['reason'].rstrip('。')+'。用途 '+d['scope'].rstrip('。')+'。请保留原警告，完整性检查不能证明警告无害。')
     return ' | '.join(notes)
 
 def annotate(rows,data):
@@ -28,5 +28,5 @@ def annotate(rows,data):
 def export_notes(folder,data,root):
     entries=reviews(data)
     if entries:
-        write_json(folder/'user-review-notes.json',dict(label='用户审阅后采用',automatic_warning_clearance=False,reviews=entries),root)
+        write_json(folder/'user-review-notes.json',dict(label='附说明采用',automatic_warning_clearance=False,reviews=entries),root)
         (folder/'用户审阅说明.txt').write_text(summary(data)+'\n原警告、结果身份和采用依据见 JSON。表中统一说明涵盖本次导出采用的全部结果，逐项对应关系见数据快照。',encoding='utf-8-sig')

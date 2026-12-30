@@ -212,12 +212,45 @@ def room_usage_contrast(a,b):
     return len(bases)==1
 
 
-def compatible(a, b, mode, metric):
+def _recorded_natural(record, source):
+    """Allow an added run only from a verified execution of this exact revision."""
+    if not source:
+        return False
+    if source.get('kind') == 'execution':
+        # execution() has validated the plan, jobs and result documents. Mixed
+        # success is allowed: pair_reason still checks each site independently.
+        if source.get('record_sha256') != digest(record) or not source.get('plan_sha256'):
+            return False
+        found = False
+        for row in (source.get('cases') or {}).values():
+            if row.get('mode') != 'natural':
+                return False
+            if row.get('status') not in ('passed','reused'):
+                continue
+            evidence = row.get('evidence') or {}
+            if (evidence.get('kind') != 'execution' or not evidence.get('result_sha256')
+                    or not row.get('identity') or row['identity'] != evidence.get('identity')):
+                return False
+            found = True
+        return found
+    # The same-wall reader pins a single SQL result and verifies the job's
+    # identity against the frozen case instead of loading the complete batch.
+    raw, case = source.get('raw') or {}, source.get('case') or {}
+    return (source.get('version') == digest(record) and bool(source.get('ref',{}).get('sha256'))
+            and raw.get('status') in ('passed','reused')
+            and raw.get('mode') == case.get('mode') == 'natural'
+            and bool(case.get('identity')) and raw.get('identity') == case['identity'])
+
+
+def compatible(a, b, mode, metric, *, sources=None):
     issues = []
     if a['factors']['building']!=b['factors']['building'] and not room_usage_contrast(a,b):
         issues.append('建筑定义不同')
-    for r in (a,b):
-        if r['factors']['condition']['operation']['mode'] not in (mode,'both'):
+    for i,r in enumerate((a,b)):
+        saved = r['factors']['condition']['operation']['mode']
+        if saved not in (mode,'both') and not (
+                saved == 'controlled' and mode == 'natural' and metric == 'temperature'
+                and sources and len(sources) == 2 and _recorded_natural(r,sources[i])):
             issues.append('所选运行模式不属于双方共同模式')
     ao = dict(a['factors']['condition']['operation'],mode=mode)
     bo = dict(b['factors']['condition']['operation'],mode=mode)
@@ -378,7 +411,7 @@ def paired_station_geography(meta, left, right, catalog, weather_paths):
 
 def assemble(rel, a, b, left, right, catalog, mode, *, waivers=None, weather_paths=None):
     waivers=waivers or {}
-    metric = rel['metric']; issues = compatible(a,b,mode,metric)
+    metric = rel['metric']; issues = compatible(a,b,mode,metric,sources=(left,right))
     area = a['factors']['building'].get('conditioned_area_m2')
     ids = set(a['factors']['scope']['site_ids']) | set(b['factors']['scope']['site_ids'])
     if left['id'] == right['id'] == 'historical':
@@ -539,5 +572,16 @@ def build(ident,left_source,right_source,mode,catalog,root=ROOT,*,with_controls=
     rel,records,sources=read_sources(ident,left_source,right_source,mode,catalog,root,weather_paths=weather_paths)
     controls,waivers=apply(rel,records,sources,mode,catalog,root,with_controls)
     result=assemble(rel,*records,*sources,catalog,mode,waivers=waivers,weather_paths=weather_paths)
-    if with_controls:result['step_controls']=controls
+    if with_controls:
+        result['step_controls']=controls
+        # Only enrich the interactive response, after hashing the original dataset.
+        from layer_history import Directory
+        directory = Directory(root)
+        for site in result['sites']:
+            for side,source in zip(('left','right'),sources):
+                key = side+'_evidence'
+                evidence = site.get(key)
+                if evidence:
+                    row = source['cases'].get(site['site_id'])
+                    site[key] = dict(evidence,layer_history=directory.evidence(row,evidence))
     return result

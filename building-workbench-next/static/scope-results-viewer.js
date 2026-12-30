@@ -41,6 +41,9 @@ function resultViewContent(v){const comparison=v.kind==='comparison',data=compar
   const note=scopePurposeNote(v.origin);
   for(const key of Object.keys(groups))groups[key]=note+(groups[key]||'<p>当前结果没有此类明细。未提供的数据不补零。</p>');
  }
+ const history=comparison?LayerHistory.site(data.sites.find(row=>row.site_id===S.comparisonSelected)):
+  LayerHistory.batch(data.results.find(row=>row.index===S.batchSelected));
+ if(history)for(const key of Object.keys(groups))groups[key]=history+(groups[key]||'<p>当前结果没有此类明细。未提供的数据不补零。</p>');
  return {title,groups};
 }
 function renderResultViewer(){const v=S.resultViewer;if(!v)return;const content=resultViewContent(v);if(!content){closeResultViewer();return;}const d=resultViewDialog();d.innerHTML=`<header class="viewer-head"><div><p class="muted">${v.kind==='comparison'?'双方已读取的配对结果':'当前批次已读取的结果'}</p><h2 id="result-view-title" tabindex="-1">${esc(content.title)}</h2></div><button data-result-detail="close">← 返回结果列表</button></header><nav class="focused-tabs" aria-label="结果明细">${[['summary','结论'],['detail','月度与房间分解'],['evidence','来源与核查']].map(([k,label])=>`<button data-result-tab="${k}" aria-pressed="${v.tab===k}">${label}</button>`).join('')}</nav><div class="focused-body">${content.groups[v.tab]||'<p>当前结果没有此类明细。未提供的数据不补零。</p>'}</div><footer class="viewer-foot"><p class="muted">保留原列表筛选；完整批次与对照数据仍从结果主页面导出。</p><button data-result-detail="close">返回结果列表</button></footer>`;if(v.origin){d.querySelectorAll('[data-result-detail="close"]').forEach(b=>b.textContent='返回四格对照');d.querySelector('.viewer-foot p').textContent='原核验批次 '+S.executionResults.id+' · 第 '+(v.key+1)+' 个算例';}if(!d.open)d.showModal();d.querySelector('#result-view-title').focus({preventScroll:true});d.querySelector('.focused-body').scrollTop=v.scroll[v.tab]||0;}

@@ -191,6 +191,12 @@ def stop(target):
     stopped(target)
     return dict(stopped=True,target=str(target))
 
+def executor_path(name):
+    """Schema 2 identifies files by unique basename. Preserve their real package paths."""
+    if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z0-9_]+\.py',name):
+        fail('执行程序清单含无效文件名。')
+    return 'external_models/'+name if name=='reuse_applicability.py' else name
+
 def compatibility_plan(source,target,oldversion,incoming):
     # This is an explicit, hash-bound metadata update; no plan/result is rewritten.
     contract_path=child(source,'EXECUTOR_COMPATIBILITY.json')
@@ -208,14 +214,14 @@ def compatibility_plan(source,target,oldversion,incoming):
             candidates.extend(contract[key]['from'] for key in ('schedule_sharing_update','scheduling_update'))
         def matches(hashes):
             for name,checksum in hashes.items():
-                path=child(target,'building-workbench-next/'+name)
+                path=child(target,'building-workbench-next/'+executor_path(name))
                 if not path.is_file() or sha(path)!=checksum:
                     return False
             return True
         if not any(matches(hashes) for hashes in candidates):
             fail('计算程序与已核对的 '+oldversion+' 升级基线不一致。')
         for name,checksum in after.items():
-            if incoming.get('building-workbench-next/'+name)!=checksum:
+            if incoming.get('building-workbench-next/'+executor_path(name))!=checksum:
                 fail('新程序与结果读取兼容清单不一致：'+name)
         path=child(target,COMPATIBILITY)
         metadata=read(path) if path.exists() else {'upgrades':[]}
@@ -227,8 +233,8 @@ def compatibility_plan(source,target,oldversion,incoming):
             if prior==contract['to_version'] and hashes==after:continue
             entry=dict(id='public-'+prior+'-to-'+contract['to_version']+'-results',
                 kind='audited_historical_result_read',historical_only=True,
-                from_code_hashes={str(app/n):h for n,h in hashes.items()},
-                to_code_hashes={str(app/n):h for n,h in after.items()})
+                from_code_hashes={str(app/executor_path(n)):h for n,h in hashes.items()},
+                to_code_hashes={str(app/executor_path(n)):h for n,h in after.items()})
             if entry not in metadata['upgrades']:metadata['upgrades'].append(entry)
         return dict(path=COMPATIBILITY,before=sha(path) if path.exists() else None,value=metadata)
     if oldversion.removeprefix('v')!='0.73.11':return None

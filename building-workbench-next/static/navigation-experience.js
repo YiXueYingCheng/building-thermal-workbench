@@ -61,23 +61,36 @@ async function openPanelDestination(params){
  if(S.view!=='execution')return;
  render();
  if(kind==='budget'){
-  const review=params.get('review'),id=params.get('record'),revision=JSON.parse(params.get('revision'));
-  const submitted=S.execution.batches.find(b=>b.review===review);
-  if(submitted){S.foldedBudget=null;render();requestAnimationFrame(()=>revealPanelBatch(submitted));notice('这份预算已提交，已定位原批次。');return;}
+  const review=params.get('review'),id=params.get('record'),rawRevision=params.get('revision');
   const checksum=params.get('sha'),daily=params.get('daily');
+  if(['panel','review','record','revision','sha'].some(k=>params.getAll(k).length!==1)||!id||
+     !/^review_[0-9a-f]{32}$/.test(review)||!/^[0-9a-f]{64}$/.test(checksum)||
+     params.has('daily')&&(params.getAll('daily').length!==1||!/^[0-9a-f]{64}$/.test(daily)))
+   throw Error('预算链接缺少有效的清单、方案版本或校验值，请从原方案重新打开。');
+  let revision;
+  try{revision=/^source_[0-9a-f]{16}$/.test(rawRevision)?rawRevision:JSON.parse(rawRevision);}
+  catch{throw Error('预算链接中的方案版本无效。');}
+  if(!(Number.isSafeInteger(revision)&&revision>0||typeof revision==='string'&&/^source_[0-9a-f]{16}$/.test(revision)))
+   throw Error('预算链接中的方案版本无效。');
   notice('正在读取所选清单，核对保存版本和已有关联批次…');
   const workflow=await api('/api/plan-workflow',{id,revision,defer_branch:true});
   if(S.view!=='execution')return;
-  const history=workflow.preparation_history.find(r=>r.id===review);
-  if(history){
-   const ids=new Set(history.lifecycle.batches.map(b=>b.id));
-   const found=S.execution.batches.filter(b=>ids.has(b.id));
-   if(!found.length)throw Error('已有关联批次，请刷新计算队列重新查看。');
-   S.foldedBudget=null;render();requestAnimationFrame(()=>found.forEach(b=>revealPanelBatch(b)));
-   notice('同一保存版本的这组算例已有 '+found.length+' 个关联批次，已在队列中展开。');return;
+  const records=[...workflow.preparations,...workflow.preparation_history].filter(r=>r.id===review);
+  if(workflow.id!==id||workflow.revision!==revision||records.length!==1||records[0].plan_sha256!==checksum)
+   throw Error('预算与原方案版本或清单校验值不一致，请从原方案重新打开。');
+  const entry=records[0],submitted=S.execution.batches.find(b=>b.review===review||b.dispatch_basis?.review===review);
+  if(submitted?.dispatch_basis?.review===review&&submitted.dispatch_basis.plan_sha256!==checksum)
+   throw Error('派发批次的原预算校验值已变化，请从原方案重新打开。');
+  if(!entry.valid||submitted||workflow.preparation_history.includes(entry)){
+   // A relocated or already used review may be read via the historical
+   // verifier only. It must never become a restored, submittable plan.
+   const ids=new Set((entry.lifecycle?.batches||[]).map(b=>b.id));
+   if(submitted)ids.add(submitted.id);
+   const linked=S.execution.batches.filter(b=>ids.has(b.id));
+   if(linked.length)requestAnimationFrame(()=>linked.forEach(b=>revealPanelBatch(b)));
+   notice();
+   return showHistoricalBudgetPage({id:review,record_id:id,revision,plan_sha256:checksum,created:entry.created,daily});
   }
-  const entry=workflow.preparations.find(r=>r.id===review);
-  if(!entry?.valid)throw Error(entry?.note||'此预算已不在该保存版本的待提交清单中，请核对原方案。');
   const plan=daily?await api('/api/reference-readiness/daily-restore',{id,revision,review_id:review,plan_sha256:checksum,record_sha256:daily}):
                    await api('/api/plan-workflow/preparation',{id,revision,review});
   if(plan.id!==review||plan.plan_sha256!==checksum||plan.record_id!==id||plan.revision!==revision)

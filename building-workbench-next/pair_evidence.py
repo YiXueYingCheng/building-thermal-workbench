@@ -88,9 +88,6 @@ def read(left, right, request, catalog, root, *, index=None, store=None, referen
     records = [left, right]
     scopes = [r['factors']['scope'] for r in records]
     sites = sorted(set().union(*(s['site_ids'] for s in scopes)))
-    blocked = results.compatible(left,right,mode,metric)
-    if building_key(left) != building_key(right):
-        blocked.append('建筑来源不同')
     sources, sides, conditions, notes, ambiguous = [], [], [], [], []
     selected_ids=[request.get(k+'_source') for k in ('left','right')]
     if any(isinstance(s,str) and s.startswith('set_export_') for s in selected_ids):
@@ -124,6 +121,9 @@ def read(left, right, request, catalog, root, *, index=None, store=None, referen
     if rel and all(sources) and not any(notes) and not archive:
         from comparison_steps import apply
         apply(rel,records,sources,mode,catalog,root,False)
+    blocked = results.compatible(left,right,mode,metric,sources=sources)
+    if building_key(left) != building_key(right):
+        blocked.append('建筑来源不同')
     for record,scope,data,note,multiple in zip(records,scopes,sources,notes,ambiguous):
         cases = data['cases'] if data else {}
         accepted = sorted(s for s in scope['site_ids'] if catalog['sites'].get(s,{}).get('eligible',True)

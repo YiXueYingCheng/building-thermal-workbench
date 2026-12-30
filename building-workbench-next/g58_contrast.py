@@ -67,12 +67,16 @@ def _control(meta, raw):
     if raw['mode'] != 'controlled':
         return '自然室温'
     cfg = meta.get('thermal_control') or {}
+    from g58_control import humidity_label
+    scope = f"指定 {len(cfg['zones'])} 间，" if cfg.get('zones') else ''
+    if cfg.get('mode') == 'legacy':
+        return scope + '启停温控，' + humidity_label(cfg.get('humidity', {'mode':'inherit'}))
+    if cfg.get('mode') == 'native':
+        return '沿用原生温控，' + humidity_label(cfg.get('humidity', {'mode':'inherit'}))
     if cfg.get('mode') != 'dual':
         return '原温控设置'
     rh = cfg.get('humidity')
-    scope = f"指定 {len(cfg['zones'])} 间，" if cfg.get('zones') else ''
-    return (scope + f"双设定点 {cfg['heating']}–{cfg['cooling']} ℃，" +
-            (f'湿度目标上限 {rh}% RH' if rh is not None else '未设主动控湿目标'))
+    return scope + f"双设定点 {cfg['heating']}–{cfg['cooling']} ℃，" + humidity_label(rh)
 
 
 def _info(root, ref, raw, meta, model):
@@ -103,7 +107,7 @@ def _info(root, ref, raw, meta, model):
     source = dict(batch=meta['source_batch'], index=meta['source_index'], sha=ref['sha'])
     fields = ('record_id', 'revision', 'registered_status', 'source_attempt', 'plan_sha256', 'model_sha256',
               'sql_sha256', 'site_id', 'city', 'step_minutes', 'period', 'days', 'thermal_control',
-              'acceptance_note', 'dual_rooms', 'identity')
+              'acceptance_note', 'dual_rooms', 'identity', 'layer_history')
     return dict({k: meta[k] for k in fields}, ref=ref, source_ref=source, name=record['name'],
                 building_id=b['id'], building_name=b.get('name'), conditioned_area_m2=b.get('conditioned_area_m2'),
                 snapshot_id=record.get('provenance', {}).get('snapshot_id'), mode=raw['mode'],
@@ -601,7 +605,11 @@ def _difference(a, b, metric, zones, grain, start, end, offset):
                    total=_pair(math.fsum(left), math.fsum(right)), extent=max(map(abs, delta)))
     # 'systems' belongs to a single chart. Here the evidence is per room.
     def identity(s):
-        return {k: s['info'][k] for k in ('ref','source_ref','sql_sha256','model_sha256','step_minutes')}
+        from layer_history import unknown
+        info = s['info']
+        out = {k: info[k] for k in ('ref','source_ref','sql_sha256','model_sha256','step_minutes')}
+        out['layer_history'] = info.get('layer_history') or unknown(info['model_sha256'])
+        return out
     return dict(left=identity(a), right=identity(b), metric=metric, label=_LABELS[metric],
                 unit='kWh', direction='right-left', grain=grain, calendar=calendar, warnings=warnings,
                 count=count, offset=offset, slots=slots, rooms=results, zero_tolerance_J=_ABS_TOL_J)

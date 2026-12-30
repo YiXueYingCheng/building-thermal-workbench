@@ -61,19 +61,23 @@ def baseline(catalog,reader=None,building_id=None):
  return content,model,job
 
 def number(x):return type(x) in (int,float) and math.isfinite(x)
-def validate_hvac(hvac):
+def validate_hvac(hvac,native=False):
  if not isinstance(hvac,dict) or set(hvac)!={*TEMPERATURES,'available'}:raise ValueError('温控需保留四个启停温度与独立可用计划。')
  if any(not number(hvac[k]) or not -50<=hvac[k]<=80 for k in TEMPERATURES) or not hvac['low']<=hvac['heat']<hvac['cool']<=hvac['high']:raise ValueError('温控顺序须为供暖启动 ≤ 供暖停止 < 制冷停止 ≤ 制冷启动。')
- validate_pair(hvac['available'],True)
-def validate_pair(value,binary=False):
+ validate_pair(hvac['available'],True,native=native)
+def validate_pair(value,binary=False,native=False):
  if binary:
   from usage_schedules import available
-  return available(value)
+  return available(value,native=native)
+ if native:
+  from usage_schedules import pair
+  return pair(value,native=True)
  if not isinstance(value,dict) or set(value)!={'weekday','weekend'}:raise ValueError('作息需保留工作日和周末。')
  for a in value.values():
   if not isinstance(a,list) or len(a)!=24 or any(not number(x) or x<0 or (binary and x not in (0,1)) for x in a):raise ValueError('每天需 24 个非负数值；空调可用计划仅为 0/1。')
 def validate_content(content,base):
  from usage_schedules import validate_load,validate_gains
+ native=base.get('calendar_basis')=='native_source'
  if not isinstance(content,dict) or set(content)!=set(base) or type(content['schema_version']) is not int or content['schema_version'] not in (1,2) or any(content[k]!=base[k] for k in ('building_id','calendar_basis','baseline_sha256')):raise ValueError('建筑配置来源不符。')
  if not isinstance(content['rooms'],list) or len(content['rooms'])!=len(base['rooms']):raise ValueError('房间清单不完整。')
  for row,original in zip(content['rooms'],base['rooms']):
@@ -85,12 +89,12 @@ def validate_content(content,base):
    raise ValueError(f'本轮按约定保持原 {count} 间空调房、{len(base["rooms"])-count} 间非空调房归属。')
   if set(row['loads'])!=set(CHANNELS):raise ValueError('人员、照明、设备计划不完整。')
   for channel,value in row['loads'].items():
-   if content['schema_version']==1:validate_pair(value)
-   else:validate_load(value,channel,row['area_m2'])
+   if content['schema_version']==1:validate_pair(value,native=native)
+   else:validate_load(value,channel,row['area_m2'],native=native)
   if 'gain_settings' in row:validate_gains(row['gain_settings'])
   if original['hvac'] is None:
    if row['hvac'] is not None:raise ValueError('原非空调房不添加隐含温控参数。')
-  else:validate_hvac(row['hvac'])
+  else:validate_hvac(row['hvac'],native=native)
  return content
 
 def resolve(record,catalog,base):

@@ -46,10 +46,13 @@ def configure_warmup_record(model):
         while name in outputs:
             name += '_'
         outputs[name] = dict(key_value='*', variable_name=variable, reporting_frequency='RunPeriod')
+    # Energy+.schema.epJSON (24.1 and 26.2), Building: the default minimum
+    # is one day. Six is a recommendation in the note, not the engine default.
+    # Report this in the observer settings only. Never modify the model's Building.
     return dict(environment=environment, tolerance=building.get('temperature_convergence_tolerance_value', 0.4),
                 load_tolerance=building.get('loads_convergence_tolerance_value', 0.04), schema=3,
                 maximum_days=building.get('maximum_number_of_warmup_days', 25),
-                minimum_days=building.get('minimum_number_of_warmup_days', 6))
+                minimum_days=building.get('minimum_number_of_warmup_days', 1))
 
 def observer_checksum(codes):
     matches = [value for path, value in codes.items() if Path(path).name == 'wb_warmup.py']
@@ -80,6 +83,9 @@ def stage_observer(folder, codes, *, frozen_folder=None):
         raise ValueError('预热记录程序与冻结版本不一致，请重新准备。')
 
 CODE_FILES += ('wall_observations.py','shared_dispatch.py','output_tiers.py','variable_outputs.py')
+CODE_FILES += ('native_weather.py','native_meter_check.py','external_models/reuse_applicability.py',
+               'native_adoption.py')
+CODE_FILES += ('g59e_reuse.py','g59e_comparison.py','coverage_dispatch.py')
 
 def code_hashes():
     return {str(ROOT/n):sha(ROOT/n) for n in CODE_FILES}
@@ -116,8 +122,8 @@ OUTPUT_UPDATES = RELEASE_OUTPUT_UPDATES + (
 
 # Pin the reviewed predecessor data, never this file's own installed digest.
 # Both are foundation.digest() values, independent of JSON layout and paths.
-# Reviewed 0.73.20 upgrade records, read baselines and local receipt digests.
-_PRIOR_REGISTRY = '243addce346a2b76cbc46830fedbb93aab13daa36e0c2a0fcc69819d09e48450'
+# Reviewed upgrade records, public read baselines through 0.73.21 and local receipt digests.
+_PRIOR_REGISTRY = 'b610affd7453656a46de0b12802eb17e9c65a498a528376216b45da47828ce85'
 # Named files of the G58 builds that produced the two control trials.
 _RECORDING_EXECUTOR = 'c70ec1addf2f3ac758c1995bad0355e198206f3e8cd14882a40633092977d021'
 
@@ -126,10 +132,34 @@ _RECORDING_EXECUTOR = 'c70ec1addf2f3ac758c1995bad0355e198206f3e8cd14882a40633092
 _ROOM_SCOPE_PREDECESSOR = '8891b465121734d2c051f9543a89b038b3f30739ef2b427e25f846e387a539c8'
 
 
+# The previous public executor and each verified intermediate build.
+_PUBLIC_ROOM_SCOPE = '2abec48b38ce4d3aee19d9a3a72bdbf7fa31b20449d06c7945c106dd199d1a3c'
+_NATIVE_INPUTS = 'd8aba6c62399650f8aefcc90e5acfe8988509b011c3477ba0c5fddcd67d1739f'
+_NATIVE_WEATHER = '0d64c98a8d0281451b883310692a822484ee9811ebcb6ac55d25a525bedae178'
+_NATIVE_METER = '723d4bb5194e7733b39c34d296591a40a28762eb039dd3e3dd69b13a94181651'
+_NATIVE_REVIEW = 'e1f3a02868b56842a60a703c84530dca385ea9e97c39134b8ebc650b8488cbfb'
+_NATIVE_PERMISSION = 'cb52f192c8f8b4847766e141d7779903b0bbc1d9501966da116f7f6bc0ba4f1c'
+_COVERAGE_DISPATCH = '3db393e54a3a58e6c068fa444a3920eda0ec69846811cf01957eecd43b90f712'
+_WEATHER_BINDING = '1836a185c0e38de806cdee466056323742289eaab9a09b401cc2aac2067df0ff'
+OUTPUT_UPDATES += (
+    ('native_input_update', {'g58_planning.py','g58_control.py','execution_inputs.py','site_recalculation.py'}),
+    ('native_weather_update', {'execution_inputs.py','execution_results.py','output_resolution.py',
+                               'native_weather.py','native_meter_check.py','reuse_applicability.py'}),
+    ('native_meter_field_update', {'execution_inputs.py','native_meter_check.py','reuse_applicability.py'}),
+    ('native_review_update', {'execution_inputs.py','execution_queue.py','native_adoption.py'}),
+    ('native_permission_update', {'execution_inputs.py','execution_queue.py','native_adoption.py'}),
+    ('coverage_dispatch_update', {'execution_inputs.py','execution_queue.py','site_recalculation.py',
+                                  'g59e_reuse.py','g59e_comparison.py','coverage_dispatch.py'}),
+    ('weather_binding_update', {'execution_inputs.py','execution_queue.py','g59e_reuse.py'}),
+    ('release_07322_update', {'execution_inputs.py','g59e_reuse.py'}),
+)
+
+
 def verified_output_updates(contract, running):
     """Return the ordered output upgrades only for an intact installed chain."""
-    if (not isinstance(contract, dict) or contract.get('schema') != 2 or not running
-            or contract.get('to_code_hashes') != running):
+    if not isinstance(contract, dict) or contract.get('schema') != 2 or not running:
+        return {}
+    if contract.get('to_version') != '0.73.22' or contract.get('to_code_hashes') != running:
         return {}
     previous = BUDGET_UPDATES + ('integrated_history_read', 'historical_baselines', 'local_scheduling_receipts')
     previous += tuple(key for key, _ in RELEASE_OUTPUT_UPDATES)
@@ -156,7 +186,47 @@ def verified_output_updates(contract, running):
             or chain['dispatch_capacity_update']['to'] != contract['historical_baselines']['0.73.20']
             or digest(chain['thermal_recording_update']['to']) != _RECORDING_EXECUTOR):
         return {}
+    if (chain['native_input_update']['from'] != contract['historical_baselines']['0.73.21']
+            or digest(chain['native_input_update']['from']) != _PUBLIC_ROOM_SCOPE
+            or digest(chain['native_input_update']['to']) != _NATIVE_INPUTS
+            or chain['native_input_update']['id'] != 'native-input-v1'
+            or chain['native_weather_update']['id'] != 'native-weather-v1'
+            or digest(chain['native_weather_update']['to']) != _NATIVE_WEATHER
+            or chain['native_meter_field_update']['id'] != 'native-meter-fields-v1'
+            or digest(chain['native_meter_field_update']['to']) != _NATIVE_METER
+            or chain['native_review_update']['id'] != 'native-review-v1'
+            or digest(chain['native_review_update']['to']) != _NATIVE_REVIEW
+            or chain['native_permission_update']['id'] != 'native-permission-v1'
+            or digest(chain['native_permission_update']['to']) != _NATIVE_PERMISSION
+            or chain['coverage_dispatch_update']['id'] != 'coverage-dispatch-v1'
+            or digest(chain['coverage_dispatch_update']['to']) != _COVERAGE_DISPATCH
+            or chain['weather_binding_update']['id'] != 'weather-binding-v1'
+            or digest(chain['weather_binding_update']['to']) != _WEATHER_BINDING
+            or chain['release_07322_update']['id'] != 'release-0.73.22'):
+        return {}
     return chain
+
+
+def output_versions(updates, first):
+    """Directional list of verified executors that already support one output feature."""
+    keys = tuple(updates)
+    if first not in keys:
+        return ()
+    return tuple(updates[key]['to'] for key in keys[keys.index(first):])
+
+
+def reviewed_executor(named):
+    """Equality of two unrecognized manifests is not evidence of a known executor."""
+    running = _named_files(code_hashes())
+    if named == running:
+        return True
+    contract = read_json(ROOT.parent/'EXECUTOR_COMPATIBILITY.json')
+    updates = verified_output_updates(contract, running)
+    if not updates:
+        return False
+    return (named in contract['historical_baselines'].values()
+            or any(named == contract[key][side] for key in (*BUDGET_UPDATES, *updates)
+                   for side in ('from', 'to')))
 
 
 def _named_files(values):
@@ -228,7 +298,7 @@ def _predecessors(root, running, *, historical=False):
     updates = verified_output_updates(contract, running)
     if updates:
         for key in (*BUDGET_UPDATES, *updates):
-            item = contract[key]
+            item = updates.get(key) or contract[key]
             edges.append((item['from'], item['to'], item['id'], False))
         if historical:
             for version, checksums in contract['historical_baselines'].items():
@@ -251,10 +321,16 @@ def _predecessors(root, running, *, historical=False):
                 known.append(old)
 
 
+def installed_paths(named, actual):
+    """Expand contract basenames to their reviewed installation paths."""
+    installed = {Path(path).name: path for path in actual}
+    return {installed.get(name,str(ROOT / name)): checksum for name, checksum in named.items()}
+
+
 def prior_local_executors(root, actual):
     """Nearest eligible local executor first, excluding historical read grants."""
     for old, _, _ in _predecessors(root, _named_files(actual)):
-        yield {str(ROOT / name): checksum for name, checksum in old.items()}
+        yield installed_paths(old, actual)
 
 
 def execution_revision(frozen, root, *, historical=False):
@@ -265,7 +341,7 @@ def execution_revision(frozen, root, *, historical=False):
     if historical and before == running:
         return dict(kind='relocated_frozen', code_hashes=actual)
     # A relocated copy may be inspected, never silently rebound for execution.
-    if not historical and any(Path(p).parent != ROOT for p in frozen):
+    if not historical and frozen != installed_paths(before, actual):
         raise ValueError('执行程序目录与冻结记录不一致，请在当前位置重新准备计算。')
     for old, ident, read_only in _predecessors(root, running, historical=historical):
         if before == old:
@@ -309,6 +385,11 @@ def portable_reference(root,path,checksum,suffix):
     if sha(target)!=checksum:raise ValueError('已有便携引用内容不符，请保留并核查。')
     if not str(target).isascii() or len(str(target))>=230:raise ValueError('计算运行目录需要较短的英文路径。')
     return str(target)
+
+def retain_native(model,original,record):
+    if record['factors']['building'].get('definition_status')=='checked_energyplus_import':
+        from external_models.native_operations import retain_outputs
+        retain_outputs(model,original,record)
 
 def compact_model(original):
     model=copy.deepcopy(original)
@@ -425,6 +506,7 @@ def bundle(root,ident,expected=None,output_contract=OUTPUT_CONTRACT,*,observe_wa
             prepared=prepare_model(model)
         elif output_contract in output_resolution.CONTRACTS:prepared=output_resolution.prepare(model,output_contract)
         else:prepared=compact_model(model)
+        retain_native(prepared,model,record)
         from stack_response import attach
         probes=attach(prepared,folder,row,record,output_contract)
         from wall_observations import attach as attach_walls
@@ -454,6 +536,7 @@ def bundle(root,ident,expected=None,output_contract=OUTPUT_CONTRACT,*,observe_wa
         if observations:identity['wall_observations']=observations
         cases.append(dict(site_id=row['site_id'],city=row['city'],mode=mode,period=row['period'],step_minutes=row['step_minutes'],
             weather=weather,dependencies=required,model=prepared,physical_digest=digest(physical),identity=digest(identity)))
+        if record['factors']['building'].get('definition_status')=='checked_energyplus_import':cases[-1]['native_output_scope']=1
         if climate:cases[-1]['thermal_recording']=climate
         if extended:cases[-1]['probe_requirements']=extended
         if observer:cases[-1]['warmup_observer']=observer
@@ -512,11 +595,53 @@ def indexed_case(plan, index):
     return case
 
 
+def weather_digest(case):
+    """The selected weather is a separate field from the hashed dependency map."""
+    weather = case.get('weather')
+    deps = case.get('dependencies')
+    value = deps.get(weather) if isinstance(deps,dict) and isinstance(weather,str) and weather else None
+    if not isinstance(value,str) or not re.fullmatch('[a-f0-9]{64}', value):
+        raise ValueError('所选气象文件未在本算例中登记，请重新准备输入。')
+    return value
+
+
+def check_input_weather(root, manifest, case, *, row=None):
+    """Allow a verified path alias while retaining this input row's weather."""
+    selected = weather_digest(case)
+    if row is None:
+        index = case.get('bundle_index',case.get('index'))
+        rows = manifest.get('cases')
+        if type(index) is not int or not isinstance(rows,list) or not 0 <= index < len(rows):
+            raise ValueError('无法定位本算例在输入包中的气象记录，请重新准备输入。')
+        row = rows[index]
+    if (not isinstance(row,dict) or row.get('site_id') != case.get('site_id')
+            or row.get('mode',case.get('mode')) != case.get('mode')):
+        raise ValueError('气象记录对应的地点或工况与本算例不一致，请重新准备输入。')
+    recorded = row.get('weather')
+    if isinstance(recorded,dict):
+        expected = recorded.get('sha256')
+    elif isinstance(recorded,str) and recorded:
+        # Single-row probe bundles store a path only. Preserve legitimate
+        # rebinding of a historical dependency to a verified local copy.
+        expected = case['dependencies'].get(recorded)
+        if expected is None:
+            VerifiedReader(history_root=root).check(dict(path=recorded,sha256=selected))
+            expected = selected
+    else:
+        expected = None
+    if expected != selected:
+        raise ValueError('本算例所选气象与原输入包不一致，请重新准备输入。')
+
+
 def load_review(root,ident,checksum,*,historical=False,only_index=None):
     if not re.fullmatch(r'review_[a-f0-9]{32}',str(ident)):raise ValueError('计算预览编号不正确。')
     folder=owned(Path(root)/'data/execution/reviews'/ident,root)
     if sha(folder/'plan.json')!=checksum:raise ValueError('待提交的计算清单变化，请重新预览。')
     plan=read_json(folder/'plan.json')
+    if plan.get('dispatch_basis') is not None:
+        from coverage_dispatch import original
+        if ident!=plan['id']:raise ValueError('派发清单编号不符。')
+        original(root,plan)
     cases=plan['cases'] if only_index is None else [indexed_case(plan, only_index)]
     execution_revision(plan['code_hashes'],root,historical=historical)
     record=read_json(folder/'record.json')
@@ -529,7 +654,13 @@ def load_review(root,ident,checksum,*,historical=False,only_index=None):
             raise ValueError('单地点补算清单与登记的步长不符。')
         validate_step(record, followup['original_step'], followup['step'], followup.get('purpose','recovery'))
     reader=VerifiedReader(history_root=root if historical else None)
-    reader.check(dict(path=str(Path(root)/'data/model-inputs'/plan['bundle_id']/'manifest.json'),sha256=plan['bundle_sha256']))
+    bundle_ref=dict(path=str(Path(root)/'data/model-inputs'/plan['bundle_id']/'manifest.json'),sha256=plan['bundle_sha256'])
+    if historical:
+        reader.check(bundle_ref)
+    else:
+        manifest=reader.json(bundle_ref)
+        for c in cases:
+            check_input_weather(root,manifest,c)
     files = plan['engine_files']
     if historical:
         from history_locations import engine_location
@@ -539,6 +670,9 @@ def load_review(root,ident,checksum,*,historical=False,only_index=None):
         reader.check(dict(path=str(observer_source(folder)),sha256=observer_checksum(plan['code_hashes'])))
     for c in cases:
         if c.get('output_contract',OUTPUT_CONTRACT)!=plan['output_contract']:raise ValueError('算例与清单的输出类型不一致。')
+        if c.get('native_output_scope') is not None and (type(c['native_output_scope']) is not int or c['native_output_scope']!=1 or
+                record['factors']['building'].get('definition_status')!='checked_energyplus_import'):
+            raise ValueError('原生模型结果核对范围与输入不符。')
         if plan['output_contract']==ENVELOPE and not c.get('probe_requirements'):
             raise ValueError('整栋详细记录缺少正式期输出要求。')
         model_path = reader.check(dict(path=str(owned(folder/c['model_file'],folder)),sha256=c['model_sha256']))

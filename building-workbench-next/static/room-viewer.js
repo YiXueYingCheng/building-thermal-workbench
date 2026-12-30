@@ -68,11 +68,12 @@ buildingPanel=function(){
  if(library)library.insertAdjacentHTML('afterend',roomViewerLauncher());else t.content.insertBefore(document.createRange().createContextualFragment(roomViewerLauncher()),t.content.firstChild);
  return t.innerHTML;
 };
-function roomViewerPeriods(pair){return Object.entries(scheduleDays).map(([day,label])=>{
+function roomViewerPeriods(pair){return Object.entries(scheduleDayMap(pair)).map(([day,label])=>{
  const groups=[];for(let h=0;h<24;h++){const v=pair[day][h],last=groups.at(-1);if(last&&last.value===v)last.end=h+1;else groups.push({start:h,end:h+1,value:v});}
  return `<div><h4>${label}</h4>${groups.map(g=>`<div class="room-period"><span>${g.start}:00–${g.end}:00</span><strong>${Number.isFinite(g.value)?format(g.value,3):'待完善'}</strong></div>`).join('')}</div>`;
 }).join('');}
 function roomViewerSummary(){
+ if(nativeUsageEnabled())return nativeUsageSummary();
  const {room,channel,rule}=selectedUsage(),scaled=rule.kind==='scaled',binary=channel==='available',p=actualSchedule(rule,room.area_m2),override=S.record.factors.condition.operation.overrides?.[room.id];
  const refs=Object.entries(rule.references||{}).map(([day,r])=>scheduleDays[day]+'：'+r.name+' · v'+r.revision),g=room.gain_settings||S.configuration.data.gain_defaults[room.id],op=S.record.factors.condition.operation.mode;
  return `<section class="viewer-section"><div class="row"><h3>${roomViewerChannels[channel]} · 当前配置</h3>${readonly()?'':`<button class="primary" data-room-view="edit">编辑此房间配置</button>`}</div>
@@ -82,6 +83,7 @@ function roomViewerSummary(){
  <details><summary>得热参数与原配置说明</summary><p>人员显热 ${viewerValue(g.sensible_W_person,3)} W/人；照明入室得热比例 ${viewerValue(g.lighting_heat_fraction,3)}；原人员潜热 ${viewerValue(S.configuration.data.gain_defaults[room.id].latent_W_person,3)} W/人。</p><p>${esc(S.configuration.data.usage_sources?.[room.id]?.basis||'沿用建筑来源。')}</p></details>`;
 }
 function roomViewerEditor(){
+ if(nativeUsageEnabled())return nativeUsageEditor();
  // Reuse the established editor and its handlers. Do not maintain a second schedule model.
  const t=document.createElement('template');t.innerHTML=beforeRoomViewerPanel();const el=t.content.querySelector('.usage-editor');
  if(!el)return '<p class="warning">当前来源未提供房间编辑。</p>';
@@ -94,6 +96,7 @@ function roomViewerEditor(){
  return `<div class="row room-edit-heading"><h3>编辑 ${esc(roomViewerChannels[selectedUsage().channel])}</h3><button data-room-view="detail">完成编辑，查看摘要</button></div>${el.outerHTML}`;
 }
 function roomViewerTools(){
+ if(nativeUsageEnabled())return nativeUsageTools();
  const cross=Boolean(S.usageDraft?.building_id);
  return `<details class="room-viewer-tools"><summary>配置名称、复用与差异核对</summary><label class="field">整份建筑配置名称<input id="usage-name" value="${esc(S.usageName)}"${disabled()}></label><div class="actions"><button data-room-action="open-compare">核对全部配置差异</button><button data-room-action="open-reuse"${disabled()}>复用到同建筑房间（可按类型）</button>${S.roomUndo?`<button data-room-action="undo"${disabled()}>撤销上次房间复用</button>`:''}${cross?`<button data-building-reuse="open"${disabled()}>跨建筑复用房间配置</button><button data-building-reuse="open-overview">当前全楼复用状态</button>${S.buildingReuseLast?`<button data-building-reuse="undo"${disabled()}>撤销上次跨建筑复用</button><button data-building-reuse="download-last">下载跨建筑复用记录</button>`:''}`:''}</div><p class="muted">先核对再应用；返回本房间继续查看。配置保存包含所有房间，方案版本另行保存。</p></details>`;
 }
@@ -103,6 +106,7 @@ function roomViewerEdited(){
  if(!roomViewerActive())return;const v=buildingViewerCurrent(),r=selectedUsage().room,u=v.roomUndo?.[r.id];
  if(u)u.after=JSON.stringify(u.before)===JSON.stringify(r)?null:copy(r);roomViewerRecount();
  refreshRoomSaveNotice();
+ const diff=buildingViewerDialog().querySelector('[data-native-changes]');if(diff&&nativeUsageEnabled())diff.innerHTML=nativeUsageChanges();
  const save=buildingViewerDialog().querySelector('[data-configuration="usage-save"]');if(save)save.disabled=readonly()||!S.usageDirty;
  const discard=buildingViewerDialog().querySelector('[data-room-view="discard"]');if(discard)discard.disabled=readonly()||!S.usageDirty;
  const changed=new Set(roomViewerChanges().map(r=>r.id));buildingViewerDialog().querySelectorAll('#usage-room option').forEach((o,i)=>{const r=S.usageDraft.rooms[i];o.textContent=roomViewerName(r)+' · '+format(r.area_m2,2)+' m² · '+(r.conditioned?'空调房':'非空调房')+(changed.has(r.id)?' · 已修改':'');});
@@ -188,3 +192,65 @@ const renderRoomToolBeforeRoomViewer=renderRoomTool;
 renderRoomTool=function(){renderRoomToolBeforeRoomViewer();roomViewerToolReturn(roomToolElement(),'[data-room-action="close"]');};
 const renderCrossBeforeRoomViewer=renderBuildingReuse;
 renderBuildingReuse=function(){renderCrossBeforeRoomViewer();roomViewerToolReturn(buildingReuseDialog(),'[data-building-reuse="close"]');};
+
+// Native source data intentionally has no DeST gain defaults or invented thermostat switch points.
+function nativeUsageNote(source){
+ return `<p class="muted">${source.schedule?'原作息 · '+esc(source.schedule)+'。':''}${source.first_week_only?'原模型有多套日程。这里展示第一套周计划，工作日以周一为例。整天数值与示例一致时，保留各周原计划。':'沿用原模型年历。'}</p>`;
+}
+function nativeUsageSummary(){
+ const {room,channel,rule,source,known}=nativeUsageState();
+ const override=S.record.factors.condition.operation?.overrides?.[room.id]?.available;
+ return `<section class="viewer-section native-usage">
+ <div class="row"><h3>${roomViewerChannels[channel]} · 房间作息</h3>${readonly()||!known?'':'<button class="primary" data-room-view="edit">编辑作息</button>'}</div>
+ ${nativeUsageNote(source)}
+ <div id="schedule-preview">${nativeUsagePreview()}</div>
+ ${known?`<details><summary>查看分时段实际值</summary><div class="room-periods native-usage-periods">${roomViewerPeriods(actualSchedule(rule,room.area_m2))}</div></details>`:''}
+ ${channel==='available'&&override?`<details class="room-operation-summary" open><summary>本方案另外指定了空调可用时段</summary><p>使用该运行设置时，下方计划覆盖房间默认作息。${override.sunday?'周六和周日按各自的时段执行。':'周末同时适用于周六与周日。'}</p><div class="room-periods">${roomViewerPeriods(override)}</div></details>`:''}
+ <p class="muted">${channel==='available'?'温控方式与除湿策略可在计算安排中核对。':'人员活动强度与得热分配沿用原文件，编辑作息只调整该时段的使用量。'}</p></section>`;
+}
+function nativeUsageEditor(){
+ const {room,channel,rule,source,known,unit}=nativeUsageState();
+ const heading=`<div class="row room-edit-heading"><h3>编辑${roomViewerChannels[channel]}作息</h3><button data-room-view="detail">完成编辑，查看摘要</button></div>`;
+ if(!known)return heading+nativeUsageSummary();
+ const binary=channel==='available',scaled=rule.kind==='scaled',label=binary?'可用填 1，停用填 0':scaled?'比例 0–1':channel==='people'?'人数 / 人':'功率 / W';
+ const days=Object.entries(nativeScheduleDays).map(([d,v])=>`<option value="${d}">${v}</option>`).join('');
+ const profiles=S.dailyProfiles?.filter(r=>!binary||r.snapshot.content.values.every(v=>v===0||v===1))||[];
+ const apply=(binary||scaled||source.scale>0)&&profiles.length;
+ return heading+`<section class="well usage-editor native-usage">
+  ${nativeUsageNote(source)}
+  <div id="schedule-preview">${nativeUsagePreview()}</div>
+  <p class="native-usage-policy">修改工作日会应用到全年每周一至周五。周六、周日分别设置。未改的日期类型和原特殊日计划保留。</p>
+  <div class="schedule-controls" data-schedule-target="usage">
+   <h4>按时段填写</h4>
+   <div class="native-fill">
+    <label>应用到<select data-fill-day>${days}<option value="both">工作日、周六和周日</option></select></label>
+    <label>从<select data-fill-start>${nativeHourOptions(0,24,8)}</select></label>
+    <label>到<select data-fill-end>${nativeHourOptions(1,24,17)}</select></label>
+    <label>${label}<input type="number" data-fill-value min="0" step="${binary?'1':'any'}"${binary||scaled?' max="1"':''} placeholder="填写数值"></label>
+    <button data-schedule-action="fill"${disabled()}>填写所选时段</button>
+   </div>
+   <details class="room-hour-details"><summary>按小时微调 · 工作日 / 周六 / 周日</summary>${advancedDayTable(rule,room,channel)}</details>
+   ${apply?`<details><summary>使用日计划库中的一天</summary><p class="muted">${binary?'仅列出整天都为 0 或 1 的计划。':scaled?'复制所选日计划的分时比例。':'按原设计值 '+format(source.scale,3)+' '+unit+' 乘以日计划比例，换算为逐小时实际值。'}仅复制到所选日期类型，之后可独立调整。</p>
+    <div class="native-fill native-profile"><label>日计划<select data-profile-choice><option value="">选择日计划</option>${profiles.map(({snapshot:p})=>`<option value="${esc(p.id+':'+p.revision)}">${esc(p.name)} · v${p.revision}</option>`).join('')}</select></label>
+    <label>应用到<select data-profile-day>${days}</select></label><button data-schedule-action="native-profile"${disabled()}>复制这一天</button></div></details>`:''}
+   <button data-schedule-action="native-restore"${disabled()}>恢复本房间的原始${roomViewerChannels[channel]}作息</button>
+  </div>
+ </section>`;
+}
+function nativeUsageChanges(){
+ const original=S.configuration.data.base.rooms;
+ const rows=S.usageDraft.rooms.flatMap((r,i)=>Object.entries(roomViewerChannels).flatMap(([channel,label])=>{
+  const a=channel==='available'?r.hvac?.available:r.loads[channel],b=channel==='available'?original[i]?.hvac?.available:original[i]?.loads[channel];
+  if(!a||!b)return [];
+  const p=actualSchedule(a,r.area_m2),base=actualSchedule(b,r.area_m2);
+  const days=Object.entries(nativeScheduleDays).filter(([d])=>nativeDayChanged(d,p,base)).map(([,v])=>v);
+  return days.length?[`<li>${esc(r.zone)} · ${label} · ${days.join('、')}</li>`]:[];
+ }));
+ return rows.length?`<p>相对导入文件，以下日期类型已有调整。</p><ul>${rows.join('')}</ul>`:'<p>所有房间仍沿用导入文件的作息。</p>';
+}
+function nativeUsageTools(){
+ return `<details class="room-viewer-tools"><summary>配置名称与原模型差异</summary><label class="field">整份建筑配置名称<input id="usage-name" value="${esc(S.usageName)}"${disabled()}></label>
+ <div data-native-changes>${nativeUsageChanges()}</div>
+ <p class="muted">通用房间模板把周六和周日合并，无法保留原模型的两套周末作息。可在编辑作息时单独套用日计划。</p></details>`;
+}
+

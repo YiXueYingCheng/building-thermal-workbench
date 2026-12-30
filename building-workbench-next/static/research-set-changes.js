@@ -24,7 +24,7 @@ function rsChangePair(data, selected, site, role) {
   function member(key) {
     const batch = selected[key];
     const row = batch?.results.find(item => item.accepted && item.site_id === site && item.mode === 'controlled');
-    return {row, batchId:row?.batch_id || batch?.batch_id, archived:row?.archived || batch?.archived};
+    return {row, batchId:row?.batch_id || batch?.batch_id, archived:row?.archived || batch?.archived, remote:row?.evidence?.source_origin==='history'};
   }
   const left = member(reference), right = member(role);
   const title = rsRoles[reference] + ' → ' + rsRoles[role];
@@ -104,7 +104,7 @@ function rsShowMonths(trigger) {
   const monthLabel = month => `<th scope="row">${month} 月</th>`;
   for (let m=startMonth; m<=endMonth; m++) {
     const a=left.get(m), b=right.get(m);
-    const monthCell=pair.left.archived||pair.right.archived?monthLabel(m):`<th scope="row"><button class="rs-month-inspect" data-rs-inspect-month="${m}" aria-label="查看 ${m} 月控制与时序">${m} 月 ↗</button></th>`;
+    const monthCell=pair.left.archived||pair.right.archived||pair.left.remote||pair.right.remote?monthLabel(m):`<th scope="row"><button class="rs-month-inspect" data-rs-inspect-month="${m}" aria-label="查看 ${m} 月控制与时序">${m} 月 ↗</button></th>`;
     changes += `<tr>${monthCell}${rsChangeMetrics.map(key => rsChangeCell(a?.[key], b?.[key], false)).join('')}</tr>`;
     raw += `<tr>${monthLabel(m)}${[a,b].map(row => rsChangeMetrics.map(key =>
       `<td>${Number.isFinite(row?.[key]) ? format(row[key]) : '无数据'}</td>`).join('')).join('')}</tr>`;
@@ -113,7 +113,7 @@ function rsShowMonths(trigger) {
   const city = S.boot.sites[site]?.name || site;
   const missing = !left.size || !right.size;
   dialog.innerHTML = `<header class="viewer-head"><div><p class="muted">${esc(city)} · ${esc(periodLabel(pair.left.row.period))} · kWh</p><h2 id="rs-month-title">月度差异</h2></div><button type="button" data-rs-month-back autofocus>返回对比结果</button></header>
-    <div class="rs-month-body"><h3>${esc(pair.title)}</h3><p class="muted">增减均相对左侧工况。${pair.left.archived||pair.right.archived?'本表采用已归档的月度需求。':'点月份查看该月已保存的控制与时序。'}</p>
+    <div class="rs-month-body"><h3>${esc(pair.title)}</h3><p class="muted">增减均相对左侧工况。${pair.left.remote||pair.right.remote?'本表采用已核对的历史结果，请从下方结果来源查看原曲线。':pair.left.archived||pair.right.archived?'本表采用已归档的月度需求。':'点月份查看该月已保存的控制与时序。'}</p>
     ${missing ? '<p role="status">有工况缺少已保存的月度需求，只展示可核对的数值。</p>' : ''}
     <div class="rs-delta-scroll"><table class="table rs-delta-table"><thead><tr><th scope="col">月份</th>${rsChangeHeadings}</tr></thead><tbody>${changes}</tbody><tfoot><tr><th scope="row">整个时段</th>${totals}</tr></tfoot></table></div>
     <details class="rs-month-raw"><summary>查看两侧月度需求原值 / kWh</summary><div class="rs-delta-scroll"><table class="table"><thead><tr><th rowspan="2">月份</th><th colspan="3" scope="colgroup">${esc(rsRoles[pair.reference])}</th><th colspan="3" scope="colgroup">${esc(rsRoles[pair.role])}</th></tr><tr>${rsChangeHeadings}${rsChangeHeadings}</tr></thead><tbody>${raw}</tbody></table></div></details></div>`;

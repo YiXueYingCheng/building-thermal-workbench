@@ -4,10 +4,12 @@ Members are owned records. One SQLite transaction publishes member revisions and
 the set revision together. Source records, libraries, runs and queue are read only.
 """
 import copy
+import sqlite3
+import time
 import re
 import uuid
 from pathlib import Path
-from foundation import ROOT,canonical,loads,digest,now
+from foundation import ROOT,canonical,loads,digest,now,owned,read_json
 from record_store import Store,Conflict
 from contracts import calculation_recipe,record_digest,differences
 from calendar_library import stable_numbers
@@ -244,6 +246,88 @@ class Sets:
         from inspection_io import reading
         with reading():return self._results(ident,revision,include_monthly=include_monthly)
 
+    def _group_references(self,snapshot):
+        """Find only explicit read-only receipts for this set's exact member versions."""
+        folder=self.root/'data/research-set-preparations'
+        for path in sorted(folder.glob('setprep_*/state.json')):
+            if not re.fullmatch(r'setprep_[0-9a-f]{32}',path.parent.name):
+                continue
+            # Do not turn a different set's busy preparation into a dependency.
+            try:
+                path=owned(path,folder)
+                if path.stat().st_size>32*1024*1024:continue
+                receipt=loads(path.read_text(encoding='utf-8-sig'))
+                if receipt.get('plan',{}).get('id')!=snapshot['id']:continue
+            except (OSError,AttributeError,ValueError):
+                continue
+            receipt=read_json(path)
+            p=receipt['plan']
+            require(receipt['id']==path.parent.name and p['id']==snapshot['id'],'对比集安排登记不一致。')
+            for c in receipt['cases']:
+                role=c['role']
+                if ('direct_result' in c and role in snapshot['members'] and role in p['roles']
+                        and c['site_id'] in p['site_ids']
+                        and p['members'][role]==snapshot['members'][role]['record']):
+                    yield role,c
+
+    def _read_group_reference(self,record,row):
+        """Read the exact owner only. Never acquire a writable queue on a historical mount."""
+        from research_execution import direct_binding
+        from coverage_dispatch import _owner
+        from result_timeline import registered_source
+        pin=direct_binding(self.root,row,ref(record),verify=True)
+        owner=_owner(self.root,pin)
+        batch,index=pin['batch'],pin['index']
+        job,raw,review,_,_,checksum,_,_=registered_source(owner,batch,index,time.monotonic()+120)
+        require(raw['status']==job['status']=='passed' and not raw.get('pending_warnings')
+                and job['result_sha256']==pin['result_sha256'] and checksum==pin['sql_sha256']
+                and all(raw[k]==pin[k] for k in ('site_id','mode','period','step_minutes','identity','attempt'))
+                and pin['site_id'] in record['factors']['scope']['site_ids'] and raw['loads'],
+                '原批次的地点、工况或结果已变化。')
+        header=read_json(owned(owner/'data/execution/reviews'/pin['review']/'plan.json',owner))
+        source=dict(name=header['record_name'],id=pin['record_id'],revision=pin['revision'],sha256=pin['record_sha256'])
+        evidence=dict(kind='execution',batch_id=batch,index=index,scientific_review=review,
+                      target_review=row['review_id'],target_plan_sha256=row['plan_sha256'],
+                      **{k:pin[k] for k in ('attempt','identity','model_sha256','plan_sha256','result_sha256','sql_sha256','source_origin')})
+        result=dict(index=index,site_id=pin['site_id'],city=pin['city'],accepted=True,status='reused',
+                    acceptance='reviewed' if review else 'reused',status_label='引用已核对的原结果',
+                    weather_sha256=pin['weather_sha256'],evidence=evidence,pending_warnings=[],
+                    **{k:raw.get(k) for k in ('loads','days','period','mode','step_minutes','data_retention')})
+        return source,result,raw.get('monthly')
+
+    def _append_group_references(self,record,rows,references,monthly):
+        by_batch={b['batch_id']:b for b in rows if b['usable']}
+        for c in references:
+            try:
+                source,r,months=self._read_group_reference(record,c)
+                proof=r['evidence'];batch=proof['batch_id']
+                b=by_batch.get(batch)
+                if b is None:
+                    b=dict(batch_id=batch,usable=True,reason='',reused_source=True,source=source,
+                           counts=dict(accepted=0,total=0),results=[])
+                    by_batch[batch]=b
+                    rows.append(b)
+                require(b['source']['sha256']==source['sha256'],'原批次编号对应多个来源。')
+                duplicate=next((x for x in b['results'] if x['index']==r['index']),None)
+                if duplicate:
+                    require(duplicate['site_id']==r['site_id'] and duplicate['accepted']
+                            and duplicate['evidence']['result_sha256']==proof['result_sha256'],
+                            '同一批次的算例登记不一致。')
+                    duplicate['evidence']=dict(duplicate['evidence'],**{k:proof[k] for k in
+                        ('batch_id','index','target_review','target_plan_sha256','source_origin')})
+                    if monthly is not None and months:
+                        monthly.setdefault(batch,{}).setdefault(r['index'],months)
+                    continue
+                b['results'].append(r)
+                b['counts']['accepted']+=1
+                b['counts']['total']+=1
+                if monthly is not None and months:
+                    monthly.setdefault(batch,{})[r['index']]=months
+            except (KeyError,ValueError,OSError,TypeError,IndexError,AttributeError,sqlite3.Error):
+                broken=c.get('direct_result')
+                rows.append(dict(batch_id=broken.get('batch','') if isinstance(broken,dict) else '',usable=False,
+                                 reason=c.get('city',c['site_id'])+'的原结果或输入未通过复核，暂未纳入比较。'))
+
     def _observed_batches(self, record, registered, occupied, monthly):
         """Read registered result snapshots for this exact saved member version."""
         from coverage_results import observed
@@ -295,6 +379,9 @@ class Sets:
         registered = registry(self.root)['sources']
         sources={}
         monthly={}
+        references={}
+        for role,row in self._group_references(s):
+            references.setdefault(role,[]).append(row)
         for role,m in s['members'].items():
             if only_roles is not None and role not in only_roles:continue
             current_recipe=recipe(records[role])
@@ -322,6 +409,7 @@ class Sets:
                                           if r['accepted'] and r['mode']=='controlled' and r.get('monthly')}
                     row.update(usable=d['counts']['accepted']>0,counts=d['counts'],results=[{k:r.get(k) for k in ('index','site_id','city','accepted','acceptance','status','status_label','loads','days','period','mode','step_minutes','weather_sha256','evidence','pending_warnings','data_retention')} for r in d['results']],source=dict(name=source['name'],**candidate['source']))
                 except (ValueError,KeyError,OSError) as e:row['reason']=str(e)
+            self._append_group_references(records[role],rows,references.get(role,()),monthly if include_monthly else None)
             occupied = set(completed) | {r['batch_id'] for r in rows if r['usable']}
             rows.extend(self._observed_batches(records[role], registered, occupied, monthly if include_monthly else None))
             out['members'][role]=rows

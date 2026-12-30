@@ -26,6 +26,8 @@ def current(root=ROOT):
             r=source['record'];site=source['site']
             if r['id'] in value['records'] or site['id'] in value['sites']:raise ValueError('新建筑来源编号与已有目录冲突。')
             value['records'][r['id']]=r;value['sites'][site['id']]=site
+    from layer_revision import merge as merge_layers
+    merge_layers(value, root)
     from workspace_setup import registration
     from example_setup import merge as merge_example
     value=merge_example(value,root)

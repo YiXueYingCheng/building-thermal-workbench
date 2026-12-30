@@ -8,7 +8,7 @@ import uuid
 from foundation import ROOT, now, owned, read_json, sha, canonical, loads, digest
 import hashlib
 import output_storage
-from execution_inputs import indexed_case, load_review, OUTPUT_CONTRACT
+from execution_inputs import indexed_case, load_review, OUTPUT_CONTRACT, weather_digest, check_input_weather
 from execution_results import verify_artifacts
 import resources
 from inspection_io import reading, current
@@ -48,7 +48,12 @@ def _original_plan(root,job,case):
     review=job['source_review']
     folder=owned(Path(root)/'data/execution/reviews'/review,Path(root)/'data/execution/reviews')
     plan=loads(job['source_plan'])
+    if 'dispatch_basis' in plan:
+        from coverage_dispatch import original
+        original(root,plan)
     source=bound_case(plan,job)
+    if weather_digest(source)!=weather_digest(case) or source['dependencies']!=case['dependencies']:
+        raise ValueError('本次气象或作息依赖与原结果不一致，不能直接复用。')
     record=read_json(folder/'record.json')
     if (plan['id']!=review
             or sha(folder/'plan.json')!=job['source_hash'] or read_json(folder/'plan.json')!=plan
@@ -62,7 +67,8 @@ def _original_plan(root,job,case):
     reader=VerifiedReader(history_root=root)
     inputs=Path(root)/'data/model-inputs'
     bundle=owned(inputs/plan['bundle_id'],inputs)
-    reader.check(dict(path=str(bundle/'manifest.json'),sha256=plan['bundle_sha256']))
+    manifest=reader.json(dict(path=str(bundle/'manifest.json'),sha256=plan['bundle_sha256']))
+    check_input_weather(root,manifest,source)
     reader.check(dict(path=str(owned(folder/source['model_file'],folder)),sha256=source['model_sha256']))
     for path,checksum in source['dependencies'].items():
         reader.check(dict(path=path,sha256=checksum))
@@ -141,6 +147,10 @@ def verified_cache(root,case,entry,owners):
         for suffix in ('-wal','-journal'):current().watch(str(sql)+suffix)
     ensure_closed_sql(sql)
     verify_artifacts(raw,root)
+    if case.get('native_output_scope') or 'native_outputs' in raw:
+        from native_adoption import require_reusable
+        owner=owners[binding]
+        require_reusable(root,case,raw,notes,batch=owner['batch'],index=owner['idx'],plan=plan)
     ensure_closed_sql(sql)
     if sha(path)!=entry['checksum']:raise ValueError('核对期间原结果摘要已变化。')
     return raw
@@ -282,33 +292,34 @@ class Queue:
         if update.rowcount!=1:raise ValueError('任务已变化，请刷新队列。')
         self.event(db,batch,'reused',dict(index=index,attempt=attempt,result=row['path'],source=source))
 
-    def submit(self,review,checksum,storage=None,*,reuse_sources=None):
+    def submit(self,review,checksum,storage=None,*,reuse_sources=None,coverage_decision=None):
+        import coverage_dispatch as coverage
         def existing(db):
-            row=db.execute('SELECT id,checksum FROM batches WHERE review=?',(review,)).fetchone()
-            if row:
-                if row['checksum']!=checksum:raise ValueError('已登记清单与提交指纹不符。')
-                return dict(id=row['id'],reused_submission=True)
+            return coverage.lookup(db,self.root,review,checksum)
         with self.read_db() as db:
             previous=existing(db)
         if previous:return previous
-        # Only reuse sources explicitly bound to the confirmed budget. Older
-        # clients still get a fresh check before dispatch, never a blind hit.
-        if isinstance(reuse_sources,list) and any(v is not None for v in reuse_sources):
-            try:
-                with reading() as scope:
-                    plan=load_review(self.root,review,checksum)
-                    if plan['id']!=review:raise ValueError('计算清单与登记不一致。')
-                    refs=self._confirmed_sources(plan,reuse_sources)
-                    stamp=_proof_stamp(scope)
-            except CACHE_ERRORS as error:
-                with self.read_db() as db:
-                    previous=existing(db)
-                if previous:return previous
-                raise ValueError('复用依据未通过复核，未转为实算。请刷新预算后再确认。') from error
-        else:
-            plan=load_review(self.root,review,checksum)
-            refs=self._confirmed_sources(plan,reuse_sources)
-        need=len(plan['cases'])-len(refs)
+        if isinstance(reuse_sources,list) and any(isinstance(v,dict) and v.get('direct_reference') for v in reuse_sources):
+            from g59e_comparison import verified_direct
+            return verified_direct(self.root,load_review(self.root,review,checksum),reuse_sources)
+        # Check the submitted source partition again, including previously
+        # missing rows. A dropped or changed pin never becomes a new job.
+        try:
+            with reading() as scope:
+                plan=load_review(self.root,review,checksum)
+                if plan['id']!=review:raise ValueError('计算清单与登记不一致。')
+                refs,dispatch=coverage.confirm(self,plan,reuse_sources,coverage_decision)
+                if not refs and not dispatch and any(c.get('native_output_scope') for c in plan['cases']):
+                    from g59e_comparison import reject_unbound_direct
+                    reject_unbound_direct(self.root,plan)
+                stamp=_proof_stamp(scope)
+        except CACHE_ERRORS as error:
+            with self.read_db() as db:
+                previous=existing(db)
+            if previous:return previous
+            if not reuse_sources:raise
+            raise ValueError('复用依据未通过复核，未转为实算。请刷新预算后再确认。') from error
+        need=dispatch['pending'] if dispatch else len(plan['cases'])-len(refs)
         if need:
             destination=storage or output_storage.capture(root=self.root)
             output_storage.verify(destination,self.root,probe=True)
@@ -318,27 +329,42 @@ class Queue:
         with self.db() as c:
             previous=existing(c)
             if previous:return previous
-            if refs:
+            if refs or dispatch or plan.get('comparison'):
                 if c.execute("SELECT 1 FROM settings WHERE key='panel_shutdown'").fetchone():
                     raise ValueError('工作台正在停止，请重新打开后核对。')
                 _proof_unchanged(scope,stamp)
+            if dispatch:
+                for source,rows in refs.values():
+                    if _source_rows(c,rows[0]['identity'])!=rows:
+                        raise ValueError('原计算登记已变化，请重新核对。')
+                if not need:
+                    return dict(direct_reference=True,pending=0,referenced=len(plan['cases']),
+                                dispatch=dispatch,reused_submission=True,sources=reuse_sources)
             if need:output_storage.verify(destination,self.root)
             if need and 'variable_profile' in plan['cases'][0]:
                 from variable_outputs import preflight
                 policy=json.loads(c.execute("SELECT value FROM settings WHERE key='resources'").fetchone()[0])
                 gate=preflight(self.root,plan['cases'][0]['variable_profile'],destination=destination,policy=policy)
                 if not gate['allowed']:raise ValueError(gate['reason'])
+            submitted_sha=checksum
+            if dispatch:
+                plan,submitted_sha=coverage.freeze(self.root,plan,checksum,reuse_sources,dispatch)
+                _proof_unchanged(scope,stamp)
             ident='batch_'+uuid.uuid4().hex
-            c.execute('INSERT INTO batches VALUES(?,?,?,?,?,?)',(ident,review,canonical(plan),checksum,'run',now()))
+            c.execute('INSERT INTO batches VALUES(?,?,?,?,?,?)',(ident,plan['id'],canonical(plan),submitted_sha,'run',now()))
             if 'site_recalculation' in plan:
                 from site_recalculation import attach
                 attach(c,plan,ident)
             c.execute('INSERT INTO batch_storage VALUES(?,?,?)',(ident,canonical(destination),digest(destination)))
             for case in plan['cases']:c.execute('INSERT INTO jobs(batch,idx,status,identity,updated) VALUES(?,?,?,?,?)',(ident,case['index'],'pending',case['identity'],now()))
-            self.event(c,ident,'submit',dict(review=review,case_count=len(plan['cases']),storage=destination))
-            for i,(source,rows) in refs.items():self._reference(c,ident,i,source,rows)
+            details=dict(review=plan['id'],case_count=len(plan['cases']),storage=destination)
+            if dispatch:details['dispatch_basis']=coverage.binding(plan)
+            self.event(c,ident,'submit',details)
+            if not dispatch:
+                for i,(source,rows) in refs.items():self._reference(c,ident,i,source,rows)
         result=dict(id=ident,reused_submission=False)
-        if refs:result.update(referenced=len(refs),pending=need)
+        if dispatch:result.update(dispatch=dispatch,referenced=len(reuse_sources)-need,pending=need)
+        elif refs:result.update(referenced=len(refs),pending=need)
         return result
 
     def control(self,ident,action):
@@ -500,6 +526,9 @@ class Queue:
         for b in batches:
             plan=json.loads(b.pop('plan'));b.pop('checksum');b.update(record_name=plan['record_name'],revision=plan['revision'],case_count=plan['case_count'],output_contract=plan.get('output_contract','monthly_period_v1'))
             b['storage']=output_storage.batch_destination(self.root,b['id'])
+            if plan.get('dispatch_basis'):
+                from coverage_dispatch import binding
+                b['dispatch_basis']=binding(plan)
             b['jobs']=[]
             for row in jobs:
                 if row['batch']!=b['id']:continue

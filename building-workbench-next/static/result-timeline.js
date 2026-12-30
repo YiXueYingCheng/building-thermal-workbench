@@ -83,7 +83,7 @@ function rtInventory(d){
  const tabs=[['month','月度概览'],...(rtHasDays(d)?[['daily','逐日冷热需求']]:[]),['source','输出清单与来源']];
  const sides=rtState.context?.sides;
  const context=sides?`<label>对照工况<select id="rt-side">${options(sides.map((s,i)=>[i,s.name]),rtState.context.side)}</select></label>`:'';
- return `${d.registered_status==='review'?'<p class="warning" role="status">此结果仍待复核。可在「输出清单与来源」查看接受说明。</p>':''}<div class="rt-navigation"><div class="rt-toolbar">${context}<label>查看月份<select id="rt-month">${options(monthChoices,rtState.month)}</select></label></div>
+ return LayerHistory.render(d)+`${d.registered_status==='review'?'<p class="warning" role="status">此结果仍待复核。可在「输出清单与来源」查看接受说明。</p>':''}<div class="rt-navigation"><div class="rt-toolbar">${context}<label>查看月份<select id="rt-month">${options(monthChoices,rtState.month)}</select></label></div>
  <div class="rt-tabs" role="group" aria-label="查看内容">${tabs.map(([k,v])=>`<button data-rt-tab="${k}" aria-pressed="false">${v}</button>`).join('')}${explorerEntry(rtReference(d,rtState))}${d.stack_selections?.length?'<button data-stack-open data-batch="'+esc(d.batch)+'" data-index="'+d.index+'">材料响应</button>':''}</div></div>
  <section data-rt-panel="month"></section>
  ${rtDayPanel(d)}

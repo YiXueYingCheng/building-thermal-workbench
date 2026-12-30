@@ -98,6 +98,55 @@
 .batch-report .batch-basis,.batch-one-filter {margin:12px 0;color:#476254;font-size:.88rem}
 .batch-report .batch-toolbar {border-top:1px solid var(--line);padding-top:12px}
 .batch-report .batch-result-grid {font-variant-numeric:tabular-nums}
+.bn-output {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px 16px;margin:14px 0;padding:14px 16px;border:1px solid #cdded3;border-radius:12px;background:#f7faf8;color:#24473c;font-size:.92rem;line-height:1.55;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.batch-place .bn-output {margin:10px 16px}
+.bn-output>* {min-width:0;margin:0}
+.bn-output p {margin:3px 0 0;color:#496257}
+.bn-output strong {font-size:1rem;font-weight:650}
+.bn-output .bn-accepted {grid-column:1/-1;display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 14px;border-bottom:1px solid #d3e1d8;padding:0 0 10px}
+.bn-output .bn-accepted strong {background:#dceddf;color:#1c533e;border-radius:5px;padding:3px 9px}
+.bn-output .bn-accepted span {flex:1 1 20rem;min-width:0;white-space:pre-wrap}
+.bn-output .bn-scope {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 20px;grid-column:1/-1}
+.bn-scope>div+div {padding-left:20px;border-left:1px solid #d3e1d8}
+.bn-output .bn-warnings {grid-column:1/-1;padding:9px 13px;background:#ebf2ee;border-radius:7px}
+.bn-output .bn-pending {background:#fff3df;color:#774314}
+.bn-output .bn-pending p {color:#72481e}
+.bn-output .bn-ground {font-weight:600}
+.bn-output .bn-rechecked {background:#edf2f5;color:#254655}
+.bn-output .bn-rechecked p {color:#435b67}
+.bn-output .bn-rechecked .bn-ground {color:#835419}
+.bn-output .bn-readings {grid-column:1/-1;min-width:0;background:#fff;padding:12px 14px;border:1px solid #d3e1d8;border-radius:8px}
+.bn-readings .bn-measures,.bn-readings .bn-months {display:grid;gap:6px 10px;margin:8px 0 0;grid-template-columns:repeat(auto-fit,minmax(min(100%,9.6rem),1fr))}
+.bn-readings dt {color:#496257;font-size:.86rem}
+.bn-readings dd {margin:0;line-height:1.35;color:#24523e;font-size:1.26rem;font-weight:650}
+.bn-readings dd small {font-size:.85rem;font-weight:500}
+.bn-readings p {font-size:.84rem}
+.bn-readings .bn-caption {margin-top:10px;padding-top:8px;border-top:1px solid #e1ebe5;font-weight:600}
+.bn-readings .bn-months {grid-template-columns:repeat(12,minmax(0,1fr));gap:4px}
+.bn-readings .bn-months div {text-align:center;border-radius:4px;padding:4px 1px;background:#f0f5f2}
+.bn-readings .bn-months dt {font-size:.78rem}
+.bn-readings .bn-months dd {font-size:.9rem}
+.bn-output .bn-readings {container-type:inline-size}
+@container (max-width:48rem){.bn-readings .bn-months {grid-template-columns:repeat(6,minmax(0,1fr))}}
+@container (max-width:25rem){.bn-readings .bn-months {grid-template-columns:repeat(3,minmax(0,1fr))}}
+.bn-output .bn-actions {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.bn-output button {justify-self:start;padding:6px 12px;min-height:36px;font-size:.9rem}
+.bn-output .bn-evidence[open],.bn-output .bn-evidence:last-child {grid-column:1/-1}
+.bn-output .bn-evidence[open]+.bn-actions {grid-column:1/-1}
+.bn-output .bn-evidence summary {cursor:pointer;font-weight:600;color:#285b48}
+.bn-output .bn-evidence details {margin:8px 0;border-top:1px solid #d3e1d8;padding-top:8px}
+.bn-output .bn-source {margin:10px 0;display:grid;gap:4px}
+.bn-output .bn-source>div {display:grid;grid-template-columns:minmax(8rem,22%) minmax(0,1fr);gap:2px 12px}
+.bn-output .bn-source dt {color:#4f655e}
+.bn-output .bn-source dd {margin:0}
+.bn-output .bn-evidence ol {margin:8px 0;padding-left:2.4em}
+.bn-output .bn-evidence li {white-space:pre-wrap;padding:4px}
+@media(max-width:720px){
+ .bn-output,.bn-output .bn-scope {grid-template-columns:minmax(0,1fr)}
+ .bn-output {padding:12px;gap:9px}
+ .bn-scope>div+div {padding:8px 0 0;border-left:0;border-top:1px solid #d3e1d8}
+ .bn-output .bn-source>div {grid-template-columns:minmax(0,1fr)}
+}
 .batch-place {margin:16px 0;border:1px solid #cadbd1;border-radius:12px;overflow-wrap:anywhere}
 .batch-place-picker,.batch-place-title {display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;padding:12px 16px}
 .batch-place-picker {background:#edf5ef;border-radius:11px}

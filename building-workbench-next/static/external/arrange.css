@@ -1,0 +1,56 @@
+.ar-layout{display:grid;grid-template-columns:minmax(0,1.14fr) minmax(358px,1fr);gap:18px;align-items:start}
+.ar-form,.ar-aside{display:grid;gap:15px}
+.ar-part,.ar-result{padding:clamp(15px,1.55vw,24px);background:white}
+.ar-part h2,.ar-result h2{font-size:20px}
+.ar-title,.ar-quick,.ar-extra,.ar-rows>div,.ar-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between}
+.ar-title{margin:0 0 15px}
+.ar-title>span,.ar-quick>span,.ar-info>span,.ar-metrics span,.ar-rows span,.ar-bar>span{font-size:14px;color:var(--muted)}
+.ar-title .text,.ar-extra .text,.ar-quick .text{font-size:14px;padding:4px}
+.ar-quick{justify-content:flex-start;margin:10px 0}
+.ar-quick .plain{padding:6px 12px;font-size:14px}
+.ar-pairs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}
+.ar-info{display:flex;flex-direction:column;gap:6px}
+.ar-info strong{font-size:16px;font-weight:600;padding:9px 0}
+.ar-weather{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:12px}
+.ar-weather button{min-height:44px}
+.ar-layout [data-weather-note]{margin:6px 0}
+.ar-optics{margin-top:12px;background:#f1f6f1;padding:12px 15px;border-radius:10px}
+.ar-optics .ar-pairs{margin:0}
+.ar-layout .between{flex-wrap:wrap}
+.ar-divider{margin-top:18px;padding-top:17px;border-top:1px solid var(--line)}
+.ar-more{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)}
+.ar-rows{margin-bottom:14px}
+.ar-rows>div{padding:9px 0;border-bottom:1px solid var(--line)}
+.ar-chip{border-radius:7px;background:#edf5ef;color:var(--green);padding:5px 10px;font-size:13px}
+.ar-bar{justify-content:flex-start}
+.ar-focus{border-top:3px solid #326950}
+.ar-focus [data-runcheck]{margin:14px 0 1px;width:100%}
+.ar-extra{border-top:1px solid var(--line);margin:5px 0 0;padding:10px 0 5px}
+.ar-extra div{flex:1 1 130px}
+.ar-result{border:1px solid #c1d6c7;border-radius:16px;box-shadow:var(--shadow)}
+.ar-result h3{font-size:17px;margin-top:22px;margin-bottom:6px}
+.ar-result p{margin:6px 0}
+.ar-result .ar-info{padding:11px;background:#f3f7f4;border-radius:10px}
+.ar-result .ar-info strong{padding:0;font-size:14px}
+.ar-warn{background:#fff7e6;border-left:3px solid #c19348;color:#725226;padding:13px 14px;font-size:14px}
+.ar-eyebrow{font-size:13px;color:#37725a}
+.ar-result code{display:block;word-break:break-all;font:13px/1.6 Consolas,monospace;color:var(--muted);margin:5px 0 12px}
+.ar-result ul{padding-left:19px;font-size:14px;margin:6px 0}
+.ar-result li+li{margin:5px 0}
+.ar-result details{border-top:1px solid var(--line);font-size:14px}
+.ar-metrics{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:11px;overflow:hidden;margin-top:14px}
+.ar-metrics>div{padding:12px 15px;background:#f0f6f1}
+.ar-metrics strong{display:block;font-size:20px;color:var(--green)}
+.ar-scroll{max-height:295px;overflow:auto;overscroll-behavior:contain}
+.ar-table{width:100%;border-collapse:collapse;font-size:14px;text-align:left;table-layout:fixed}
+.ar-table td,.ar-table th{padding:9px 7px;border-bottom:1px solid #dbe4dd;overflow-wrap:anywhere}
+.ar-table th{background:#eff5ef;position:sticky;top:0;z-index:1}
+.ar-table small{display:block;font-size:11px}
+.ar-commit{padding-top:14px;border-top:1px solid #bfd0c7}
+.ar-commit .actions{margin:12px 0}
+.ar-aside [data-report]{scroll-margin-top:110px}
+.ar-form.inactive{opacity:.75}
+@media(max-width:860px){.ar-layout{grid-template-columns:1fr}.ar-bar{display:none}.ar-aside [data-report]{scroll-margin-top:80px}}
+@media(max-width:510px){.ar-weather,.ar-more{grid-template-columns:1fr}.ar-weather .plain{justify-self:start}.ar-layout .ar-title{gap:7px}.ar-part,.ar-result{padding:13px}.ar-title h2{font-size:18px}.ar-table td,.ar-table th{font-size:13px;padding:8px 4px}.ar-metrics>div{padding:10px}.ar-metrics strong{font-size:17px}.ar-metrics span{font-size:13px}.ar-layout .ar-pairs{gap:9px}}
+
+.ar-sample{background:#f2f7f4;border-radius:10px;padding:14px;margin:16px 0 0}.ar-sample h3{margin-top:0}.ar-sample p:last-child{margin-bottom:0}

@@ -53,6 +53,11 @@ class PreparationLifecycleTests(unittest.TestCase):
   for i,c in enumerate(p['cases']):self.db.execute('INSERT INTO jobs VALUES(?,?,?,NULL)',(name,i,status))
   self.db.commit()
  def status(self):return ps.Submissions(self.root).review(self.ident,self.checksum)
+ def test_recorded_identity_cannot_fall_back_to_legacy_status(self):
+  self.batch();self.db.execute('ALTER TABLE jobs ADD COLUMN identity TEXT');self.db.commit()
+  for value,kind in ((None,'unknown'),('different','unknown'),('physical-and-output-identity','finished')):
+   self.db.execute('UPDATE jobs SET identity=?',(value,));self.db.commit()
+   self.assertEqual(self.status()['kind'],kind)
  def receipt(self):return dict(id='setprep_'+'b'*32,state='prepared',created='now',message='尚未提交',plan=dict(cases=1),cases=[dict(role='fixed',site_id='city',review_id=self.ident,plan_sha256=self.checksum,batch_id=None)])
  def test_unsubmitted_then_exact_submission_tracks_live_status(self):
   self.assertEqual(self.status()['kind'],'unsubmitted');self.batch(status='running');self.assertEqual(self.status()['kind'],'submitted')

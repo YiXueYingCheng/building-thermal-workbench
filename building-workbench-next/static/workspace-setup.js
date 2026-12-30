@@ -6,6 +6,7 @@ renderNav=function(){
  libraryTitles.sources=S.boot.workspace?.standalone?'导入来源':'原平台来源';
  if(S.record)beforeSetupNav();
  else nav.innerHTML='<button type="button" data-view="execution" aria-pressed="'+(S.view==='execution')+'">计算队列</button><button type="button" data-view="material-library" aria-pressed="'+(S.view==='material-library')+'">公用材料库</button>';
+ if(!S.record&&S.boot.external_models)nav.insertAdjacentHTML('afterbegin','<button type="button" data-view="external" aria-pressed="'+(S.view==='external')+'">外部研究库</button>');
  nav.insertAdjacentHTML('afterbegin','<button type="button" data-view="workspace" aria-pressed="'+(S.view==='workspace')+'">工作区设置</button>');
 };
 const setupDisclosures=new Map();
@@ -35,9 +36,11 @@ function setupResources(w){
  <p>按气象站选取 EPW，可引用原文件或保存副本。</p>
  <div class="actions"><button data-weather-action="open">导入 EPW 气象</button><button data-wd-section="library">查看气象登记</button></div></article>
  <article class="setup-resource"><div class="setup-resource-head"><h3>建筑模型</h3></div>
+ ${S.boot.external_models?`<p>打开 EnergyPlus 模型或已有 SQL 结果。只读查看无需先登记引擎或气象。</p>
+ <div class="actions"><button data-external-go="pick">打开 IDF、epJSON 或 SQL</button></div>`:''}
  <p>从 DeST 项目数据库（.accdb / .mdb）读取建筑、房间和围护构造。</p>
- <div class="actions"><button data-import-action="open"${missing.length?' disabled aria-describedby="setup-building-missing"':''}>导入建筑模型</button></div>
- ${missing.length?'<p class="setup-needed" id="setup-building-missing">请先'+missing.join('、')+'。</p>':''}
+ <div class="actions"><button data-import-action="open"${missing.length?' disabled aria-describedby="setup-building-missing"':''}>导入 DeST 建筑模型</button></div>
+ ${missing.length?'<p class="setup-needed" id="setup-building-missing">导入 DeST 前请先'+missing.join('、')+'。</p>':''}
  <details id="setup-building-help" class="setup-disclosure"><summary>导入前准备</summary><div>${buildingImportPreparation()}${buildingImportFileHelp()}</div></details></article>
  <article class="setup-resource"><div class="setup-resource-head"><h3>研究材料</h3></div><p>创建材料、比较保存版本，并查看可用的构件和层位。</p>
  <div class="actions"><button data-view="material-library">打开材料库</button></div>${miSupportMarkup(S.boot.material_support)}</article>

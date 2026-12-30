@@ -34,6 +34,9 @@ def resolve(record,catalog,base):
  profile=b.pop('usage_profile',None);b.pop('envelope_overrides',None);b.pop('library_constructions',None)
  if b!=s['building']:raise ValueError('建筑几何、身份或来源已改变；请重新登记来源。')
  content=copy.deepcopy(verify(profile,'usage')['content'] if profile else base);validate_content(content,base)
+ if s.get('native_import'):
+  from external_models.native_operations import usage_check
+  usage_check(s,content)
  op=f['condition']['operation']
  if set(op)-{'mode','settings','load_basis','overrides'} or op.get('settings')!='ordinary_usage' or op.get('load_basis')!='sensible_demand':raise ValueError('普通建筑运行字段尚未适配。')
  if op.get('mode') not in ('controlled','natural','both'):raise ValueError('请选择自然室温、温控或两种模式。')
@@ -43,7 +46,13 @@ def resolve(record,catalog,base):
   room['loads']={k:actual_pair(v,room['area_m2']) for k,v in room['loads'].items()}
   override=overrides.get(room['id'],{})
   if not isinstance(override,dict) or set(override)-{*TEMPERATURES,'available'}:raise ValueError('运行覆盖仅支持四个启停温度与可用时段。')
-  if override:room['hvac'].update(copy.deepcopy(override));validate_hvac(room['hvac'])
+  if override:
+   room['hvac'].update(copy.deepcopy(override))
+   if s.get('native_import'):
+    a=room['hvac']['available']
+    if isinstance(a,dict) and 'weekend'in a:a.setdefault('sunday',copy.deepcopy(a['weekend']))
+    validate_hvac(room['hvac'],native=True)
+   else:validate_hvac(room['hvac'])
  return record,content
 
 def capability(record,catalog):
@@ -84,7 +93,7 @@ def preview(record,catalog):
   apply(m,record);envelope=inventory(m)
  return dict(base=base,selected=record['factors']['building'].get('usage_profile',{}).get('content',base),walls=[],
   source_model=job['model'],eligible=True,usage_sources=s['usage_sources'],
-  gain_defaults=gain_defaults(m),envelope=envelope,source_notes=s['notes'])
+  gain_defaults={} if s.get('native_import') else gain_defaults(m),envelope=envelope,source_notes=s['notes'],**({'native_import':s['native_import']} if s.get('native_import') else {}))
 
 def compile_case(record,site_id,catalog,reader,operation_mode=None):
  from model_adapter import NotSupported,changes
@@ -115,18 +124,27 @@ def compile_case(record,site_id,catalog,reader,operation_mode=None):
  if len(m.get('Timestep',{}))!=1:raise ValueError('原建筑没有唯一的求解步长设置。')
  next(iter(m['Timestep'].values()))['number_of_timesteps_per_hour']=60//record['numerics']['step_minutes']
  period=record['factors']['scope']['period'];rp=next(iter(m['RunPeriod'].values()))
- for k,v in zip(('begin_month','begin_day_of_month','end_month','end_day_of_month'),period):rp[k]=v
- days=(dt.date(2025,*period[:2])-dt.date(2025,1,1)).days
- rp['day_of_week_for_start_day']=('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday')[days%7]
+ if s.get('native_import'):
+  from external_models.native_operations import apply_time
+  apply_time(m,s,period)
+ else:
+  for k,v in zip(('begin_month','begin_day_of_month','end_month','end_day_of_month'),period):rp[k]=v
+  days=(dt.date(2025,*period[:2])-dt.date(2025,1,1)).days
+  rp['day_of_week_for_start_day']=('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday')[days%7]
  effective=resolve(record,catalog,s['usage'])[1]
  report=dict(adapter=ADAPTER,site_id=site_id,city=site['name'],mode=mode,period=period,step_minutes=record['numerics']['step_minutes'],
   source_model=s['models'][mode],weather=site['weather'],dependencies=s['dependencies'],source_notes=s['notes'])
  report['time_basis']=dict(statistics_period=copy.deepcopy(period),statistics_days=(dt.date(2025,*period[2:])-dt.date(2025,*period[:2])).days+1,
   weather_prehistory_days=0,warmup_strategy='source_model',warmup_parameters={k:v for k,v in next(iter(original['Building'].values())).items() if 'warmup' in k or 'convergence' in k},
-  start_day_of_week=rp['day_of_week_for_start_day'],statistics_basis='实际天气运行时段；不含求解器预热',continuous_weather_prehistory=False)
+  start_day_of_week=rp.get('day_of_week_for_start_day','UseWeatherFile'),statistics_basis='实际天气运行时段；不含求解器预热',continuous_weather_prehistory=False)
  if adaptation:report['weather_adaptation']=adaptation
- m,report=apply_configuration(m,report,record,effective,reader,mode,source=original)
+ if s.get('native_import'):
+  from external_models import native_operations as native
+  m,report=native.apply_configuration(m,report,record,s,effective,mode)
+ else:
+  m,report=apply_configuration(m,report,record,effective,reader,mode,source=original)
  applied=apply_overrides(m,record['factors']['building'].get('envelope_overrides',{}),s['envelope'])
+ if s.get('native_import'):native.pin_back(m,s['envelope'],applied)
  from ordinary_materials import apply as apply_material
  material=apply_material(m,record,s)
  if material:report['material_application']=material

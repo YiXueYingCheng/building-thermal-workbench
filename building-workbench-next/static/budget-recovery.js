@@ -10,7 +10,18 @@ document.addEventListener('click',async event=>{
  const button=event.target.closest('[data-historical-budget]');
  if(!button)return;
  event.stopPropagation();
- const review=button.dataset.historicalBudget,checksum=button.dataset.checksum;
+ const pin=button.hasAttribute('data-linked-history')?S.foldedBudget:null;
+ if(button.hasAttribute('data-linked-history')&&!pin?.historical)return;
+ await openHistoricalBudget(button,button.dataset.historicalBudget,button.dataset.checksum,pin);
+},true);
+function checkHistoricalBudget(budget,review,checksum,pin){
+ if(budget.id!==review||budget.plan_sha256!==checksum||
+    pin&&(pin.id!==review||pin.plan_sha256!==checksum||budget.record_id!==pin.record_id||budget.revision!==pin.revision||
+          pin.daily&&budget.daily_record_sha256!==pin.daily))
+  throw Error('原预算与保存的方案版本或清单不一致，请从原方案重新打开。');
+ return budget;
+}
+async function openHistoricalBudget(button,review,checksum,pin=null){
  const key=review+checksum;
  const position=recentCandidate(historicalBudgetPositions,key,{scroll:0,expanded:[]},5);
  const dialog=readingDialog(button,'历史预算'),body=dialog.querySelector('.rs-month-body');
@@ -28,29 +39,43 @@ document.addEventListener('click',async event=>{
  async function read(force){
   refresh.disabled=true;body.textContent='正在核对原清单与预算…';
   try{
-   const budget=await historicalBudgetReads.read(key,()=>api('/api/plan-workflow/historical-budget',{review,plan_sha256:checksum}),()=>!force);
+   const budget=await historicalBudgetReads.read(key,async()=>checkHistoricalBudget(
+    await api('/api/plan-workflow/historical-budget',{review,plan_sha256:checksum}),review,checksum,pin),()=>!force);
    if(!dialog.open)return;
-   body.innerHTML=`<h3>${esc(budget.record_name)} · v${esc(budget.revision)}</h3><p>清单生成于 ${esc(budget.plan_created.replace('T',' '))} · ${budget.case_count} 个算例</p><p class="muted">用原清单和核对时的设备、实测样本估算。</p>`+calculationBudgetView({...budget,historical:true},budget,true);
+   checkHistoricalBudget(budget,review,checksum,pin);
+   const scope=budget.dispatch?'原安排 '+Number(budget.dispatch.requested)+' 份':budget.reuse_review?'原安排 '+Number(budget.reuse_review.requested)+' 份，进入预算 '+Number(budget.case_count)+' 份':Number(budget.case_count)+' 个算例';
+   body.innerHTML=`<h3>${esc(budget.record_name)} · v${esc(budget.revision)}</h3><p>清单生成于 ${esc(budget.plan_created.replace('T',' '))} · ${scope}</p><p class="muted">历史预算只读。按原清单核对当前可用的结果与资源，不能在此提交。</p>`+calculationBudgetView({...budget,historical:true},budget,true);
    body.querySelectorAll('details').forEach((el,i)=>{el.open=position.expanded[i]||false;});
    body.scrollTop=position.scroll;
   }catch(error){if(dialog.open)body.textContent=error.message;}
   finally{refresh.disabled=false;}
  }
  refresh.onclick=()=>read(true);await read(false);
-},true);
+}
+function showHistoricalBudgetPage(pin){
+ pageBudgetRead=null;S.executionReview=null;S.calculationBudget=null;S.budgetError='';
+ S.foldedBudget={...pin,historical:true};
+ render();
+ const button=document.querySelector('[data-linked-history]');
+ if(!button||S.view!=='execution')return;
+ button.scrollIntoView({block:'center',behavior:'instant'});
+ return openHistoricalBudget(button,pin.id,pin.plan_sha256,pin);
+}
 function budgetTime(n){return n>=3600?format(n/3600,2)+' 小时':format(n/60,1)+' 分钟';}
 function budgetRange(r,fn){return r?`${fn(r.min)} ～ ${fn(r.max)}（中位数折算 ${fn(r.median)}）`:'暂无足够的同类实测样本';}
 // A budget is a dated reading of one frozen plan; submission checks the current state again.
 const budgetReads=new Map();
 function readCalculationBudget(p,refresh=false){
  const queue=S.execution;
- const key=JSON.stringify([p.id,p.plan_sha256,S.outputStorage?.default,queue?.resources,
+ const submitted=p.existing_batch?.id;
+ const key=JSON.stringify([p.id,p.plan_sha256,submitted,S.outputStorage?.default,queue?.resources,
   queue?.batches?.map(batch=>[batch.id,batch.jobs.map(job=>[job.idx,job.status,job.attempt])])]);
  const previous=budgetReads.get(key);
  if(previous&&(!refresh||previous.pending))return previous.promise;
  const entry={pending:true};
- entry.promise=api('/api/calculation-budget',{review_id:p.id,plan_sha256:p.plan_sha256}).then(d=>{
-  if(d.id!==p.id||d.plan_sha256!==p.plan_sha256)throw Error('预算与当前清单不一致，请重新读取。');
+ entry.promise=api('/api/calculation-budget',{review_id:p.id,plan_sha256:p.plan_sha256,...(submitted?{submitted_batch:submitted}:{})}).then(d=>{
+  if(d.id!==p.id||d.plan_sha256!==p.plan_sha256||submitted&&(d.submitted_batch!==submitted||d.read_only!==true))
+   throw Error('预算与当前清单或已提交批次不一致，请重新读取。');
   return d;
  }).catch(error=>{if(budgetReads.get(key)===entry)budgetReads.delete(key);throw error;}).finally(()=>{
   entry.pending=false;
@@ -98,8 +123,12 @@ function foldPendingBudget(){
  requestAnimationFrame(()=>document.querySelector('[data-action="reopen-budget"]')?.focus());
 }
 function foldedBudgetView(plan){
+ if(plan.historical)return `<section class="section budget-page"><header class="budget-page-head">
+  <div><h2>历史预算 · 只读</h2><p>原方案 v${esc(plan.revision)} · ${esc(plan.created.replace('T',' '))}</p></div>
+  <button type="button" data-linked-history data-historical-budget="${esc(plan.id)}" data-checksum="${esc(plan.plan_sha256)}">继续查看历史预算</button>
+  </header></section>`;
  return `<section class="section budget-page"><header class="budget-page-head"><div><h2>已收起的预算</h2>
- <h3>${esc(plan.record_name)}</h3><p>v${esc(plan.revision)} · ${esc(plan.case_count)} 个算例</p></div>
+ <h3>${esc(plan.record_name)}</h3><p>v${esc(plan.revision)} · ${esc(plan.reuse_review?.requested??plan.case_count)} 个算例</p></div>
  <button type="button" data-action="reopen-budget">继续查看预算</button></header></section>`;
 }
 // Only the estimate runs in the background. Identity checks and explicit submission
@@ -119,6 +148,8 @@ async function readBudgetPage(plan,refresh,place){
  if(S.view!=='execution'||!section)return;
  const old=section.querySelector('#calculation-budget');
  if(old)old.outerHTML=calculationBudgetView();
+ const heading=section.querySelector('.budget-reading-bar h2');
+ if(heading)heading.textContent=executionBudgetHeading(plan,S.calculationBudget);
  if(place&&S.calculationBudget)restoreBudgetPlace(section,place);
 }
 function showBudgetPage(plan,budget=null,dailyRecordSha=null){
@@ -159,7 +190,7 @@ function launchSpaceView(s,live=false){
   return `<div class="launch-drive${short?' short':''}" title="${esc(exact)}">
    <div><strong>${name} ${esc(drive)}</strong><b>${short?'还差 '+launchAmount(r.shortage_bytes):'够用'}</b></div>
    <p>扣除预留后 <strong>${launchAmount(r.available_bytes)}</strong> · 需 ${launchAmount(extra(r))}</p>
-   <span class="launch-line" aria-hidden="true"><i style="width:${ratio}%"></i></span>
+   <progress class="launch-line" aria-hidden="true" value="${ratio}" max="100"></progress>
    ${r.free_bytes<r.reserve_bytes?'<small>还差 '+launchAmount(r.reserve_bytes-r.free_bytes)+' 才达到预留线</small>':''}
    ${r.peer_bytes?'<small>其中其他工作台占用 '+launchAmount(r.peer_bytes)+'</small>':''}
   </div>`;
@@ -171,20 +202,41 @@ function launchSpaceView(s,live=false){
   <small>${next}${scope}${peers}${live?'':'只核对下一项的本机磁盘。实际启动还要检查内存、并发名额和其他工作台的占用。'}</small>
  </section>`;
 }
+function budgetSourceBadge(c,source){
+ return c.layer_history?LayerHistory.badge({model_sha256:source.model_sha256??c.reuse_model_sha256,layer_history:c.layer_history}):'';
+}
 function budgetSourceLink(c){
  const source=c?.reuse_source;
  if(!source)return '';
  const query=new URLSearchParams({panel:'case',section:'result',batch:source.batch,index:source.index,sha:source.result_sha256,fromBudget:1});
  return `<div class="budget-source"><a href="?${esc(query)}" target="_blank" rel="noopener">只读查看原结果 ↗</a>
-  <small>批次尾号 ${esc(source.batch.slice(-8))} · 算例 ${Number(source.index)+1}</small>
+  <small>批次尾号 ${esc(source.batch.slice(-8))} · 算例 ${Number(source.index)+1}${budgetSourceBadge(c,source)}</small>
   ${source.display_scope?'<small class="source-scope">仅限原用途 · '+esc(source.display_scope)+'</small>':''}</div>`;
+}
+function budgetLayerNote(info){
+ if(!info?.total)return '';
+ const {legacy,corrected,unknown,total,editor}=info;
+ const status=legacy?'legacy':unknown?'unknown':'corrected';
+ const title=legacy===total?'这份预算沿用旧层序':legacy?'部分预算输入沿用旧层序':unknown?'预算输入层序待核':'预算输入层序已核对';
+ const parts=[];
+ if(legacy===total&&info.detail)parts.push(info.detail);
+ if(legacy&&legacy<total)parts.push(legacy+' 份沿用旧层序。');
+ if(corrected)parts.push(corrected+' 份输入的外墙和屋面层序与源表一致。');
+ if(unknown)parts.push(unknown+' 份输入尚未核实层序。');
+ if(legacy)parts.push('旧层序结果不能代表修正后的表现。');
+ let link='';
+ if(legacy===total&&editor){
+  const query=new URLSearchParams({panel:'editor',record:editor.record,revision:editor.revision,layerCheck:1});
+  link=` <a href="/?${esc(query)}" target="_blank" rel="noopener">回原方案 v${esc(editor.revision)} 核对层序 ↗</a>，选择「另存修正版」后重新准备预算。`;
+ }
+ return `<div class="layer-history" role="note" data-layer-history="${status}" data-budget-layer="${status}"><strong>${title}</strong> ${esc(parts.join(''))}${link}</div>`;
 }
 function storageBudgetView(d){
  const s=d.storage;if(!s)return '';
  if(s.reference_only)return `<p>已准备的输入占 ${budgetBytes(s.prepared_bytes)}。按当前原件核对，无需另存结果副本。</p>
  ${(s.observations||[]).map(x=>`<p>${esc(x.city)} · 本清单原运行采样最大 ${budgetBytes(x.peak_bytes)}，最近一次 ${budgetBytes(x.last_bytes)}。${x.finalized?'采样已结束':'观测中'}${x.adequate?'':'，覆盖情况待核对'}。</p>`).join('')}`;
  return `<section class="well" id="storage-budget"><h3>磁盘空间预算</h3>${outputStorageBudget(s)}<div class="metrics"><span><strong>${budgetBytes(s.capacity?.target_free_bytes??d.machine.disk_free_gib*2**30)}</strong>结果位置可用</span><span><strong>${budgetBytes(d.policy.disk_reserve_gib*2**30)}</strong>保留空间</span><span><strong>${budgetBytes(s.available_after_reserve_bytes)}</strong>扣除保留后的余量</span></div>
- <p>本清单已准备输入占用：${budgetBytes(s.prepared_bytes)}，已包含在当前磁盘占用中。</p><p>新增执行模型副本：${budgetBytes(s.execution_model_copy_bytes)}。这里只计模型文件，输出与日志另计。</p>
+ <p>本清单已准备输入占用：${budgetBytes(s.prepared_bytes)}，已包含在当前磁盘占用中。</p><p>新增执行模型副本：${budgetBytes(s.execution_model_copy_bytes)}。${s.dispatch_review_bytes?`派发清单另占 ${budgetBytes(s.dispatch_review_bytes)}。`:'这里只计模型文件，'}输出与日志另计。</p>
  <p><strong>预计新增成果保留量：</strong>${budgetRange(d.additional_retained_bytes,budgetBytes)}。</p><p><strong>历史采样空间参考：</strong>${budgetRange(s.historical_peak_allocation_bytes,budgetBytes)}。</p>
  ${s.historical_peak_allocation_bytes&&s.historical_peak_allocation_bytes.max>s.available_after_reserve_bytes?'<p class="warning">历史采样空间参考的上沿超过扣除保留后的余量；请缩小批次或另行安排存储。</p>':''}
  ${s.unknown_peak_cases?`<p class="muted">${s.unknown_peak_cases} 个需算任务缺少足够的同类完整采样；当前不能给出整批运行空间预测。</p>`:''}
@@ -193,14 +245,29 @@ function storageBudgetView(d){
  ${d.groups.some(g=>g.observed_peak_range)?`<details><summary>同类已完成样本</summary>${d.groups.filter(g=>g.observed_peak_range).map(g=>`<p>${esc(modes[g.mode])} · ${g.disk_sample_count} 个合格采样：${budgetRange(g.observed_peak_range,budgetBytes)}${g.disk_sample_count<3?'；样本不足，仅展示实测参考':''}。</p>`).join('')}</details>`:''}
  ${s.excluded_disk_observations?`<p class="muted">${s.excluded_disk_observations} 份采样记录未通过核对，未用于估算。</p>`:''}</section>`;
 }
-function budgetCaseGroup(p,d,reuse){
- const label=reuse?'可复用':'还要算',cases=d.cases.filter(c=>c.reusable===reuse);
- const count=`<span class="budget-count"><span>${label}</span><strong>${cases.length}</strong><small>项</small></span>`;
+function budgetCaseGroup(p,d,reuse,shown=[]){
+ const external=d.external_reuse?.length>0;
+ const label=external?(reuse?'整份可复用':'完整输出需算'):(reuse?'可复用':'还要算'),cases=d.cases.filter(c=>c.reusable===reuse);
+ if(reuse&&d.reuse_review)cases.unshift(...d.reuse_review.checks.filter(c=>c.reusable));
+ const count=`<span class="budget-count"><span>${label}</span><strong>${cases.length}</strong><small>${external?'份':'项'}</small></span>`;
  if(!cases.length)return `<div class="budget-group empty">${count}<span class="budget-cities">—</span></div>`;
- const names=[...new Set(cases.map(c=>c.city))];
+ const locations=new Map();
+ for(const item of cases){
+  const key=item.site_id||item.city;
+  if(!locations.has(key))locations.set(key,{city:item.city,labels:new Set()});
+  locations.get(key).labels.add(item.mode==='natural'?'自然室温':'温控');
+ }
+ const names=[...locations.values()].map(({city,labels})=>d.reuse_review?
+    city+'（'+[...labels].join('、')+'）':city);
+ const linked=c=>shown.some(x=>x.site_id===c.site_id&&x.mode===c.mode);
+ function source(c){
+  if(linked(c))return '';
+  if(c.source)return budgetSourceBadge(c,c.source)+globalThis.ArrangementReuse.sourceLink(c);
+  return reuse&&d.reusable>1?budgetSourceLink(c):'';
+ }
  return `<details class="budget-group ${reuse?'reusable':'compute'}" ${queueDetailAttributes(p.id,reuse?'reuse':'compute')}>
  <summary>${count}<span class="budget-cities">${esc(resultSitePreview(names))} <span aria-hidden="true">⌄</span></span></summary>
- <ul>${cases.map(c=>`<li><strong>${esc(c.city)}</strong><small>${esc(modes[c.mode]||c.mode)} · ${esc(c.reason)}</small>${reuse&&cases.length>1?budgetSourceLink(c):''}</li>`).join('')}</ul></details>`;
+ <ul>${cases.map(c=>`<li><strong>${esc(c.city)}</strong><small>${esc(modes[c.mode]||c.mode)} · ${esc(c.reason)}</small>${source(c)}</li>`).join('')}</ul></details>`;
 }
 function budgetDiskWarning(d){
  if(d.storage?.reference_only)return '';
@@ -211,12 +278,41 @@ function budgetDiskWarning(d){
  return '';
 }
 function budgetDecisionKey(d){
+ if(d.direct_result)return JSON.stringify(['direct_result',d.direct_result]);
  const disk=d.storage.startup;
- return JSON.stringify([d.cases.map(c=>[c.index,c.reusable,c.cache_invalid,c.reuse_source]),d.storage.destination,
+ return JSON.stringify([d.cases.map(c=>[c.index,c.reusable,c.cache_invalid,c.reuse_source]),d.dispatch,d.coverage_decision,
+  d.dispatch&&d.reuse_review?.signature,d.storage.destination,
   budgetDiskWarning(d),disk?.fits,disk?.checks?.map(c=>[c.role,c.shortage_bytes>0]),d.storage.variables?.preflight?.allowed,d.policy]);
 }
-function budgetAction(p,d,standalone){
+function budgetSubmitBlocked(p,d){
+ if(S.boot?.simulation_allowed===false||p?.historical||p?.existing_batch||d?.read_only||d?.direct_result)return true;
+ if(!d?.dispatch)return false;
+ const info=globalThis.ArrangementReuse?.dispatchPlan?.(d,p);
+ return !info?.valid||info.registered||info.plan.pending===0;
+}
+function budgetAction(p,d,standalone,dispatch){
  if(p.historical)return '';
+ if(!d&&(p.direct_result||p.native_reuse?.reused||p.dispatch))return '';
+ if(dispatch){
+  const back=standalone?'':'<button type="button" data-view="editor">返回编辑方案</button>';
+  if(!dispatch.valid)return '';
+  if(dispatch.registered){
+   const id=dispatch.batch?.id|| (typeof dispatch.batch==='string'?dispatch.batch:'');
+   return `<aside class="budget-decision"><h4>已登记 · 无需重复提交</h4><p>原结果可直接查看。计算进度以原批次为准。</p>
+    ${id?`<button type="button" data-prepared-batch="${esc(id)}">查看原批次</button>`:''}${back}</aside>`;
+  }
+  if(dispatch.plan.pending===0)return `<aside class="budget-decision native-finish"><h4>无需提交</h4>
+    <p>打开对应的原结果即可，不新建批次。</p>${back}</aside>`;
+  if(S.boot?.simulation_allowed===false)return `<aside class="budget-decision native-finish"><h4>只核对预算</h4>
+    <p>仅待算名单中的 ${dispatch.plan.pending} 份计入耗时和空间估算。其余 ${dispatch.plan.reused} 份直接复用。</p>
+    <p>本次隔离体验不会提交计算。</p>${back}</aside>`;
+ }
+ if(d?.direct_result)return `<aside class="budget-decision native-finish"><h4>无需提交</h4>
+  <p>直接查看原结果即可。要改变工况，请回到方案编辑。</p>
+  ${standalone?'':'<button type="button" data-view="editor">返回编辑方案</button>'}</aside>`;
+ if(S.boot?.simulation_allowed===false)return `<aside class="budget-decision native-finish"><h4>输入与预算核对</h4>
+ <p>${d?'已完成预算核对。':'正在核对预算。'}方案和输入已保留。本次隔离体验到此为止，不会提交计算。</p>
+ <button class="primary" type="button" data-view="editor">返回编辑方案</button></aside>`;
  const dest=d?.storage?.destination;
  if(p.existing_batch)return `<aside class="budget-decision"><h4>已提交</h4><p>本次核对显示相同输入当前可复用的结果。</p>
  <button class="primary" data-prepared-batch="${esc(p.existing_batch.id)}">查看原批次</button>
@@ -226,12 +322,12 @@ function budgetAction(p,d,standalone){
  const only=d?.storage?.reference_only,waiting=d?.storage?.startup&&d.storage.startup.fits!==true;
  return `<aside class="budget-decision"><h4>${only?'全部可复用':standalone?'已有预算':'提交到计算队列'}</h4>
  ${only?'<p>只登记原结果的引用，不启动计算，不另存副本。原件或用途有变化时，先请你重新确认。</p>':dest?`<p>结果保存到 <strong>${esc(dest.label)}</strong></p><small class="budget-path">${esc(dest.path)}</small>`:'<p>核对预算与结果保存位置后可以提交。</p>'}
- ${!only&&d?.reusable?`<small>先登记 ${d.reusable} 项复用，另有 ${d.needs_compute} 项进入队列。</small>`:''}
+ ${dispatch?`<small>只提交待算名单中的 ${dispatch.plan.pending} 份。已复用的 ${dispatch.plan.reused} 份不重复排队。</small>`:!only&&d?.reusable?`<small>先登记 ${d.reusable} 项复用，另有 ${d.needs_compute} 项进入队列。</small>`:''}
  ${waiting?'<strong class="budget-wait">可以排队，当前需等待</strong>':''}
  ${d&&S.changedSubmitBudget===d?'<p class="warning" role="status">提交前发现复用来源、资源状态或保存位置发生变化。请查看最新预算，再次确认。</p>':''}
  <button type="button" class="primary" ${button}${dest?'':' disabled'}>${standalone?'前往确认提交':only?'确认登记复用':waiting?'确认排队等待':'确认提交到队列'}</button>
  ${standalone?'<small role="status" data-submit-status></small>':''}
- ${dest&&!standalone?`<small>${d.needs_compute===0?'全部可复用；提交时再次核验。':`整份清单共 ${p.case_count} 项，其中 ${d.needs_compute} 项需要计算。`}</small>`:''}</aside>`;
+ ${dest&&!standalone&&!dispatch?`<small>${d.needs_compute===0?'全部可复用，提交时再次核验。':`整份清单共 ${d.reuse_review?.requested??p.case_count} 项，其中 ${d.needs_compute} 项需要计算。`}</small>`:''}</aside>`;
 }
 function calculationBudgetView(p=S.executionReview,d=S.calculationBudget,standalone=false){
  if(!p)return '';
@@ -239,14 +335,30 @@ function calculationBudgetView(p=S.executionReview,d=S.calculationBudget,standal
  const reading=!standalone&&pageBudgetRead?.plan===p;
  const refresh=standalone?'':`<button data-action="refresh-calculation-budget"${reading?' disabled':''}>${S.budgetError?'重试估算':'刷新预算'}</button>`;
  const head=`<header class="budget-summary-head"><h3>算例去向</h3>${refresh}</header>`;
- const start=`<div ${standalone?'':'id="calculation-budget"'} class="calculation-budget"><div class="budget-layout"><section class="budget-breakdown">${head}`;
+ const start=`<div ${standalone?'':'id="calculation-budget"'} class="calculation-budget">${valid?budgetLayerNote(d.budget_layers):''}<div class="budget-layout"><section class="budget-breakdown">${head}`;
  if(!valid)return start+`<p role="status"${S.budgetError?' class="warning"':''}>${esc(S.budgetError||(reading?'正在估算，可先收起清单。':'预算尚未核对，可刷新读取。'))}</p></section>${budgetAction(p,null,standalone)}</div></div>`;
+ const route=globalThis.ArrangementReuse;
+ const dispatch=route?.dispatchPlan?.(d,p);
+ const checked=`<small class="budget-stamp">核对于 ${esc(readableTime(d.created))}</small>`;
+ let summary;
+ if(dispatch){
+  summary=route.dispatchView(dispatch,p);
+ }else{
+  const shown=route?.wholeChecks?.(d,p)||[];
+  const whole=route?.budget(d,p)||'';
+  if(d.direct_result)return start+whole+
+   (shown.length?'':budgetSourceLink({reuse_source:d.direct_result}))+checked+
+   `</section>${budgetAction(p,d,standalone)}</div></div>`;
+  const extra=d.cases.filter(c=>c.reusable&&!shown.some(x=>x.site_id===c.site_id&&x.mode===c.mode));
+  summary=`${whole}<div class="budget-groups">${budgetCaseGroup(p,d,true,shown)}${budgetCaseGroup(p,d,false,shown)}</div>
+   ${d.reusable===1?budgetSourceLink(extra[0]):d.reusable>1&&extra.length?'<small class="budget-stamp">展开「可复用」查看每项原件和采用范围。</small>':''}`;
+ }
+ const note=d.invalid_cache?`<p class="warning">其中 ${d.invalid_cache} 项缓存未通过核验，已计入「${dispatch?'待算名单':'还要算'}」。</p>`:'';
+ const main=start+summary+note+checked+'</section>'+budgetAction(p,d,standalone,dispatch)+'</div>';
+ if(dispatch&&(!dispatch.valid||!dispatch.plan.pending||dispatch.registered))return main+'</div>';
  const policyChanged=!standalone&&S.execution&&JSON.stringify(S.execution.resources)!==JSON.stringify(d.policy);
  const diskWarning=budgetDiskWarning(d);
- return start+`<div class="budget-groups">${budgetCaseGroup(p,d,true)}${budgetCaseGroup(p,d,false)}</div>
- ${d.reusable===1?budgetSourceLink(d.cases.find(c=>c.reusable)):d.reusable>1?'<small class="budget-stamp">展开「可复用」查看每项原件和采用范围。</small>':''}
- ${d.invalid_cache?`<p class="warning">其中 ${d.invalid_cache} 项缓存未通过核验，已计入「还要算」。</p>`:''}
- <small class="budget-stamp">核对于 ${esc(readableTime(d.created))}</small></section>${budgetAction(p,d,standalone)}</div>
+ return main+`
  ${ThermalLedger.summary(p,d)}
  ${p.existing_batch?'':launchSpaceView(d.storage?.startup)}
  ${d.storage?.variables?variableBudget(d.storage.variables.cost,d.storage.variables.preflight,d.storage.variables.estimate):''}
@@ -262,12 +374,13 @@ function calculationBudgetView(p=S.executionReview,d=S.calculationBudget,standal
  <p>${esc(d.basis)}</p>${d.limits.map(x=>`<p class="muted">${esc(x)}</p>`).join('')}
  ${d.excluded_history?'<p class="muted">有 '+esc(d.excluded_history)+' 条历史记录缺少可核验的来源、耗时或占用数据，已排除在本次估算之外。</p>':''}
  <p>核对时队列运行 ${d.queue_running} 项，等待 ${d.queue_pending} 项。</p>
- ${d.groups.map(g=>`<p>${esc(modes[g.mode])} · ${g.step_minutes} min · ${esc(resultPeriodTitle(g.period))}：${g.total} 个算例，同类实测 ${g.sample_count} 个。</p>`).join('')}</details></div>`;
+  ${d.groups.map(g=>`<p>${esc(modes[g.mode])} · ${g.step_minutes} min · ${esc(resultPeriodTitle(g.period))}：${dispatch?`本组 ${g.total} 份中需算 ${g.needs_compute} 份`:`${g.total} 个算例`}，同类实测 ${g.sample_count} 个。</p>`).join('')}</details></div>`;
 }
 const openPreparedInputBeforeBudget=openPreparedInput;
 openPreparedInput=async function(...args){await openPreparedInputBeforeBudget(...args);showBudgetPage(S.executionReview);};
 const executionActionBeforeBudget=executionAction;
 executionAction=async function(button){
+ if(button.dataset.action==='submit-execution'&&budgetSubmitBlocked(S.executionReview,S.calculationBudget))return true;
  if(button.dataset.action==='refresh-calculation-budget'){
   const plan=S.executionReview,section=document.getElementById('execution-review');
   if(plan&&section)void readBudgetPage(plan,true,S.calculationBudget?captureBudgetPlace(section):pendingBudgetPlaces.get(budgetPlaceKey(plan)));

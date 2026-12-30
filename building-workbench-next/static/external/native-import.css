@@ -1,0 +1,36 @@
+
+.im-related .actions{margin-top:1rem}.im-related .im-choice{margin-top:1.2rem;border-top:1px solid #d3dfd8;padding-top:1.2rem}.im-related .im-mini{font-size:.91rem}.im-related .im-choice h3{font-size:1.08rem}
+.im-draft{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:#fff;border:1px solid #d2e1d7;border-radius:12px;padding:16px 20px;margin:.72rem 0;overflow-wrap:anywhere}.im-draft h3,.im-draft p{margin:0}.im-draft p{margin-top:6px}.im-draft>div{min-width:0}
+.im-work{padding:4px 0 32px;color:#253c34}
+.im-intro,.im-between{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.im-work .im-intro{margin:15px 0 19px}
+.im-work .im-intro h2{font-size:1.4rem;margin:0}
+.im-work .im-intro p{margin:.4rem 0}
+.im-tag,.im-fact span{font-size:.87rem;color:#3e6857}
+.im-tag{border-radius:8px;background:#e7f1eb;padding:7px 13px;font-weight:600}
+.im-grid{display:grid;grid-template-columns:1.42fr 1fr;gap:21px;align-items:start}
+.im-grid .panel{padding:24px;min-width:0;margin:0}
+.im-grid h3{font-size:1.13rem;margin:0}
+.im-grid p,.im-grid small,.im-grid .im-mini{line-height:1.65;color:#536960;font-size:.92rem}
+.im-facts{display:grid;grid-template-columns:1fr 1fr;margin:18px 0 0;gap:12px}
+.im-fact{padding:15px 17px;background:#f3f7f4;border-radius:10px;overflow-wrap:anywhere}
+.im-fact span{font-weight:600}
+.im-fact b{font-size:1.03rem;display:block;margin:.42em 0}
+.im-fact p{margin:0}
+.im-new.panel{border-top:4px solid #34604f}
+.im-new h3{margin-bottom:19px}
+.im-new label,.im-new .im-between{font-size:.94rem;color:#364e44;display:block;font-weight:650;margin-top:14px}
+.im-new .im-between{display:flex;margin:18px 0 6px}
+.im-new .im-between label{margin:0}
+.im-new input,.im-new select{display:block;width:100%;box-sizing:border-box;font-size:1rem;font-weight:400;margin:6px 0 0;min-width:0}
+.im-new .im-mini{margin:.52rem 0 0}
+.im-action{display:block;width:100%;min-height:47px;margin-top:20px}
+.im-existing{margin:16px 0 10px;border-radius:9px;background:#ebf4ee;padding:15px}
+.im-existing button{width:100%;margin-top:12px}
+.im-existing p{margin:4px 0}
+.im-details{margin-top:18px;line-height:1.68}
+.im-details summary{font-weight:650}
+.im-details ul{padding-left:1.3em}
+@media(max-width:920px){.im-grid{grid-template-columns:1fr}.im-grid .panel{padding:18px}.im-work .im-intro{gap:5px}}
+@media(max-width:560px){.im-facts{grid-template-columns:1fr;gap:8px}.im-fact{padding:11px 13px}.im-fact b{margin:.25rem 0}.im-grid .panel{padding:15px}}
+

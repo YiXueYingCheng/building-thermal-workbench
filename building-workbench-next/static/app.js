@@ -86,6 +86,9 @@ dismissFeedbackButton.addEventListener('click',event=>{
 feedback.addEventListener('pointerleave',scheduleFeedbackDismissal);
 feedback.addEventListener('focusout',scheduleFeedbackDismissal);
 async function api(route,body){
+ if(body!==undefined&&S.boot?.simulation_allowed===false&&[
+  '/api/execution/submit','/api/execution/wake','/api/execution/control','/api/execution/job-control','/api/variable-calibration/start'
+ ].includes(route))throw new Error('隔离体验仅供核对输入与预算，不能启动计算或控制队列。');
  // These readers merge changes into an explicitly pinned saved version.
  // Do not send unchanged multi-city calendar snapshots back on every view.
  if(['/api/plan-workflow','/api/capabilities','/api/preview','/api/calendar-inspections','/api/daily-inspections'].includes(route)&&body?.changes&&body.id===S.saved?.id&&body.revision===S.saved.revision){
@@ -124,7 +127,137 @@ function updateDirtyStatus(){
 }
 function changes(){return Object.fromEntries(['name','factors','numerics','execution'].map(k=>[k,S.record[k]]));}
 function format(value,digits=2){return value==null?'无数据':Number(value).toLocaleString('zh-CN',{maximumFractionDigits:digits,minimumFractionDigits:digits});}
-function renderNav(){nav.innerHTML=[['editor','编辑方案'],['compare','对照总览'],['execution','计算队列'],['result-index','结果索引'],['sources','来源与迁移'],['guide','工作区说明']].map(([key,label])=>`<button type="button" data-view="${key}" aria-pressed="${S.view===key||(key==='result-index'&&S.view==='results')}">${label}</button>`).join('');}
+// Show the same saved external versions in the editor and before the existing queue.
+// Drafts are explicitly kept apart from dispatched jobs and native worker counts.
+const externalShelf={data:null,task:null,stamp:0}
+function clearModelList(){
+ externalShelf.data=null;externalShelf.task=null;externalShelf.stamp++
+ // Registration or a version save can complete after the user has switched screens.
+ if(S.view!=='external')queueMicrotask(fillExternalProjects)
+}
+function externalProjectSlot(where){
+ return S.boot?.external_models?`<div class="model-transfers" data-model-shelf="${where}" aria-live="polite"></div>`:''
+}
+function fillExternalProjects(){
+ const boxes=[...app.querySelectorAll('[data-model-shelf]')]
+ if(!boxes.length||!S.boot?.external_models)return
+ const draw=data=>{
+  const latest=new Map()
+  for(const row of data.versions)if(!latest.has(row.project))latest.set(row.project,row)
+  const versions=[...latest.values()]
+  for(const box of boxes){
+   if(!box.isConnected)continue
+   const screen=box.dataset.modelShelf
+   const editor=screen==='editor',queue=screen==='queue'
+   if((queue||editor)&&!versions.length){box.hidden=true;continue}
+   box.hidden=false
+   const line=queue||editor?'外部试改文件':'外部结果与复用清单'
+   const info=queue?'保存文件不会创建计算任务。需要计算时，请从外部研究库导入工作台，在编辑方案中核对计算安排。':''
+   const refs=[...(data.receipts||[]),...data.bookmarks.filter(b=>b.history)]
+   const rows=queue||editor?versions:refs
+   if(!queue&&!editor&&!rows.length){box.hidden=true;continue}
+   const buttons=rows.slice(0,editor?3:5).map(row=>{
+    const pending=row.conditions_pending
+    const note=editor?'':queue?`${row.details} · ${pending?pending+' 项待核':'保存时已核对输入'}`:row.id?.startsWith('external_')?`${row.source} · 已复用 ${row.count} 项`:'只读历史'
+    return `<button type="button" data-external-go="${row.project?queue?'plan':'version':'bookmark'}" data-source-id="${esc(row.project||row.id)}" data-rev="${row.version||''}">
+       <strong>${esc(row.title)}${row.project?' · v'+row.version:''}</strong>${note?`<small>${esc(note)}</small>`:''}</button>`
+   }).join('')
+   box.innerHTML=`<div class="row"><strong>${line} · ${rows.length}</strong><button type="button" data-external-go="home">外部研究库</button></div>${info?`<p class="muted">${info}</p>`:''}${buttons?`<div class="model-transfer-rows">${buttons}</div>`:''}`
+  }
+ }
+ if(externalShelf.data)return draw(externalShelf.data)
+ const stamp=externalShelf.stamp
+ externalShelf.task??=api('/api/external/library').then(data=>{
+  if(externalShelf.stamp===stamp)externalShelf.data=data
+  return data
+ }).finally(()=>{if(externalShelf.stamp===stamp)externalShelf.task=null})
+ externalShelf.task.then(data=>{if(externalShelf.stamp===stamp)draw(data)}).catch(()=>{
+  boxes.forEach(b=>{if(b.isConnected)b.innerHTML='<button type="button" data-external-go="home">重新打开外部研究库</button>'})
+ })
+}
+
+
+// Single in-page workspace. Detaching a panel must not throw away a pending check.
+const modelHub={node:null,session:null,open:null,pending:null}
+const nativeBridge={
+ drafts(){
+   return (S.boot?.records||[]).filter(r=>r.external_model&&r.status==='draft'&&!r.archived)
+     .map(({id,name,revision,building_id,step_minutes,site_count})=>({id,name,revision,building_id,step_minutes,site_count}))
+ },
+ check(){
+   if(S.dirty||S.usageDirty)throw new Error('当前方案有未保存的修改。请先回到「编辑方案」保存或撤销，再继续导入。')
+ },
+ async create(stage,name){
+   this.check()
+   const published=stage.registered?stage:await api('/api/building-imports/publish',{id:stage.id,expected_sha256:stage.expected_sha256})
+   const ref=await api('/api/records/'+encodeURIComponent(published.record_id))
+   const draft=await api('/api/drafts',{source_id:ref.id,base_revision:ref.revision,changes:{name}})
+   clearModelList()
+   return draft.id
+ },
+ async open(id,accept){
+   if(!accept())return
+   this.check()
+   await bootstrap()
+   if(!accept())return
+   if(!await loadRecord(id,undefined,accept))return
+   if(!accept())return
+   if(configurationSupported())await loadConfiguration()
+   if(!accept()||S.id!==id)return
+   S.view='editor';S.factor='building';S.envelopeOpen=false
+   leaveModels();render()
+   history.replaceState(null,'',location.pathname+'?'+new URLSearchParams({panel:'editor',record:id}))
+   window.scrollTo({top:0,behavior:'instant'})
+   notice('已打开普通方案。原始文件与外部历史结果保留。','ok')
+   document.querySelector('[data-editor-title]')?.focus({preventScroll:true})
+ }
+}
+function renderModels(){
+ if(!modelHub.node){
+  const el=document.createElement('div')
+  el.id='building-library'
+  el.textContent='正在打开外部研究库…'
+  modelHub.node=el
+ }
+ if(app.firstElementChild!==modelHub.node)app.replaceChildren(modelHub.node)
+ const focus=modelHub.open
+ modelHub.open=null
+ if(modelHub.session){
+  modelHub.session.resume(focus)
+  return
+ }
+ if(focus)modelHub.target=focus
+ if(modelHub.pending)return
+ modelHub.pending=import('/external/home.js').then(m=>{
+  modelHub.node.textContent=''
+  modelHub.session=m.mount(modelHub.node,()=>S.boot.token,clearModelList,null,{native:nativeBridge})
+  if(S.view==='external')modelHub.session.resume(modelHub.target||{})
+  modelHub.target=null
+ }).catch(e=>{
+  console.error('外部研究库加载失败',e)
+  modelHub.node.innerHTML='<p>外部研究库暂时未能打开，请重试。</p><button data-external-go="home">重新加载</button>'
+ }).finally(()=>{modelHub.pending=null})
+}
+function leaveModels(){
+ modelHub.session?.pause();clearModelList()
+ if(new URLSearchParams(location.search).get('panel')==='external')history.replaceState(null,'',location.pathname)
+}
+document.addEventListener('click',event=>{
+ const b=event.target.closest('button[data-external-go],button[data-view]')
+ if(!b||b.disabled||S.busy)return
+ const to=b.dataset.externalGo
+ if(to||b.dataset.view==='external'){
+  event.preventDefault();event.stopImmediatePropagation()
+  modelHub.open=to==='batch'?{batch:b.dataset.sourceId,index:'0',tab:'model'}:
+   to==='bookmark'?{bookmark:b.dataset.sourceId,tab:'history'}:
+   to==='plan'||to==='version'?{project:b.dataset.sourceId,version:b.dataset.rev,tab:to==='plan'?'plan':'model'}:
+   to?{tab:to}:null
+  S.view='external';render();return
+ }
+ if(S.view==='external')leaveModels()
+},true)
+
+function renderNav(){nav.innerHTML=[['editor','编辑方案'],['external','外部研究库'],['compare','对照总览'],['execution','计算队列'],['result-index','结果索引'],['sources','来源与迁移'],['guide','工作区说明']].map(([key,label])=>`<button type="button" data-view="${key}" aria-pressed="${S.view===key||(key==='result-index'&&S.view==='results')}">${label}</button>`).join('');}
 function filteredRecords(){
  const terms=resultSearchTerms(S.search);
  return S.boot.records.filter(r=>(S.archived||!r.archived)&&matchesResultScope(terms,[r.name,r.building,...(r.site_ids||[]).map(id=>S.boot.sites[id]?.name||id)],r.period,[r.step_minutes]));
@@ -180,6 +313,9 @@ function editorOverview(r,dailyPlan){
  <div class="editor-heading"><div><div class="editor-version"><strong>${esc(planVersionLabel(r))}</strong><span data-editor-status>${editorStatus()}</span></div>
  <h1 data-editor-title>${esc(r.name)}</h1></div><div class="actions"><button data-editor-jump="materials">改材料</button><button data-editor-jump="condition">改工况</button><button class="primary" data-action="preview">${dailyPlan?'计算安排 · 查看逐日核对':'计算安排'}</button>${!dailyPlan&&isRegionalDaily(r)?'<button data-daily-reference="open">查看逐日核对</button>':''}</div></div>
  <dl class="editor-scope" data-editor-scope>${editorScopeFacts(r)}</dl>
+ ${LayerReview.banner(S.saved)}
+ ${r.factors.building.definition_status==='checked_energyplus_import'&&!buildingSource?`<div class="native-dock"><span><b>外部模型</b>　沿用原配置开始，修改另存版本</span>
+   <div><button type="button" data-building-native="envelope">屋面与外墙</button><button type="button" data-building-native="rooms">房间与作息</button><button type="button" data-action="preview">温控、除湿与输出</button></div></div>`:''}
  ${buildingSource?'<div class="editor-tools"><h2>从这栋建筑建立研究方案</h2><button class="primary" data-action="copy">另存为研究方案</button></div>':`<div class="editor-tools"><label class="field">方案名称<input data-path="name" value="${esc(r.name)}" maxlength="100"${disabled()}></label>
  <div class="actions"><button data-action="save"${readonly()||!S.dirty?' disabled':''}>保存版本</button>${S.dirty?'<button data-action="discard">撤销未保存修改</button>':''}<button data-action="copy">另存为研究方案</button></div></div>`}
  <div class="editor-history-actions"><button data-action="history">查看版本记录</button>${latestVersionButton()}</div>
@@ -211,8 +347,17 @@ function sourcesView(){
  const v=S.boot.verification;
  return `<section class="section"><div class="row"><h1>来源与迁移核对</h1><button data-action="verify" class="primary">重新核对来源</button></div><div class="well page-purpose" id="source-purpose"><h2>资料来源与迁移核对</h2><p>本页用于核对原平台资料和迁移记录：检查导入方案的映射、历史数值与来源文件，并查看已经生成的输入包。</p><p>当前方案的气象、建筑使用配置和材料版本更新，从编辑方案中的“核对本方案来源”进入；新建筑导入、房间复用与材料应用也在对应方案中操作。</p><p class="muted">重新核对只检查并记录结果，不会迁移磁盘文件、覆盖方案、采用新版本或启动模拟。下方核对时间是该份报告的时间。</p><div class="actions"><button data-view="editor">回到方案与来源更新</button><button data-view="guide">查看能力与维护说明</button></div></div><div class="metrics"><span><strong>${S.boot.records.filter(r=>r.status==='imported').length}</strong>导入方案</span><span><strong>${S.boot.source_summary.accepted_cases}</strong>原全球案例</span><span><strong>${v?.protected_sources??'待核对'}</strong>保护来源</span></div><p class="muted">导入时间：${esc(S.boot.imported_at)}。原平台的程序、输入与结果保持独立。</p>${v?`<div class="well"><h3>${v.passed?'最近一次来源核对通过':'来源核对存在待处理差异'}</h3><p>${v.check_count} 项检查；旧方案往返映射 ${v.legacy_roundtrips} 份；新增模拟 ${v.new_simulations} 次。</p><p class="muted">核对时间：${esc(v.created)}</p>${v.failures.map(x=>`<p class="warning">${esc(x)}</p>`).join('')}</div>`:''}<table class="table"><thead><tr><th>本阶段已接通</th><th>下一阶段</th></tr></thead><tbody><tr><td>四因素记录与来源追溯</td><td>更多建筑与材料适配</td></tr><tr><td>固定、反馈与绑定日历输入生成</td><td>更多类型的实际运行验证</td></tr><tr><td>比较关系与算例预览</td><td>扩展结果比较与作图</td></tr><tr><td>历史年度、月度与气候数值核对</td><td>逐项迁移更多材料与构件模型</td></tr></tbody></table><p class="muted">固定和动态工况已接通输入生成与执行。计算队列使用统一资源预算；历史核对报告中的模拟次数仅指该次核对。</p>${S.boot.model_verification?`<div class="well">固定工况输入核对：${S.boot.model_verification.exact_matches} / ${S.boot.model_verification.cases} 份与原输入逐字段相同；新增模拟 0 次。</div>`:''}${S.boot.dynamic_verification?`<div class="well">动态规则离线验收：${S.boot.dynamic_verification.passed?'通过':'有待检查'}；现有动态方案展开为 ${S.boot.dynamic_verification.legacy_model_inputs} 份输入。建筑模拟 0 次。</div>`:''}<h2 id="source-inputs">已生成的输入包</h2>${S.bundles.map(b=>`<p><a href="/api/model-inputs/${esc(b.id)}/manifest.json" target="_blank" rel="noopener">${esc(b.record_name)} · 版本 ${esc(b.revision)} · ${b.case_count} 个输入</a><small class="muted"> ${esc(b.created)}</small></p>`).join('')||'<p class="muted">尚未生成输入包。</p>'}</section>`;
 }
-function render(){renderNav();app.innerHTML=resultIndexReturnView()+(S.view==='result-index'?resultIndexView():S.view==='editor'?editor():S.view==='compare'?comparisonWorkspaceView():S.view==='results'?resultsView():S.view==='execution'?executionView():S.view==='guide'?guideView():sourcesView());drawComparisonMap();}
-async function bootstrap(){S.boot=await api('/api/bootstrap');}
+function render(){renderNav();if(S.view==='external')return renderModels();queueMicrotask(fillExternalProjects);app.innerHTML=resultIndexReturnView()+(S.view==='result-index'?resultIndexView():S.view==='editor'?editor():S.view==='compare'?comparisonWorkspaceView():S.view==='results'?resultsView():S.view==='execution'?executionView():S.view==='guide'?guideView():sourcesView());drawComparisonMap();}
+async function bootstrap(){
+ S.boot=await api('/api/bootstrap');
+ const mode=document.getElementById('workspace-mode');
+ if(mode){
+  mode.dataset.version??=mode.textContent;
+  const restricted=S.boot.simulation_allowed===false;
+  mode.dataset.restricted=String(restricted);
+  mode.textContent=mode.dataset.version+(restricted?' · 隔离体验 · 禁止提交计算':'');
+ }
+}
 let recordLoadEpoch=0;
 async function loadRecord(id,revision,accept=()=>true){
  if(S.usageDirty)throw usagePendingError('切换方案或版本');
@@ -327,6 +472,9 @@ async function startWorkbench(){
   return;
  }
  const target=new URLSearchParams(location.search);
+ if(target.get('panel')==='external'||(target.get('panel')==='editor'&&target.get('project')&&!target.get('record'))){
+  modelHub.open=Object.fromEntries(target);S.view='external';render();return;
+ }
  if(target.get('panel')==='result-index'){
   S.view='result-index';render();
   const pending=loadResultIndex();
@@ -341,6 +489,9 @@ async function startWorkbench(){
     else notice('未能在本工作台定位该批次，请从结果索引选择。','error');
    }
   }
+ }else if(target.get('panel')==='editor'&&target.get('layerCheck')==='1'&&S.saved?.id===target.get('record')
+    &&(!target.has('revision')||String(S.saved.revision)===target.get('revision'))){
+  S.view='editor';render();LayerReview.open(null,target.get('layerCity'));
  }else if(target.get('panel')==='editor'&&target.get('arrange')==='1'&&S.saved?.id===target.get('record')
     &&(!target.has('revision')||String(S.saved.revision)===target.get('revision'))){
   S.view='editor';render();openInputFlow(true);
@@ -362,7 +513,7 @@ async function startWorkbench(){
   S.view='compare';S.comparePage='overview';S.comparisonSearch=target.get('q')||'';S.comparisonLibraryPage=0;
   render();
   if(target.getAll('thermal').some(v=>v==='archive'||v==='proof')){
-   notice('此链接来自隔离体验，当前工作区未附带该组资料。请自行选择已有对照。','error');
+   notice('当前工作区未附带这份归档，未改用其他结果。请另选已有对照。','error');
    return;
   }
   if(target.has('comparison')){

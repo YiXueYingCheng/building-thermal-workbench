@@ -3,8 +3,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>把问题交给 Agent · 建筑热工工作台</title>
+<title>把问题交给 Agent · 筑候</title>
 <style>
+.top svg{vertical-align:middle;margin-right:7px}
 :root{--ink:#21382e;--weak:#4b6359;--paper:#f3f5f2;--green:#326450;--line:#ccd9d2;--tint:#e1ede6;--warn:#83511b}
 *{box-sizing:border-box}
 body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif}
@@ -52,7 +53,7 @@ code{overflow-wrap:anywhere}
 @media(max-width:390px){.inputs{grid-template-columns:1fr}}
 </style>
 <main>
-<div class="top"><span>建筑热工工作台　/　Agent 使用指南</span><span>离线示例 · 仅读已有结果</span></div>
+<div class="top"><span><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="筑候" viewBox="0 0 120 120" width="30" height="30"><title>筑候</title><path fill="#0B5142" d="M7 110V57Q7 39 23 31L64 10.5V33L36 47Q27 51.5 27 62V110Z"/><path fill="#37876C" d="M36 110V76Q36 64 47 58.5L72 46L94 57L56 76V110Z"/><path fill="#0B5142" d="M64 82L112 58V88Q112 110 89 110H84V94L64 104Z"/><circle cx="94" cy="24" r="19" fill="#ED5C32"/></svg><strong>筑候</strong>　/　Agent 使用指南</span><span>离线示例 · 仅读已有结果</span></div>
 <header><div><h1>想从已有结果里查什么？</h1><p>选一个问题，换成自己的方案和测点，再复制给能访问本机的 Agent。</p></div>
 <label>工作台端口<input id="port" inputmode="numeric" value="8776" maxlength="5"></label></header>
 <nav aria-label="选择查询任务">

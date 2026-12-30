@@ -118,8 +118,22 @@ def known_input_space(root, plan, cases):
                 execution_model_copy_bytes=copies if complete else None)
 
 
-def build(root, ident, checksum):
+def build(root, ident, checksum, *, submitted_batch=None):
     root = Path(root).resolve()
+    if submitted_batch is not None:
+        # Reopening a known submission is a read, even after moving a workspace.
+        # Its review may live only in the batch table (e.g. an adopted result).
+        if not isinstance(submitted_batch, str) or not submitted_batch:
+            raise ValueError('请指定已提交的批次。')
+        plan = load_review(root, ident, checksum, historical=True)
+        if plan.get('id') != ident:
+            raise ValueError('原预算编号与清单不一致。')
+        result = estimate(root, plan, checksum, submitted_batch=submitted_batch)
+        return dict(result, submitted_batch=submitted_batch, read_only=True)
+    if isinstance(ident,str) and ident.startswith('external_'):
+        from external_models.reuse import service
+        if not isinstance(checksum,str):raise ValueError('请核对复用清单。')
+        return service(root).budget(ident,checksum)
     plan = load_review(root, ident, checksum)
     return estimate(root, plan, checksum)
 
@@ -157,31 +171,147 @@ def retained_observation(root,plan,case,batch,state):
                 scope='retained_observation',display_scope='本批次同源全量观测，不替代独立重跑')
 
 
+def _paired_summary(plan, control, schedule):
+    """Inventory of each side of a pair, including verified old references."""
+    from g58_planning import LOADS
+    if not plan.get('comparison'):
+        return {}
+    spec=plan.get('thermal_plan') or {}
+    rows=plan['cases']+plan['comparison']['references']
+    def side(mode):
+        rates={k:v for k,v in spec.get('frequencies',{}).items()
+               if mode=='controlled' or k not in LOADS}
+        rows_for_mode=[c for c in rows if c['mode']==mode]
+        receipts=[c.get('thermal_recording') or {} for c in rows_for_mode]
+        return dict(frequencies=rates, cases=len(rows_for_mode),
+                    zones=spec.get('zones',[]) if set(rates)&{'actions','comfort'} else [],
+                    surfaces=spec.get('surfaces',[]) if 'roof' in rates else [],
+                    **{k:sum(int(r.get(k,0)) for r in receipts) for k in ('count','points')})
+    return dict(paired=dict(controls=control,schedule=schedule,
+                            controlled=side('controlled'),natural=side('natural')))
+
+
 def thermal_summary(plan,record):
     """Describe only frozen instructions, never the mutable editor selection."""
     operation=record['factors']['condition']['operation']
-    control=operation.get('thermal_control')
+    from g58_planning import effective_control
+    control=effective_control(record)
     spec=plan.get('thermal_plan')
-    if not (control or spec):
+    if not (control or spec or plan.get('comparison')):
         return {}
+    saved_control=control
+    # A comparison may keep its controlled input solely as a verified reference.
+    # Thermal totals here describe the rows that actually reached this budget.
+    if plan.get('comparison') or 'include_natural' in plan:
+        run_modes={c['mode'] for c in plan['cases']}
+        operation=dict(operation,mode='both' if len(run_modes)>1 else next(iter(run_modes)))
+        if run_modes=={'natural'}:control=None
     schedule='always' if (control or {}).get('availability')=='always' else 'inherit'
     if schedule=='inherit' and any('available' in value for value in operation.get('overrides',{}).values()):
         schedule='custom'
+    saved_schedule='always' if (saved_control or {}).get('availability')=='always' else schedule
+    if operation['mode']=='natural' and spec:
+        from g58_planning import LOADS
+        rates={k:v for k,v in spec['frequencies'].items() if k not in LOADS}
+        spec=dict(spec,frequencies=rates,zones=spec['zones'] if 'comfort' in rates else []) if rates else None
     receipts=[c.get('thermal_recording') or {} for c in plan['cases']]
     return {'thermal_summary':dict(control=control,schedule=schedule,plan=spec,
+        **_paired_summary(plan,saved_control,saved_schedule),
         both=operation['mode']=='both',natural=operation['mode']=='natural',
         recording={k:sum(int(r.get(k,0)) for r in receipts) for k in ('count','added','points')})}
 
 
-def estimate(root, plan, checksum):
+def _budget_layers(root, plan, record, cases, extra):
+    """Display only. Keep original reuse pins and the frozen comparison signature intact."""
+    from coverage_dispatch import _owner
+    from layer_history import Directory, unknown, annotate_reuse
+    root = Path(root).resolve()
+    annotate_reuse(root, extra)
+    directories = {}
+    # A covered result may be a different execution model from the requested one.
+    # Resolve it at its own location, never by the target city or model name.
+    for row in cases:
+        pin = row.get('reuse_source')
+        if not pin:
+            continue
+        try:
+            owner = _owner(root, pin) if 'source_slot' in pin or 'source_origin' in pin else root
+            if owner not in directories:
+                directories[owner] = Directory(owner)
+            row['layer_history'] = directories[owner].pinned(pin)
+        except (KeyError, ValueError, TypeError, OSError):
+            row['layer_history'] = unknown(pin.get('model_sha256'))
+        row['reuse_model_sha256'] = pin.get('model_sha256') or row['layer_history']['model_sha256']
+
+    if record['factors']['building'].get('definition_status') != 'checked_accdb_import':
+        return {}
+    folder = owned(root/'data/execution/reviews'/plan['id'], root/'data/execution/reviews')
+    directory = Directory(root)
+    # References removed from the work queue still have their own frozen input.
+    inputs = [*plan['cases'], *(plan.get('comparison') or {}).get('references', [])]
+    counts = dict(legacy=0, corrected=0, unknown=0)
+    details = set()
+    for case in inputs:
+        label = directory.frozen(folder, case)
+        status = label['status']
+        if status not in counts or not case.get('model_sha256') or label['model_sha256'] != case['model_sha256']:
+            status = 'unknown'
+        counts[status] += 1
+        if status == 'legacy':
+            details.add(label['detail'])
+    summary = dict(**counts, total=len(inputs))
+    if counts['legacy'] and len(details)==1:
+        summary['detail'] = next(iter(details))
+    # A link to a similarly named or newer draft would silently switch budgets.
+    # Only offer the exact historical revision while it still exists unchanged.
+    if (counts['legacy'] == len(inputs) and inputs and record.get('status') == 'draft'
+            and (record['id'], record['revision'], digest(record)) ==
+                (plan['record_id'], plan['revision'], plan['record_sha256'])):
+        from layer_history import matching_draft
+        editor=matching_draft(root,plan)
+        if editor:
+            summary['editor']=editor
+    return dict(budget_layers=summary)
+
+
+def _bound_submission(root, existing, batch_id, plan, checksum):
+    """Match a direct receipt or its verified partial dispatch, never a different review."""
+    from coverage_dispatch import review_binding
+    matches = [b for b in existing if b['id']==batch_id]
+    if len(matches)==1:
+        row = matches[0]
+        bound = review_binding(root,dict(row,plan=json.loads(row['plan'])))
+        if (bound['review']==plan['id'] and bound['checksum']==checksum
+                and digest(bound['plan'])==digest(plan)):
+            return row
+    raise ValueError('原批次、预算与冻结输入不一致。请回计算队列核对。')
+
+
+def estimate(root, plan, checksum, *, submitted_batch=None):
     """Estimate a previously verified plan using current machine and sample data."""
+    import coverage_dispatch as coverage
     ident = plan['id']
     record = read_json(root/'data/execution/reviews'/ident/'record.json')
     state = queue_snapshot(root)
     existing = [b for b in state['batches'] if b['review']==ident]
+    linked = None
+    for batch in state['batches']:
+        if 'dispatch_basis' not in batch['plan']:continue
+        child = json.loads(batch['plan'])
+        if child.get('dispatch_basis',{}).get('review')!=ident:continue
+        original=coverage.review_binding(root,dict(batch,plan=child))
+        if existing or original['checksum']!=checksum or original['plan']!=plan:
+            raise ValueError('原预算已有派发记录，关联信息不一致，请核对批次。')
+        linked=child['dispatch_basis']
+        existing.append(batch)
+    if submitted_batch is not None:
+        existing=[_bound_submission(root, existing, submitted_batch, plan, checksum)]
     disk_rows, disk_issues = disk_evidence(root, state)
     policy = next((json.loads(r['value']) for r in state['settings'] if r['key']=='resources'),
                   resources.settings(dict(profile='balanced')))
+    import g59e_comparison as pairing
+    if not existing and plan.get('comparison'):
+        pairing.verify(root,plan)
     cache = {} if plan.get('independent_rerun') else {r['identity']:r for r in state['cache']}
     owners = cache_owners(state['jobs'],state['batches'])
     verified = {}
@@ -193,6 +323,8 @@ def estimate(root, plan, checksum):
         return verified[key]
     from resource_history import CheckedFiles,check_building
     inputs=CheckedFiles()
+    extra=pairing.export(plan,root)
+    native=extra.get('native_reuse')
     cases = []
     for c in plan['cases']:
         entry = cache.get(c['identity'])
@@ -209,6 +341,21 @@ def estimate(root, plan, checksum):
                 verified[(entry['path'],entry['checksum'],c['identity'])]=raw
             except CACHE_ERRORS:
                 verified[(entry['path'],entry['checksum'],c['identity'])]=None
+        if native and native['reused']:
+            accepted=native['checks'][0]['source']
+            if ((entry and source and all(accepted.get(k)==v for k,v in source.items())) or
+                    (not entry and not existing and accepted['identity']!=c['identity'])):
+                extra['direct_result']=dict(accepted,direct_reference=True)
+                if not existing:
+                    source=extra['direct_result']
+            else:
+                native['reused']=0
+                native['checks'][0].update(state='incomplete',reusable=False,source=None,
+                                           reason='原结果登记已变化，请重新核对预算。')
+                source=None
+        elif native and source:
+            # Never call a native row reusable if the detailed check failed.
+            source=None
         reusable = source is not None
         cases.append(dict(index=c['index'], city=c['city'], site_id=c['site_id'], mode=c['mode'],
             reusable=reusable, reuse_source=source, cache_invalid=bool(entry and not reusable),
@@ -216,6 +363,17 @@ def estimate(root, plan, checksum):
                    '独立重跑，不复用原结果' if plan.get('independent_rerun') else
                    '附说明采用，保留原用途' if source and source['review_id'] else
                    '原任务与结果文件核对通过' if reusable else '原件或复核依据未通过核验，计入需算' if entry else '没有已核验的相同结果'))
+    if linked:
+        # The receipt records which inputs went to the batch. A subsequent
+        # success must not turn its own dispatch into a different decision.
+        for row,pin in zip(cases,linked['sources'],strict=True):
+            row.update(reuse_source=pin,reusable=pin is not None,cache_invalid=False,
+                       reason='原预算引用，查看时复核来源' if pin else '已交给原批次')
+        extra['existing_batch']={k:existing[0][k] for k in ('id','mode','created')}
+        extra['dispatch']=linked['dispatch']
+    elif not existing:
+        dispatch=coverage.apply(root,plan,cases,extra)
+        if dispatch:extra['dispatch']=dispatch
     samples = {}
     wanted={sample_key(plan,record,c) for c in plan['cases']}
     seen = set()
@@ -289,7 +447,11 @@ def estimate(root, plan, checksum):
     if existing:destination=output_storage.batch_destination(root,existing[0]['id'])
     elif needed:destination=output_storage.capture(root=root)
     else:destination=output_storage.reference_destination(root)
-    capacity=output_storage.capacity(destination,known['execution_model_copy_bytes'] or 0,0,policy['disk_reserve_gib'],root) if needed else None
+    workspace=0
+    if needed and 'dispatch' in extra and not linked:
+        workspace=coverage.review_bytes(root,plan,checksum,[c['reuse_source'] for c in cases],extra['dispatch'])
+        known['dispatch_review_bytes']=workspace
+    capacity=output_storage.capacity(destination,known['execution_model_copy_bytes'] or 0,workspace,policy['disk_reserve_gib'],root) if needed else None
     profile=plan['cases'][0].get('variable_profile') if plan['cases'] else None
     allowance=None
     if needed and profile:
@@ -311,7 +473,11 @@ def estimate(root, plan, checksum):
     counts = {}
     for j in state['jobs']:
         if any(b['id']==j['batch'] for b in existing): counts[j['status']]=counts.get(j['status'],0)+1
-    return dict(**thermal_summary(plan,record),created=now(),id=ident,plan_sha256=checksum,case_count=len(cases),reusable=len(cases)-needed,
+    extra.update(_budget_layers(root,plan,record,cases,extra))
+    if plan['output_contract']=='daily_sensible_reference_v1':
+        from daily_reference import record_key
+        extra['daily_record_sha256']=record_key(record)
+    return dict(**extra,**thermal_summary(plan,record),created=now(),id=ident,record_id=record['id'],plan_sha256=checksum,case_count=len(cases),reusable=len(cases)-needed,
         needs_compute=needed,invalid_cache=sum(c['cache_invalid'] for c in cases),cases=cases,groups=estimates,
         unknown_estimate_cases=unknown,excluded_history=excluded,serial_seconds=serial,
         ideal_parallel_seconds=ideal,assumed_parallel=lanes,additional_retained_bytes=retained,cpu=cpu,

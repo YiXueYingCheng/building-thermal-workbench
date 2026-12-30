@@ -54,7 +54,7 @@
      const el=document.createElement('div');
      el.className='tv-shell';
      el.innerHTML=`<div class="tv-head"><div><h2 data-tv="heading">热湿结果</h2><p data-tv="caption">已保存的计算结果</p></div>${btn('close','关闭','autofocus')}</div>
-       <div class="tv-body" data-tv="body"><div data-tv="controls"></div>
+       <div class="tv-body" data-tv="body"><div data-tv="history"></div><div data-tv="controls"></div>
          <div class="tv-layout">
            <div class="tv-glance" data-tv="glance" aria-hidden="true" hidden><span></span><strong></strong></div>
            <div data-tv="map" hidden></div><div data-tv="result"></div>
@@ -103,12 +103,26 @@
    if(obj.id!=='building')s.lastRoom=obj.id;
  }
  function controlInfo(d,room='building'){
-   const c=d.thermal_control,zones=d.dual_rooms;
-   if(c?.mode!=='dual'||!zones?.length)return '';
-   if(room!=='building'&&!zones.includes(room))return '此房间未使用双设定点';
-   const where=room==='building'?`${zones.length} 间`:'本房间';
-   const target=c.humidity==null?'不主动控湿':`相对湿度上限目标 ${c.humidity}%`;
-   return `${where}双设定点 ${c.heating}–${c.cooling} ℃ · ${c.availability==='always'?'全天可用':'沿用作息'} · ${target}`;
+   const c=roomControl(d,room),whole=room==='building';
+   if(c?.mode!=='dual'&&c?.mode!=='legacy')return '';
+   const rooms=c.mode==='dual'?d.dual_rooms:d.legacy_rooms;
+   if(whole&&c.mode==='legacy'&&!rooms)return ThermalFlow.describe(c);
+   if(!whole&&!rooms?.includes(room))return '';
+   const count=rooms?.filter(id=>roomControl(d,id)===c).length;
+   if(whole&&!count)return '';
+   const where=whole?`${count} 间 · `:c===d.native_control?'本房间沿用原设置 · ':'本房间 · ';
+   const note=whole&&d.native_control&&c.zones?.length?'，其余房间沿用原设置':'';
+   if(c.mode==='legacy')return where+ThermalFlow.describe(c)+note;
+   const target=ThermalFlow.humidityText(c.humidity);
+   return `${where}双设定点 ${c.heating}–${c.cooling} ℃ · ${c.availability==='always'?'全天可用':'沿用作息'} · ${target}${note}`;
+ }
+ function roomControl(d,room){
+   const t=d.thermal_control;
+   if(room==='building'||!t?.zones?.length)return t;
+   return t.zones.includes(roomName(room))?t:d.native_control;
+ }
+ function roomLine(s,id){
+   if(!s.manualLine)s.line=s.catalog.dual_rooms?.includes(id)?(roomControl(s.catalog,id)?.cooling??27):27;
  }
  async function load(s){
    if(s.busy)return;
@@ -127,6 +141,7 @@
      get(s,'caption').textContent=`${d.city} · ${period(d)} · ${d.days} 天 · ${d.step_minutes} 分钟求解`;
      const info=controlInfo(d);
      if(info)get(s,'caption').append(document.createElement('br'),info);
+     get(s,'history').innerHTML=LayerHistory.render(d);
      get(s,'source').innerHTML=sourceDetails(d);
      try{locate(s);}catch(e){
        get(s,'result').innerHTML=`<div class="tv-message tv-error" role="alert"><strong>无法定位指定读数</strong>
@@ -332,6 +347,7 @@
        target.value=s.line;
        return;
      }
+     if(id==='line')s.manualLine=true;
      s[id]=id==='aux'?value:+value;
      if(id==='aux')s.item.aux=value;
      return review(s);
@@ -362,7 +378,7 @@
    if(action==='pin')mark(s,x.point,!x.pinned);
    if(action==='prev' || action==='next')mark(s,x.point+(action==='prev'?-1:1),true);
    if(action==='peak')mark(s,x.peak,true);
-   if(action==='line-preset'){s.line=+b.dataset.line;get(s,'line').value=s.line;review(s);}
+   if(action==='line-preset'){s.manualLine=true;s.line=+b.dataset.line;get(s,'line').value=s.line;review(s);}
    if(action==='copy')copyReading(s,x);
    if(action==='csv')exportCsv(s,x.data);
  }
@@ -413,7 +429,7 @@
    const keys=order.filter(k=>fields[k]);
    const tracks=keys.filter(k=>k!=='mode'||x.data.points[0].end_minute===minutes);
    const bins=[15,30,60,120].filter(n=>n>minutes && n%minutes===0);
-   s.line??=s.catalog.dual_rooms?.includes(x.data.object_id)?(s.catalog.thermal_control?.cooling??27):27;
+   roomLine(s,x.data.object_id);
    if(!bins.includes(s.window))s.window=bins.includes(30)?30:bins[0];
    s.aux??=tracks.includes('RH')?'RH':tracks.includes('zc')?'zc':tracks[0]||'';
    x.aux=tracks.includes(s.aux)?s.aux:'';
@@ -465,7 +481,7 @@
    }else lines.push(d.note);
    lines.push(`所查 ${d.batch} / ${d.index}，原执行 ${d.source_batch} / ${d.source_index}（序号从 0 起）。`,
      `结果摘要 SHA-256 ${d.summary_sha256}`,`SQL SHA-256 ${d.sql_sha256}`,`模型 SHA-256 ${d.model_sha256}`,
-     d.acceptance_note,d.warning,`复读 POST /api/thermal/series ${JSON.stringify({...s.ref,metric:d.metric,object_id:d.object_id,grain:d.grain,day:d.day})}`);
+     LayerHistory.text(s.catalog),d.acceptance_note,d.warning,`复读 POST /api/thermal/series ${JSON.stringify({...s.ref,metric:d.metric,object_id:d.object_id,grain:d.grain,day:d.day})}`);
    return lines.filter(Boolean).join('\n');
  }
  async function copyReading(s,x){
@@ -662,7 +678,7 @@
  function exportCsv(s,d){
    const m=s.metrics.get(d.metric),obj=m.objects.find(o=>o.id===d.object_id);
    const scope=[d.city,d.record_id,d.revision,d.batch,d.index,d.source_batch,d.source_index,d.summary_sha256,
-     d.sql_sha256,d.model_sha256,period(d),d.step_minutes,d.source_label,d.dictionary_ids.join('|'),d.acceptance_note,d.warning||''];
+     d.sql_sha256,d.model_sha256,period(d),d.step_minutes,d.source_label,d.dictionary_ids.join('|'),d.acceptance_note,[d.warning,LayerHistory.text(s.catalog)].filter(Boolean).join(' ')];
    const rows=[['模拟日期','时段','对象','指标','数值','单位','控制指令','地点','方案','版本','批次','序号','原执行批次','原序号',
      '摘要 SHA-256','原库 SHA-256','模型 SHA-256','计算期','求解步长（分钟）','读数来源','变量编号','核对结论','提示']];
    const pairs=Object.entries(s.item.columns||{});

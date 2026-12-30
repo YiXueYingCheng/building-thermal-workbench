@@ -195,7 +195,7 @@ def response(root, body):
         require(a['factors']['building']==b['factors']['building'] and a['provenance'].get('snapshot_id')==b['provenance'].get('snapshot_id'),
                 '同墙对照需要相同的建筑定义与几何来源。')
         mode=first['case']['mode']
-        issues=compatible(a,b,mode,'temperature' if mode=='natural' else 'total')
+        issues=compatible(a,b,mode,'temperature' if mode=='natural' else 'total',sources=sides)
         require(not issues,'；'.join(issues))
         require(first['case']['site_id']==second['case']['site_id'],'同墙对照需要相同地点。')
         reason=pair_reason(first['raw'],second['raw'])

@@ -5,11 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="help" type="application/json" href="/api/workspace-guide" title="工作区指南与已有结果查询">
   <link rel="help" type="text/plain" href="/api/workspace-docs/ask-results" title="只读查询说明">
-  <title>建筑热环境工作台 · v0.73.21 公开预览版</title>
+  <title>筑候 · 建筑热环境工作台 · v0.73.22</title>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/workbench-theme.css">
   <link rel="stylesheet" href="/recording-checks.css">
   <link rel="stylesheet" href="/thermal-flow.css">
+  <link rel="stylesheet" href="/layer-history.css">
+  <link rel="stylesheet" href="/layer-review.css">
+<link rel="stylesheet" href="/arrangement-reuse.css">
+  <link rel="stylesheet" href="/native-usage.css">
+  <link rel="stylesheet" href="/native-workbench.css">
   <link rel="stylesheet" href="/thermal-map.css">
   <link rel="stylesheet" href="/thermal-outputs.css">
   <link rel="stylesheet" href="/thermal-view.css">
@@ -20,6 +25,8 @@
   <link rel="stylesheet" href="/saved-difference.css">
   <link rel="stylesheet" href="/room-state.css">
   <script src="/optical-terminology.js" defer></script>
+  <script src="/layer-history.js" defer></script>
+  <script src="/layer-review.js" defer></script>
   <script src="/app.js" defer></script>
   <script src="/plan-differences.js" defer></script>
   <script src="/plan-activity.js" defer></script>
@@ -135,6 +142,7 @@
   <script defer src="/thermal-map.js"></script>
   <script defer src="/thermal-outputs.js"></script>
   <script defer src="/thermal-flow.js"></script>
+  <script defer src="/arrangement-reuse.js"></script>
   <script defer src="/thermal-view.js"></script>
   <script defer src="/thermal-library.js"></script>
   <script defer src="/saved-plot.js"></script>
@@ -144,11 +152,28 @@
   <script defer src="/saved-field.js"></script>
   <script defer src="/saved-difference.js"></script>
   <script defer src="/saved-map.js"></script>
+  <script defer src="/saved-comfort.js"></script>
   <script defer src="/saved-compare.js"></script>
+
+  <link rel="icon" href="/favicon.ico" sizes="16x16 20x20 24x24 32x32 40x40 48x48 64x64 128x128 256x256" type="image/x-icon">
+  <link rel="icon" href="/brand/favicon.svg" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="/brand/icon-180.png">
+  <meta name="application-name" content="筑候">
+  <meta name="theme-color" content="#0b5142">
+  <link rel="stylesheet" href="/brand/identity.css">
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M5 26V9l11-4v21M16 12l10-4v18M3 26h25M9 12v2m0 4v2m4-10v2m0 4v2m8-4v2m0 4v2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span><div class="brand-copy"><strong>建筑热环境工作台</strong><span>建筑 · 材料 · 工况 · 范围</span></div><span class="tag">v0.73.21 · 公开预览版</span></div>
+    <div class="brand">
+      <div class="identity">
+        <img class="identity-symbol" src="/brand/mark.svg" width="51" height="51" alt="">
+        <div>
+          <img class="identity-name" src="/brand/name.svg" width="213" height="28" alt="筑候 · 建筑热环境工作台">
+          <span class="identity-caption">Building Thermal Environment Workbench</span>
+        </div>
+      </div>
+      <span class="tag" id="workspace-mode">v0.73.22</span>
+    </div>
     <nav class="phase-line" aria-label="查询已有结果">
       <a href="/research-flow.html"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 15a3 3 0 0 1-3 3h-6l-6 4v-4a3 3 0 0 1-2-3V6a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3zM9 9a2.5 2.5 0 1 1 4.4 1.6L11.5 12m0 2.5v.1"/></svg>用中文提问</a>
       <a href="/agent-tasks.html">查已有读数</a>

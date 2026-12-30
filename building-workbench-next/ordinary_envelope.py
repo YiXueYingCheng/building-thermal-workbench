@@ -3,8 +3,11 @@ import copy,math
 from foundation import digest
 
 FIELDS={'Material':('thickness','conductivity','density','specific_heat','thermal_absorptance','solar_absorptance','visible_absorptance'),
+ 'Material:NoMass':('thermal_resistance','thermal_absorptance','solar_absorptance','visible_absorptance'),
+ 'Material:AirGap':('thermal_resistance',),
+ 'WindowMaterial:Glazing':('thickness','conductivity'),
  'WindowMaterial:SimpleGlazingSystem':('u_factor','solar_heat_gain_coefficient','visible_transmittance')}
-LABELS={'thickness':'厚度 / m','conductivity':'导热系数 / W/(m·K)','density':'密度 / kg/m³','specific_heat':'比热 / J/(kg·K)',
+LABELS={'thermal_resistance':'热阻 / (m²·K)/W','thickness':'厚度 / m','conductivity':'导热系数 / W/(m·K)','density':'密度 / kg/m³','specific_heat':'比热 / J/(kg·K)',
  'thermal_absorptance':'热发射率','solar_absorptance':'太阳吸收率','visible_absorptance':'可见光吸收率',
  'u_factor':'U / W/(m²·K)','solar_heat_gain_coefficient':'SHGC','visible_transmittance':'可见光透射率'}
 

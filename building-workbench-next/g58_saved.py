@@ -33,6 +33,8 @@ def ref(body):
 
 
 def _list(root, include=None):
+    from layer_history import Directory, unknown
+    directory = Directory(root)
     path = Path(root).resolve() / 'data/execution/queue.sqlite'
     if not path.is_file():
         return [], 0
@@ -46,7 +48,8 @@ def _list(root, include=None):
                 parents[a['child']] = dict(batch=a['parent'], index=a['idx'],
                                               attempt=a['original_attempt'], sha=a['selected_hash'])
         jobs = defaultdict(list)
-        for job in db.execute("SELECT batch,idx,status,result_sha256 FROM jobs WHERE status IN ('passed','reused') ORDER BY idx"):
+        identity = 'identity' if any(c['name']=='identity' for c in db.execute('PRAGMA table_info(jobs)')) else 'NULL'
+        for job in db.execute(f"SELECT batch,idx,status,{identity} AS identity,result_sha256 FROM jobs WHERE status IN ('passed','reused') ORDER BY idx"):
             if include is None or (job['batch'],job['idx'],job['result_sha256']) in include:
                 jobs[job['batch']].append(job)
         for entry in db.execute('SELECT id,review,plan,checksum,created FROM batches ORDER BY created DESC,rowid DESC'):
@@ -55,13 +58,20 @@ def _list(root, include=None):
                 continue
             try:
                 plan = json.loads(entry['plan'])
+                folder = None
                 control = None
                 # A dual thermostat belongs to the revision even when no
                 # additional research channels were selected. Do not infer it
                 # from the output tier or apply it to the natural partner.
-                if any(v.get('mode') == 'controlled' for v in plan['cases']):
-                    plan, frozen, _ = frozen_batch(entry, root)
-                    control = frozen['factors']['condition']['operation'].get('thermal_control')
+                has_control = any(v.get('mode') == 'controlled' for v in plan['cases'])
+                if has_control or plan.get('comparison') or plan.get('dispatch_basis'):
+                    plan, frozen, folder = frozen_batch(entry, root)
+                    if plan.get('dispatch_basis'):
+                        from coverage_dispatch import original
+                        original(root,plan)
+                if has_control:
+                    from g58_planning import effective_control
+                    control = effective_control(frozen)
                 cases = {item['index']:item for item in plan['cases']}
                 for job in jobs[batch]:
                     item = cases[job['idx']]
@@ -69,7 +79,24 @@ def _list(root, include=None):
                         skipped += 1
                         continue
                     origin = parents.get(batch)
-                    out.append(dict(ref=ref(dict(batch=batch, index=job['idx'], sha=job['result_sha256'])),
+                    pair = {}
+                    if item['mode']=='natural' and item.get('site_id') and (plan.get('comparison') or plan.get('dispatch_basis') or has_control):
+                        from g59_room_contrast import partner
+                        held = partner(plan,item,batch,jobs[batch])
+                        if held:
+                            pair['paired_control'] = held
+                    checksum = item.get('model_sha256')
+                    if not job['identity']:
+                        label = unknown(checksum,'缺少可独立核对的任务身份，请核对原批次。')
+                    elif job['identity'] != item.get('identity'):
+                        label = unknown(checksum,'任务与冻结输入的身份不一致，请核对原批次。')
+                    elif folder:
+                        label = directory.frozen(folder,item)
+                    else:
+                        label = directory.pinned(dict(batch=batch,index=job['idx'],model_sha256=checksum,
+                                                     result_sha256=job['result_sha256'],plan_sha256=entry['checksum']))
+                    out.append(dict(**pair, ref=ref(dict(batch=batch, index=job['idx'], sha=job['result_sha256'])),
+                                    model_sha256=checksum,layer_history=label,
                                     name=plan['record_name'], revision=plan['revision'], city=item['city'],
                                     mode=item['mode'], period=item['period'], step=item['step_minutes'],
                                     control=control if item['mode']=='controlled' else None,

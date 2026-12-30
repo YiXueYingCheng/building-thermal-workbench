@@ -7,6 +7,7 @@ import tempfile
 from execution_inputs import code_hashes, load_review, stage_observer
 from execution_results import verify_artifacts
 from foundation import digest, loads, now, owned, read_json, sha, write_json
+from site_recalculation import single_case_plan
 import output_storage
 
 
@@ -118,9 +119,9 @@ def submit(q, batch, index, after, confirmation):
             if case.get('warmup_observer'):
                 stage_observer(stage, plan['code_hashes'], frozen_folder=origin)
             # A separate execution identity prevents cache reads/writes against the original.
-            child = dict(case, index=0, model_file='000.epJSON', identity=digest([case['identity'], ident]))
-            child_plan = dict(plan, id=ident, created=now(), case_count=1, cases=[child],
-                              record_name=plan['record_name']+' · 独立重跑', independent_rerun=refs)
+            child = dict(case, model_file='000.epJSON', identity=digest([case['identity'], ident]))
+            child_plan = single_case_plan(plan, child, id=ident, created=now(),
+                                          record_name=plan['record_name']+' · 独立重跑', independent_rerun=refs)
             child_plan.pop('site_recalculation', None)
             write_json(stage / 'plan.json', child_plan, q.root)
             try:

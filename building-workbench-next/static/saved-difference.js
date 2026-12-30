@@ -266,6 +266,7 @@ const SavedDifference=(()=>{
    details.ontoggle=()=>{if(active())list();};
    el('csv').onclick=()=>{
      if(!page||!active()||!unchanged())return;
+     const notes=[...d.warnings,LayerHistory.text(d.left,'参考'),LayerHistory.text(d.right,'对照')].filter(Boolean).join(' ');
      const source=['left','right'].flatMap(k=>[d[k].city,d[k].ref.batch,d[k].ref.index,d[k].ref.sha,d[k].sql_sha256]);
      const name=['房间差值',metric,r.start,r.end,mode()==='point'?d.grain+'-'+desired():'累计'].join('-');
      downloadResultCsv(name+'.csv',[
@@ -274,7 +275,7 @@ const SavedDifference=(()=>{
        ...all.map(room=>{
          const v=frame.get(room.id);
          return [room.id,room.floor==null?'':room.floor+1,m.label,time,v?.left??'',v?.right??'',v?.delta??'',
-           v?.reason||'',mode()==='total'?'累计':d.grain,...source,d.warnings.join(' '),
+           v?.reason||'',mode()==='total'?'累计':d.grain,...source,notes,
            RoomState.caption(v?.available?RoomState.valueState(v.delta):v?.status,true)];
        })]);
    };

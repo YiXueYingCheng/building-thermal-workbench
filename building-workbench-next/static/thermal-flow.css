@@ -42,7 +42,50 @@
 .th-row label,.th-pick label,.th-check{display:inline-flex;align-items:center;gap:8px;font-size:.94rem}
 .th-row .th-check,.th-pick label{cursor:pointer}
 .th-row.th-limits{margin:14px 0 2px;gap:14px}
-.th-limits .th-check{border-left:1px solid #cbd8d2;padding-left:20px;margin-left:10px}
+/* Keep inherited settings and editable overrides distinct. */
+.th-modes.th-imported{grid-template-columns:repeat(4,minmax(0,1fr))}
+.th-origin,.th-climate{display:grid;gap:0;margin:14px 0 0;background:#f3f7f4;border-radius:10px;border:1px solid #dbe5de;min-width:0}
+.th-origin{grid-template-columns:repeat(3,minmax(0,1fr));padding:13px 0}
+.th-origin>div,.th-climate>div{padding:0 18px;min-width:0}
+.th-origin>div+div,.th-climate>div+div{border-inline-start:1px solid #cbded5}
+.th-origin span,.th-origin strong{display:block}
+.th-origin span{color:#526b62;font-size:.88rem}
+.th-origin strong{font-size:1.04rem;margin-top:4px;overflow-wrap:anywhere}
+.th-climate{grid-template-columns:minmax(0,.96fr) minmax(0,1.16fr);padding:15px 0}
+.th-climate .th-row{gap:10px 13px;margin:0}
+.th-climate .th-row label{display:flex;flex-direction:column;align-items:flex-start;min-width:0;gap:6px;font-weight:600}
+.th-climate .th-row label :is(select,input){background-color:white;font-weight:450}
+.th-climate .th-join{align-self:flex-end;line-height:38px}
+.th-climate .th-source-setting{align-self:flex-end;min-height:38px;line-height:1.45;display:inline-flex;align-items:center;color:#295749;font-size:.96rem}
+.th-climate .th-row label:first-child:has(select){max-width:100%}
+.th-climate .th-unit{max-width:100%;white-space:nowrap;font-variant-numeric:tabular-nums}
+.th-climate .th-unit span{font-weight:450}
+.th-humidity input[data-th=supplyGrams]{width:6.9rem}
+.th-climate .th-join{font-weight:400}
+@media(max-width:1060px){
+  .th-modes.th-imported{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:900px){
+ .th-climate{grid-template-columns:1fr;gap:14px;padding:14px}
+ .th-climate>div{padding:0}
+ .th-climate>div+div{border-inline-start:0;border-top:1px solid #cbded5;padding-top:13px}
+ .th-origin>div{padding:0 12px}
+}
+@media(max-width:720px){
+ .th-origin{grid-template-columns:1fr;gap:10px;padding:12px}
+ .th-origin>div{padding:0;display:flex;gap:4px 12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+ .th-origin>div+div{padding-top:10px;border-inline-start:0;border-top:1px solid #cbded5}
+ .th-origin strong{margin-top:0;font-size:.94rem}
+ .th-climate .th-row{gap:10px;align-items:flex-start}
+ .th-climate .th-row label{font-size:.91rem}
+ .th-climate .th-unit{font-size:.94rem}
+}
+@media(max-width:530px){
+ .th-modes.th-imported{grid-template-columns:1fr}
+ .th-climate .th-humidity .th-row{align-items:stretch;flex-direction:column}
+ .th-humidity .th-row select{width:100%}
+ .th-climate .th-source-setting{align-self:flex-start;min-height:0}
+}
 .th-join,.th-caption,.th-info,.th-foot,.th-hash{color:#536e64;font-size:.9rem}
 #input-workflow-dialog .th-info{margin:10px 0 0}
 .th-more{margin:10px 0 0;color:#335746;font-size:.93rem}
@@ -71,7 +114,7 @@
  #input-workflow-dialog .th-block{padding:13px 12px}
  .th-modes{grid-template-columns:1fr;gap:6px}.th-modes label{padding:10px 12px}.th-modes label span{display:flex;align-items:center;text-align:left;flex-direction:row;flex-wrap:wrap;gap:5px 13px}
  .th-goals{grid-template-columns:1fr;gap:6px}.th-goal{flex-direction:row;align-items:center;gap:3px}.th-goal>label:first-child{padding:11px!important}.th-goal>label+label{padding:0 8px 0 0;max-width:46%}.th-goal>label select{padding:6px;width:100%;font-size:.88rem}
- .th-row{flex-wrap:wrap;gap:12px 16px}.th-limits .th-check{margin:0;padding:0;border:0}.th-join{display:none}
+ .th-row{flex-wrap:wrap;gap:12px 16px}.th-join{display:none}
  .th-caption,.th-info,.th-foot,.th-hash{font-size:.85rem}
  .th-count{padding:10px}.th-count span span{display:block;margin:4px 0 0}
  .th-pick label{max-width:100%;font-size:.86rem;overflow-wrap:anywhere}
@@ -120,3 +163,78 @@
 .tl-group>b{display:block;color:#25473d;margin-bottom:.4rem}
 .tl-item small{margin-inline-start:.25rem}
 @media(max-width:690px){.tl-item{grid-template-columns:minmax(0,1fr);padding:.45rem 0;gap:.15rem}.tl-result{padding:.85rem .65rem 0}.tl-result .tl-link.main{width:100%;text-align:center}.tl-group{padding:.55rem}.tl-foot{gap:.35rem}.tl-budget{padding:.8rem}}
+
+/* Make the solver interval immediately editable. Only explanatory text folds. */
+#input-workflow-dialog .flow-solver{
+ margin:0 0 16px;padding:12px 18px;background:#f2f7f3;color:#243f33;
+ border:1px solid #c3d9ca;border-left:4px solid #357059;border-radius:12px;
+}
+#input-workflow-dialog .flow-solver-bar,
+#input-workflow-dialog .flow-step-field,
+#input-workflow-dialog .flow-step-field .field,
+#input-workflow-dialog .flow-step-change{
+ display:flex;align-items:center;flex-flow:row wrap;gap:8px 18px;
+}
+#input-workflow-dialog .flow-step-field,
+#input-workflow-dialog .flow-step-field .field{
+ margin:0;width:auto;min-width:0;gap:10px;flex-wrap:nowrap;font-size:1.08rem;font-weight:700;color:#234839;
+}
+#input-workflow-dialog .flow-step-field svg{flex:none;color:#376c57}
+#input-workflow-dialog .flow-step-field select{
+ margin:0;min-height:42px;width:auto;min-width:114px;max-width:100%;border-color:#88ab97;
+ font-size:1rem;font-weight:600;background-color:#fff;color:#1d4534;
+}
+#input-workflow-dialog .flow-solver-span{font-weight:600;font-variant-numeric:tabular-nums}
+#flow-step-help{font-size:.91rem;color:#486353}
+#input-workflow-dialog .flow-time-toggle{
+ margin-left:auto;display:inline-flex;gap:9px;align-items:center;font-size:.93rem;
+ min-height:38px;padding:6px 10px;color:#315e4b;
+}
+#input-workflow-dialog .flow-time-toggle::after{
+ content:"";width:7px;height:7px;border:solid currentColor;border-width:0 1.6px 1.6px 0;
+ transform:translateY(-2px) rotate(45deg);margin:0 2px;
+}
+#input-workflow-dialog .flow-time-toggle[aria-expanded=true]::after{transform:translateY(2px) rotate(225deg)}
+#input-workflow-dialog #flow-time-info{padding:12px 0 0;margin:12px 0 0;border:0;border-top:1px solid #c6dace;border-radius:0}
+#input-workflow-dialog #flow-time-info[hidden]{display:none}
+#input-workflow-dialog .flow-step-change{
+ margin-top:12px;padding:10px 14px;border-radius:8px;line-height:1.6;font-size:.96rem;
+}
+#input-workflow-dialog .flow-step-change{background:#fff7e6;color:#714419}
+#input-workflow-dialog .flow-step-change button{padding:5px 10px;min-height:36px}
+#input-workflow-dialog .th-arrangement{
+ border-top:1px solid #cddfd4;margin-top:11px;padding-top:11px;
+ display:grid;grid-template-columns:minmax(9.5rem,max-content) 1fr;align-items:center;gap:6px 22px;
+}
+#input-workflow-dialog .th-arrangement-head{display:grid;gap:3px;color:#234839}
+#input-workflow-dialog .th-arrangement-head strong{font-size:1.02rem;letter-spacing:.01em}
+#input-workflow-dialog .th-case-quantity{font-size:.9rem;font-variant-numeric:tabular-nums;color:#456555}
+#input-workflow-dialog .th-arrangement-detail{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;min-width:0}
+#input-workflow-dialog .th-arrangement-detail .th-check{
+ margin:0;padding:9px 12px;gap:9px;line-height:1.45;font-size:1rem;font-weight:650;
+ border:1px solid #b2cbbb;background:white;border-radius:8px;cursor:pointer;
+}
+#input-workflow-dialog .th-arrangement-detail input{margin:0;width:18px;height:18px;min-height:18px;accent-color:#216049;cursor:pointer}
+#input-workflow-dialog .th-arrangement-detail .th-check:has(:checked){background:#e1f0e6;border-color:#4b8068}
+#input-workflow-dialog .th-arrangement-detail .th-check:has(:focus-visible){outline:3px solid #c08a35;outline-offset:2px}
+#input-workflow-dialog .th-arrangement-detail :is(input:disabled,.th-check:has(:disabled)){cursor:default}
+#input-workflow-dialog .th-arrangement .th-chip{background:none;padding:0;color:#37634f}
+#input-workflow-dialog #th-arrangement-hint{color:#486353;line-height:1.55;font-size:.92rem;flex:1 1 19rem}
+#input-workflow-dialog #th-arrangement-hint b{color:#214b38}
+@media(max-width:780px){
+ #input-workflow-dialog .flow-solver{padding:10px 12px}
+ #input-workflow-dialog .flow-solver-bar{gap:6px 12px}
+ #input-workflow-dialog .flow-time-toggle{margin-left:0}
+ #input-workflow-dialog .flow-step-field .field{font-size:1.02rem}
+ #input-workflow-dialog .flow-step-field select{min-width:98px}
+ #input-workflow-dialog .th-arrangement{grid-template-columns:1fr}
+ #input-workflow-dialog .th-arrangement-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}
+ #input-workflow-dialog .th-arrangement-detail .th-check{padding:7px 9px}
+}
+@media(max-width:520px){
+ #input-workflow-dialog .flow-step-field,#input-workflow-dialog .flow-step-field .field{flex:1 1 auto;justify-content:space-between}
+ #input-workflow-dialog .flow-step-field,#input-workflow-dialog .flow-solver-span{width:100%}
+ #input-workflow-dialog .flow-time-toggle{font-size:.86rem;padding:4px 6px}
+ #flow-step-help{font-size:.85rem}
+}
+

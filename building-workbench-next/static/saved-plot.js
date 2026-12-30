@@ -30,14 +30,15 @@ const SavedPlot=(()=>{
    const gran=freq(d.saved,d.step_minutes)+(derived?' → '+freq(d.frequency,d.step_minutes)+'汇总':'原始记录');
    const stats=d.aggregation==='Sum'?'区间累计':'区间均值';
    const remark=d.variable==='Surface Inside Face Conduction Heat Transfer Rate per Area'?'正值传向相邻热区，负值传向构件内部。':'';
+   const order=LayerHistory.text(d);
    const evidence=['只读核对这条曲线，按原始记录判断，缺项请说明。',title,identity,d.variable,
       gran+' · '+stats+' · '+d.start+' 至 '+d.end+' · '+values.length+' 个读数',
-      ...provenance(d).map((v,i)=>provNames[i]+'　'+v),remark,extra].filter(Boolean);
+      ...provenance(d).map((v,i)=>provNames[i]+'　'+v),order,remark,extra].filter(Boolean);
    return {title,unit,labels:moments,series:[{name:d.key,values}],note:[identity,stats,gran,remark,extra].filter(Boolean).join('　·　'),
      scope:[d.summary_sha256,d.sql_sha256,d.column,d.frequency,d.start,d.end],energy:unit==='kWh',
      csv:()=>downloadResultCsv([d.city,d.key,'变量'+d.column,d.start,d.end].join('-')+'.csv',[
        ['时段','对象','指标','显示值','单位','原变量','变量编号','原单位','统计方式','记录频率','查看频率',...provNames,'备注'],
-       ...moments.map((m,i)=>[m,d.key,title,values[i],unit,d.variable,d.column,d.original_unit,d.aggregation,d.saved,d.frequency,...provenance(d),[remark,extra].filter(Boolean).join(' ')])]),
+       ...moments.map((m,i)=>[m,d.key,title,values[i],unit,d.variable,d.column,d.original_unit,d.aggregation,d.saved,d.frequency,...provenance(d),[order,remark,extra].filter(Boolean).join(' ')])]),
      copy:i=>[...evidence,'当前区间　'+moments[i]+'　'+values[i]+' '+unit].join('\n')};
  }
  function mount(box,view,state){
@@ -59,10 +60,10 @@ const SavedPlot=(()=>{
    const baseline=view.energy?Math.min(0,low):low-range*.08;
    const top=high+range*.07;
    const palette=['#19674e','#855222'];
-   const cell=(label,style)=>`<span class="sx-cell"><span class="sx-key ${style}">${e(label)}</span>
-     <span class="sx-value"><strong data-num></strong> ${e(unit)}</span>${extra?'<small data-wh></small>':''}</span>`;
+   const cell=(label,style,displayUnit=unit)=>`<span class="sx-cell"><span class="sx-key ${style}">${e(label)}</span>
+     <span class="sx-value"><strong data-num></strong> ${e(displayUnit)}</span>${extra?'<small data-wh></small>':''}</span>`;
    box.innerHTML=`<div class="sx-row sx-plot-title"><h3>${e(title)} <small>${e(unit)}</small></h3><span>${n.toLocaleString('zh-CN')} 个读数${isPair?' / 每侧':''}</span></div>
-    <div class="sx-read${isPair?' sx-dual':''}"><b data-when></b><div class="sx-cells">${series.map((s,j)=>cell(s.name,'sx-k'+j)).join('')}${isPair?cell('差值','sx-gap'):''}</div></div>
+    <div class="sx-read${isPair?' sx-dual':''}"><b data-when></b><div class="sx-cells">${series.map((s,j)=>cell(s.name,'sx-k'+j)).join('')}${isPair?cell('差值','sx-gap',view.deltaUnit||unit):''}</div></div>
     ${one?'':`<div class="sx-graph"></div><div class="sx-slider">
        <button type="button" data-shift="-1" aria-label="上一条">‹</button>
        <input type="range" min="0" max="${n-1}" step="1" aria-label="按时段查看读数">
@@ -96,7 +97,7 @@ const SavedPlot=(()=>{
        const sign=delta&&v>0?'+':'',digits=delta?5:6;
        const text=compact(v,digits);
        value.textContent=sign+text;
-       value.title=text.includes('e')?sign+num(v,digits)+' '+unit:'';
+       value.title=text.includes('e')?sign+num(v,digits)+' '+(delta&&view.deltaUnit||unit):'';
        if(hint)hint.textContent=view.meanPower?'（平均 '+view.meanPower(current,v)+'）':small(v)?'（'+sign+wattHours(v)+' Wh）':'';
      });
      if(view.onPoint)view.onPoint(current);

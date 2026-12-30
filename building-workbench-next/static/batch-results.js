@@ -26,6 +26,152 @@ function warningRecordsView(warnings){
 function pendingWarningView(warnings){
  return `<div class="review-note"><strong>自动校验已完成，${warningGroups(warnings).length} 类警告待复核</strong><p>请打开“复核处理”检查依据，再明确采用结论。此结果尚未纳入气候汇总。</p>${warningRecordsView(warnings)}</div>`;
 }
+// These are display labels only. Never infer acceptance or a missing meter
+// from a warning string. Both record lists come from the verified result.
+function nativeWarningGroups(rows){
+ const categories=[
+  [/SetUpDesignDay:\s*Entered DesignDay Barometric Pressure/i,'设计日气压'],
+  [/GetHTSurfaceData:.*Ground.*no "Ground Temperatures"/i,'未指定地温'],
+  [/LifeCycleCost:UsePriceEscalation.*has no energy cost/i,'能源费用缺项'],
+  [/Output:Meter:MeterFileOnly requested.*already on "Output:Meter"/i,'表计重复请求'],
+  [/Processing Monthly Tabular Reports: Variable names not valid/i,'月报变量无效'],
+  [/CheckUsedConstructions:.*unused constructions/i,'未用构造'],
+  [/Output:Meter.*invalid key[ _]name\s*=\s*["']?NaturalGas:Facility\b/i,'未生成天然气表'],
+  [/^原模型有 \d+ 项输出要求未在结果中核实/,'工作台输出核对提示']
+ ];
+ const groups=new Map();
+ for(const row of rows){
+  const label=categories.find(([pattern])=>pattern.test(row))?.[1]||'其他提示';
+  if(!groups.has(label))groups.set(label,[]);
+  groups.get(label).push(row);
+ }
+ return [...groups].sort((a,b)=>b[1].length-a[1].length);
+}
+function nativeWarningDifference(rows,reference){
+ // Compare one for one. A workbench note may be absent from the engine log.
+ const left=new Map(warningGroups(reference).map(x=>[x.text,x.records]));
+ return rows.filter(text=>{
+  if(!left.get(text))return true;
+  left.set(text,left.get(text)-1);return false;
+ });
+}
+function nativeWarningCounts(rows){
+ return nativeWarningGroups(rows).map(([label,group])=>label+' '+group.length+' 条').join('、');
+}
+function nativeRoomReadings(r,annual,evidence){
+ const m=r.native_measurements;
+ if(!m)return '';
+ const stats=[['operative_c','操作温度','°C'],['air_c','热区平均空气温度','°C'],
+  ['heat_w','供暖显热功率','W'],['cool_w','制冷显热功率','W']].filter(([key])=>Number.isFinite(m[key]));
+ const months=Array.isArray(m.operative_monthly)?m.operative_monthly.filter(x=>Number.isInteger(x?.month)&&x.month>=1&&x.month<=12&&Number.isFinite(x.value)):[];
+ if(!stats.length&&!months.length)return '';
+ const period=annual?'全年':'时段';
+ const value=x=>x!==0&&Math.abs(x)<.005?x.toPrecision(2):x.toFixed(2);
+ const id=key=>Number.isSafeInteger(m.ids?.[key])?' · 字典号 '+m.ids[key]:'';
+ const heading=`${m.zone?esc(m.zone)+' · ':''}${stats.length?period+'平均值':'逐月记录'}`;
+ const power=stats.some(([,_,unit])=>unit==='W');
+ if(evidence)return `<details><summary>房间读数与原库字典号 · ${heading}</summary>
+  <dl class="bn-source">${stats.map(([key,label,unit])=>`<div><dt>${label}</dt><dd>${m[key]} ${unit}${id(key)}</dd></div>`).join('')}
+   ${months.length?`<div><dt>逐月操作温度</dt><dd>°C${id('operative_monthly')}</dd></div>`:''}</dl>
+  ${months.length?`<ol>${months.map(x=>`<li>${x.month} 月 · ${x.value} °C</li>`).join('')}</ol>`:''}</details>`;
+ return `<section class="bn-readings" aria-label="房间原始读数"><strong>${heading}</strong>
+  ${stats.length?`<dl class="bn-measures">${stats.map(([key,label,unit])=>`<div><dt>${label}</dt><dd title="${m[key]} ${unit}${id(key)}">${value(m[key])} <small>${unit}</small></dd></div>`).join('')}</dl>`:''}
+  ${power?`<p>功率为${period}平均值，单位 W。峰值和设备用电量需另查。</p>`:''}
+  ${months.length?`<p class="bn-caption">逐月操作温度 · °C · ${months.length} 个月</p>
+   <dl class="bn-months">${months.map(x=>`<div><dt>${x.month} 月</dt><dd title="${x.value} °C${id('operative_monthly')}">${value(x.value)}</dd></div>`).join('')}</dl>`:''}
+ </section>`;
+}
+function nativeOutputEvidence(r,raw,initial,reviewRows,groups,verified,annual,accepted){
+ const n=r.native_outputs,s=n.scope,ref=r.evidence||{},checks=r.checks||{};
+ const detail=(label,value)=>value==null||value===''?'':`<div><dt>${label}</dt><dd>${esc(String(value))}</dd></div>`;
+ const end=Array.isArray(n.day_end_meter_ids)?n.day_end_meter_ids:[];
+ const flags=checks.sqlite_completion_flags;
+ const fields=Array.isArray(n.absent)?n.absent.filter(Array.isArray):[];
+ const original=rows=>rows.map(text=>`<li>${esc(String(text))}</li>`).join('');
+ const others=initial.length?nativeWarningDifference(raw,initial):[];
+ const notes=nativeWarningDifference(initial,raw);
+ const resolved=verified?nativeWarningDifference(initial,reviewRows):[];
+ const gas=verified?.gas||n.gas;
+ const summary=verified?.summary_sha256||r.native_measurements?.summary_sha256;
+ const hashes=[detail('模型 SHA-256',ref.model_sha256),detail('气象 SHA-256',r.weather_sha256),
+  detail(accepted?'采用后摘要 SHA-256':'结果 SHA-256',ref.result_sha256),
+  detail('首次结果 SHA-256',accepted?.original_result_sha256),detail('采用依据 SHA-256',accepted?.evidence_sha256),
+  detail('原库 SHA-256',verified?.sql_sha256||r.native_measurements?.sql_sha256),
+  detail('表计明细 SHA-256',verified?.mtd_sha256),summary!==ref.result_sha256&&summary!==accepted?.original_result_sha256?detail('复核用结果 SHA-256',summary):'',
+  detail('补充说明 SHA-256',r.native_details_sha256)].join('');
+ return `<dl class="bn-source">
+  ${detail('来源批次',ref.batch_id)}${Number.isSafeInteger(ref.index)?detail('算例',ref.index+1):''}
+  ${detail('气象时段编号',s.environment)}${detail('时段名称',s.name)}
+  ${end.length?detail('按日末归属的日表编号',end.join('、')):''}
+  ${flags?detail('原库完成标志',[flags.Completed,flags.CompletedSuccessfully].join(' / ')):''}
+ </dl>
+ ${checks.process_exit_zero&&checks.err_end_success&&checks.full_period&&checks.monthly_reconciliation?
+  '<p>已核对进程退出、结束日志、正式时段覆盖和逐月合计。原库完成标志保持原值。</p>':''}
+ ${nativeRoomReadings(r,annual,true)}
+ ${hashes?`<details><summary>核对文件与结果指纹</summary><dl class="bn-source">${hashes}</dl></details>`:''}
+ ${accepted&&verified?`<p><strong>首次待核 ${initial.length} 条，采用前复核 ${reviewRows.length} 条。</strong>采用范围以登记的用途为准，原始警告和首次待核清单均保留。</p>`:
+  verified?`<p><strong>首次待核 ${initial.length} 条，按原文件只读复核后仍需核对 ${reviewRows.length} 条。</strong>本次复核保留原记录，未更改签收状态。</p>`:''}
+ ${gas?.gas_reason?`<p>${esc(gas.gas_reason)}</p>`:''}
+ ${resolved.length?`<p>只读核对后移出待核范围的有${nativeWarningCounts(resolved)}。</p>`:''}
+ ${others.length?`<p>未列入${accepted?'首次待核清单':'待复核'}的原始警告共 ${others.length} 条，${nativeWarningCounts(others)}。原文保留在下方。</p>`:''}
+ ${notes.length?`<p>首次待核清单还包含${nativeWarningCounts(notes)}。</p>`:''}
+ ${fields.length?`<details><summary>${verified||accepted?'首次记录中':''}未核实的输出请求 · ${fields.length} 项</summary><ul>${fields.map(v=>`<li>${esc(v.slice(1).filter(Boolean).join(' · '))}</li>`).join('')}</ul></details>`:''}
+ ${reviewRows.length?`<p>以下按${accepted?'采用前的复核':'待复核'}记录归类。同一事件可能出现多条日志，条数不代表发生次数。</p>
+  ${groups.map(([label,rows])=>`<details><summary>${label} · ${rows.length} 条</summary>${warningRecordsView(rows)}</details>`).join('')}`:''}
+ ${(verified||accepted)&&initial.length?`<details><summary>首次待核清单 · ${initial.length} 条，保留当时的工作台提示</summary><ol>${original(initial)}</ol></details>`:''}
+ ${raw.length?`<details><summary>全部原始警告 · ${raw.length} 条，按日志顺序</summary><ol>${original(raw)}</ol></details>`:''}`;
+}
+function nativeOutputView(r,view='batch'){
+ const n=r?.native_outputs;
+ if(!n?.scope)return '';
+ const amount=v=>Number.isSafeInteger(v)&&v>=0;
+ const raw=Array.isArray(r.warnings)?r.warnings:[],pending=Array.isArray(r.pending_warnings)?r.pending_warnings:[];
+ // Acceptance is established by the server. Never infer it from an empty
+ // warning list or from the read-only meter check.
+ const accepted=r.accepted&&['passed','reused'].includes(r.status)&&!pending.length&&
+  r.review_info?.decision==='accepted_with_notes'?r.review_info:null;
+ const scopeText=accepted?.user_decision?.scope||accepted?.display_scope||accepted?.scope;
+ const initial=accepted?(Array.isArray(accepted.warnings)?accepted.warnings:
+  Array.isArray(r.reviewed_warnings)?r.reviewed_warnings:[]):pending;
+ const verified=r.native_verification?.schema===1&&Array.isArray(r.native_verification.pending_warnings)?r.native_verification:null;
+ const reviewRows=verified?.pending_warnings||initial,available=verified||n;
+ const groups=nativeWarningGroups(reviewRows.length||verified?reviewRows:raw);
+ const counts=groups.map(([label,rows])=>label+' '+rows.length+' 条').join(' · ');
+ const ground=Number.isFinite(n.ground_default_c)?`未指定地温，引擎全年采用默认值 ${n.ground_default_c} °C。请核对是否符合当地条件。`:
+  nativeWarningGroups(raw).some(([label])=>label==='未指定地温')?'接地表面未指定地温，请核对地温假设。':'';
+ const dates=r.period||[],annual=dates.join('-')==='1-1-12-31';
+ const period=dates.length===4&&dates.every(amount)?`${dates[0]} 月 ${dates[1]} 日至 ${dates[2]} 月 ${dates[3]} 日`:'';
+ const scope=[period,amount(r.days)?r.days+' 天':'',amount(n.scope.design_days)?'已排除 '+n.scope.design_days+' 个设计日':''].filter(Boolean);
+ const stored=amount(n.requested)&&amount(n.series);
+ const notes=[amount(n.readings)?n.readings.toLocaleString('zh-CN')+' 个读数':'',
+  available.not_applicable>0&&amount(available.not_applicable)?available.not_applicable+' 项'+(available.gas?.gas_absent===true?'天然气表':'')+'不适用，未填零':'',
+  available.unverified===0?'未核实输出 0 项':amount(available.unverified)?(accepted&&!verified?'首次记录中有 ':'')+available.unverified+' 项未核实':'',
+  available.reason].filter(Boolean);
+ const evidence=view==='evidence',detail=view==='detail';
+ const title=[Array.isArray(r.warnings)?'原始警告 '+raw.length+' 条':'',
+  accepted?(reviewRows.length?'采用前复核 '+reviewRows.length+' 条':''):
+   verified?'只读复核后仍待核 '+reviewRows.length+' 条':pending.length?'待复核 '+pending.length+' 条':'',
+  r.status==='review'?(verified?'尚未签收':r.mode==='controlled'?'暂未纳入气候汇总':''):''].filter(Boolean);
+ return `<section class="bn-output${evidence?' review-note':''}" aria-label="原生模型输出核对">
+  ${accepted?`<div class="bn-accepted"><strong>附说明采用</strong>
+    ${scopeText?`<span>适用范围 · ${esc(scopeText)}</span>`:''}</div>`:''}
+  <div class="bn-scope">
+   <div><strong>${annual?'全年':''}正式气象时段</strong><p>${esc(scope.join(' · '))}</p></div>
+   <div><strong>${stored?`原请求 ${n.requested} 项 · 实存 ${n.series} 条序列`:'原生输出待核对'}</strong><p>${esc(notes.join(' · '))}</p></div>
+  </div>
+  ${evidence?'':nativeRoomReadings(r,annual,false)}
+  ${title.length||ground?`<div class="bn-warnings${verified||accepted?' bn-rechecked':pending.length?' bn-pending':''}">
+   <strong>${title.join(' · ')}</strong>${counts?`<p>${counts}</p>`:''}
+   ${accepted?`<p>${initial.length?'首次待核清单保留 '+initial.length+' 条。':''}原警告随采用说明保留。</p>`:
+    verified?`<p>首次待核清单保留 ${initial.length} 条。这里只重新核对已有记录，未更改批次状态。</p>`:''}
+   ${ground?`<p class="bn-ground">${esc(ground)}</p>`:''}
+  </div>`:''}
+  ${detail?'<button type="button" data-result-tab="evidence">查看来源与警告原文</button>':
+    `<details class="bn-evidence"${evidence?' open':''}><summary>核对来源与警告原文</summary>${nativeOutputEvidence(r,raw,initial,reviewRows,groups,verified,annual,accepted)}</details>`}
+  ${view==='batch'?`<div class="bn-actions"><button type="button" data-batch-case="${r.index}">查看算例明细</button>
+   ${pending.length&&r.evidence?.batch_id?`<button type="button" data-open-result-review="${esc(r.evidence.batch_id)}" data-review-index="${r.evidence.index}" data-review-name="${esc(r.city)}">复核处理</button>`:''}</div>`:''}
+ </section>`;
+}
 function warmupSeriesView(first,values,unit){
  const low=Math.min(...values),high=Math.max(...values),last=first+values.length-1;
  const point=(v,i)=>[12+576*i/Math.max(1,values.length-1),high===low?52:94-84*(v-low)/(high-low)];
@@ -402,11 +548,12 @@ function batchDetail(d){
  return `<section id="batch-detail" class="well batch-detail" tabindex="-1"><div class="row"><h3>${esc(r.city)} · ${esc(modes[r.mode])}</h3><button data-action="close-batch-detail">收起明细</button></div><p>${batchBadge(r)} · ${esc(r.climate||'未分类')} · ${esc(r.site_kind)} · ${r.period.slice(0,2).join('-')} 至 ${r.period.slice(2).join('-')} · ${r.step_minutes} min</p>
  ${warmup?`<p><strong>${esc(r.failure_info.title)}</strong>。本项尚未纳入汇总。</p><p><button data-result-tab="evidence">查看来源与核查</button></p>`:''}
  ${r.calendar_adoption?`<p><button data-open-result-review="${esc(d.id)}" data-review-index="${r.index}" data-review-name="${esc(r.city)}" data-review-purpose="local_calendar_sensitivity">查看日历采用记录</button></p>`: ''}
+ ${nativeOutputView(r,'detail')}
  ${independentRerunEntry(d,r)}
  ${siteRecalculationView(d,r)}
  ${d.site_recalculation?`<p><button data-site-recalc="parent" data-child="${esc(d.site_recalculation.parent)}" data-index="${d.site_recalculation.idx}">${d.site_recalculation.purpose==='comparison'?'返回原地点，查看加算记录':'返回原地点，查看或确认并入'}</button></p>`:''}
  ${review?`<div class="review-note"><strong>复核结论与依据</strong><p>${esc(review.method)} · ${esc(new Date(review.reviewed_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}))}</p><p>${esc(review.note)}</p>${reviewUserDecisionMarkup(review)}<details><summary>原始警告与接受范围</summary>${warningRecordsView(review.warnings)}<p class="muted">${esc(review.display_scope)}</p></details></div>`:''}
- ${r.pending_warnings.length?pendingWarningView(r.pending_warnings):''}
+ ${r.native_outputs?.scope?nativeOutputView(r,'evidence'):r.pending_warnings.length?pendingWarningView(r.pending_warnings):''}
  ${r.pending_warnings.length||review?`<div class="review-note"><button class="primary" data-open-result-review="${esc(r.evidence.batch_id)}" data-review-index="${r.evidence.index}" data-review-name="${esc(d.record_name)}">${review?'查看复核处理':'复核处理'}</button><p class="muted">检查依据、查看适用范围、登记结论；未知问题保持待复核。</p></div>`:''}
  ${warmup?`<div class="review-note"><button class="primary" data-open-result-review="${esc(r.evidence.batch_id)}" data-review-index="${r.evidence.index}" data-review-name="${esc(d.record_name)}" ${r.calendar_adoption?'data-review-purpose="warmup_annual"':''}>${r.calendar_adoption?'核对全年供暖、制冷与合计':'核对原输出与预热波动'}</button> <a download="failed-case-${r.index+1}.zip" href="/api/failed-result/download?batch=${esc(d.id)}&index=${r.index}">下载失败诊断</a></div>`:''}
  ${!warmup&&['failed','interrupted'].includes(r.status)?`<p><button data-failure-info="${esc(d.id)}" data-failure-index="${r.index}">查看失败原因与处理</button> <a class="button" download="failed-case-${r.index+1}.zip" href="/api/failed-result/download?batch=${esc(d.id)}&index=${r.index}">下载失败诊断</a></p>`:''}
@@ -420,10 +567,17 @@ function batchRows(d){
  const f=S.batchFilter,q=f.query.trim().toLocaleLowerCase();
  return d.results.filter(r=>(!f.climate||r.climate===f.climate)&&(!f.status||r.acceptance===f.status)&&(!f.mode||r.mode===f.mode)&&(!q||[r.city,r.site_id,r.climate,r.site_kind,r.country].join(' ').toLocaleLowerCase().includes(q)));
 }
+function batchBuildingLink(d,r){
+ const evidence=r.evidence
+ if(!S.boot?.external_models||d.archive_scope||!r.accepted||!evidence||!/^batch_[a-f0-9]{32}$/.test(evidence.batch_id)
+    ||!Number.isSafeInteger(evidence.index)||evidence.index<0||!evidence.result_sha256)return ''
+ const search=new URLSearchParams({panel:'external',batch:evidence.batch_id,index:String(evidence.index),tab:'model',summary:evidence.result_sha256})
+ return ` <a class="button" href="/?${esc(search.toString())}" target="_blank" rel="noopener">${evidence.original_failure?'看补算建筑':'看建筑与构造'} ↗</a>`
+}
 function batchList(d){
  if(S.batchTable==='classes')return `<p class="muted">气候表覆盖全部 30 类，仅汇总已接受的温控结果。自然室温不做跨房间或气候平均。地点范围不是统计误差；面积未知时 MJ/m² 留空。</p><div class="table-wrap" tabindex="0"><table class="table batch-climate-grid"><thead><tr><th>气候类型</th><th>有效 / 所选</th><th class="num">供暖均值 / kWh</th><th class="num">制冷均值 / kWh</th><th class="num">合计均值 / kWh</th><th>合计地点范围 / kWh</th></tr></thead><tbody>${d.classes.map(c=>`<tr><td><button data-batch-climate="${esc(c.climate)}">${esc(c.climate+' · '+c.name)}</button></td><td>${c.valid_sites} / ${c.selected_sites}<small>${c.status==='no_data'?'无数据':c.status==='partial'?'部分地点有效':'所选地点已接受'}</small></td>${['heating','cooling','total'].map(k=>`<td class="num">${format(c[k+'_kWh_mean'],3)}</td>`).join('')}<td>${format(c.total_kWh_min,3)} ～ ${format(c.total_kWh_max,3)}</td></tr>`).join('')}</tbody></table></div>`;
  const rows=batchRows(d);
- return `<p id="batch-result-count" class="muted" aria-live="polite">显示 ${rows.length} / ${d.results.length} 个算例。${d.archive_scope?'仅含已接入的归档结果。':'批次数据包包含全部地点。'}</p>${rows.length?`<p class="muted scroll-hint">窄屏可左右滑动查看完整结果。</p><div class="table-wrap" tabindex="0" aria-label="本批结果，可横向滚动"><table class="table batch-result-grid"><thead><tr><th>地点 / 气候</th><th>模式 / 核验</th><th class="num">供暖 / kWh</th><th class="num">制冷 / kWh</th><th class="num">合计 / kWh</th><th>室温极值 / °C</th><th>图表与明细</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.city)}<small>${esc(r.climate||'未分类')} · ${esc(r.site_kind)} · ${r.step_minutes} min${r.evidence?.original_failure?' · 已并入补算':''}</small></td><td>${esc(modes[r.mode])}<small>${r.days?r.days+' 天':r.calendar_adoption?'365 天逐日参考':'尚无完整结果'}</small>${batchBadge(r)}</td>${['heating','cooling','total'].map(k=>`<td class="num">${r.loads?format(r.loads[k+'_kWh'],3):'—'}</td>`).join('')}<td>${format(r.temperature_extrema?.min_C,2)} ～ ${format(r.temperature_extrema?.max_C,2)}</td><td>${siteLoadChartButton(r)}<button id="batch-case-${r.index}" data-batch-case="${r.index}">查看明细</button></td></tr>`).join('')}</tbody></table></div>`:'<p class="empty">当前筛选下无结果。未计算地区保留无数据。</p>'}`;
+ return `<p id="batch-result-count" class="muted" aria-live="polite">显示 ${rows.length} / ${d.results.length} 个算例。${d.archive_scope?'仅含已接入的归档结果。':'批次数据包包含全部地点。'}</p>${rows.length?`<p class="muted scroll-hint">窄屏可左右滑动查看完整结果。</p><div class="table-wrap" tabindex="0" aria-label="本批结果，可横向滚动"><table class="table batch-result-grid"><thead><tr><th>地点 / 气候</th><th>模式 / 核验</th><th class="num">供暖 / kWh</th><th class="num">制冷 / kWh</th><th class="num">合计 / kWh</th><th>室温极值 / °C</th><th>图表与明细</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.city)}<small>${esc(r.climate||'未分类')} · ${esc(r.site_kind)} · ${r.step_minutes} min${r.evidence?.original_failure?' · 已并入补算':''}</small></td><td>${esc(modes[r.mode])}<small>${r.days?r.days+' 天':r.calendar_adoption?'365 天逐日参考':'尚无完整结果'}</small>${batchBadge(r)}${LayerHistory.batch(r,true)}</td>${['heating','cooling','total'].map(k=>`<td class="num">${r.loads?format(r.loads[k+'_kWh'],3):'—'}</td>`).join('')}<td>${format(r.temperature_extrema?.min_C,2)} ～ ${format(r.temperature_extrema?.max_C,2)}</td><td>${siteLoadChartButton(r)}<button id="batch-case-${r.index}" data-batch-case="${r.index}">查看明细</button>${batchBuildingLink(d,r)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="empty">当前筛选下无结果。未计算地区保留无数据。</p>'}`;
 }
 function sensibleLoadSummary(loads,title,precision=2){
  const number=key=>Number.isFinite(loads[key+'_kWh'])?`${format(loads[key+'_kWh'],precision)} <small>kWh</small>`:'—';
@@ -479,7 +633,9 @@ function batchLocationSummary(d,r){
  return `<div class="batch-place-title"><strong>${esc(context)}</strong>${batchBadge(r)}
    ${(available||batchMissingDatabase(r))&&r.monthly?.length?siteLoadChartButton(r):''}
    <button type="button" data-batch-case="${r.index}">查看算例明细</button></div>
+   ${LayerHistory.batch(r)}
    ${note?'<p class="batch-place-note">'+esc(note)+'</p>':''}
+   ${nativeOutputView(r,'location')}
    <div class="batch-place-data">${values?'<div>'+values+'</div>':''}
    ${available?`<div class="batch-place-links"><div class="actions">${rtResultEntries(ref)}</div>${ThermalLibrary.result(r)}</div>`:''}</div>`;
 }
@@ -515,10 +671,13 @@ function batchHeadline(d){
  const categories=[['routine_passed','核验通过'],['reviewed','附说明接受'],['pending_review','待复核'],['unfinished','尚未完成'],['failed','失败'],['cancelled','已取消']];
  const statuses=categories.filter(([key])=>d.counts[key]>0).map(([key,label])=>`${label} ${d.counts[key]} 项`).join(' · ');
  const meta=[d.record_name+' · v'+d.revision,period,d.step_label];
- if(d.conditioned_area_m2)meta.push(`温控面积 ${format(d.conditioned_area_m2,3)} m²`);
+ if(single?.mode==='natural')meta.push('关闭主动供暖、制冷和除湿');
+ else if(d.conditioned_area_m2)meta.push(`温控面积 ${format(d.conditioned_area_m2,3)} m²`);
  const available=single&&batchCanExplore(d,single);
- return `<div class="batch-report-head"><div><h2>${single?`<span>${esc(single.city)}</span> · 算例结果`:'本批计算结果'}</h2><p>${meta.map(esc).join(' · ')}</p></div>
+ return `<div class="batch-report-head"><div><h2>${single?`<span>${esc(single.city)}</span> · ${single.mode==='natural'?'自然室温':'算例结果'}`:'本批计算结果'}</h2><p>${meta.map(esc).join(' · ')}</p></div>
  <div class="batch-report-state">${esc(statuses||'尚无核验记录')}<button data-action="refresh-batch-results">重新核验</button><button class="batch-inline-close" data-action="close-execution-results">关闭结果</button></div></div>
+ ${LayerHistory.batch(single)}
+ ${nativeOutputView(single)}
  ${single?.loads?sensibleLoadSummary(single.loads,'时段总显热需求'):''}
  ${independentRerunEntry(d,single)}
  ${available?rtResultEntries(single.evidence):''}

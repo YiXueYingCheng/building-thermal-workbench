@@ -87,6 +87,11 @@ def _read(folder,case,returncode,elapsed,*,inspect_warmup,progress=None,before_i
         steps=sim[0]['NumTimestepsPerHour']
         if steps!=60//case['step_minutes']:
             raise ValueError(timestep_mismatch(case['step_minutes'],steps,logs[0]))
+        native=None
+        if case.get('native_output_scope')==1:
+            import native_weather
+            require(sha(folder/'model.epJSON')==case['model_sha256'],'原生模型与冻结输入不一致。')
+            native=native_weather.native_check(db,model,case,out,logs[0],pending)
         env=rows('select * from EnvironmentPeriods');require(len(env)==1 and env[0]['EnvironmentType']==3,'存在非预期的计算环境。')
         ts=rows('select * from Time order by TimeIndex');period=[t for t in ts if t['IntervalType']==4];months=[t for t in ts if t['IntervalType']==3]
         require(len(period)==1 and period[0]['Interval']==days*1440 and period[0]['SimulationDays']==days,'计算时段未完整覆盖。')
@@ -101,6 +106,7 @@ def _read(folder,case,returncode,elapsed,*,inspect_warmup,progress=None,before_i
         probes=case.get('stack_response',[])
         observations=case.get('wall_observations')
         extra_intervals={-1} if probes else set()
+        if native:extra_intervals.update(native_weather.clocks_needed(model))
         thermal_check=None
         thermal_rows=(case.get('thermal_recording') or {}).get('requests')
         if thermal_rows:
@@ -190,6 +196,9 @@ def _read(folder,case,returncode,elapsed,*,inspect_warmup,progress=None,before_i
     if case.get('warmup_observer'):
         artifacts[str(folder/'wb_warmup.py')] = sha(folder/'wb_warmup.py')
     artifacts.update({str(out/n):sha(out/n) for n in ('eplusout.sql','eplusout.err','eplusout.end')})
+    if native:
+        for name in native['gas']['files']:
+            artifacts[str(out/name)]=sha(out/name)
     if variable_report:
         from foundation import write_json
         index_file=folder/'variable-index.json'
@@ -209,6 +218,7 @@ def _read(folder,case,returncode,elapsed,*,inspect_warmup,progress=None,before_i
         warnings=warnings,pending_warnings=pending,elapsed_seconds=elapsed,output_bytes=sum(p.stat().st_size for p in folder.rglob('*') if p.is_file()),
         checks=dict(process_exit_zero=True,err_end_success=True,sqlite_quick_check='ok',full_period=True,monthly_reconciliation=True,sqlite_completion_flags=flags,
             completion_basis='Process + end/err + independent full-period coverage + monthly reconciliation; SQL flags retained unmodified.'),artifacts=artifacts)
+    if native:result['native_outputs']=native
     if warmup:
         result['warmup_diagnostic']=dict(origin='failed_warmup_result',automatic_acceptance=False,severe_records=warmup)
         result['checks']['warmup_converged']=False

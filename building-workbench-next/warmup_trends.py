@@ -70,7 +70,8 @@ def screen(folder, checks=None, *, retained=None, finished=False):
         if not settings:
             return dict(result, note=missing)
         days, ended, count, reason = history(owned(folder/'warmup.jsonl', folder), WINDOW)
-        status = coverage(folder, settings, checks, ended, count, reason, finished)
+        status = coverage(folder, settings, checks, ended, count, reason, finished,
+                          observed_env=days[-1]['env'] if days else None)
         result.update(coverage=status, ended=ended)
         blocked = status['state']=='incomplete'
         if blocked:
@@ -80,7 +81,7 @@ def screen(folder, checks=None, *, retained=None, finished=False):
                 missing_days = str(count+1) if count+1==status['engine_days'] else f'{count+1}–{status["engine_days"]}'
                 detail = f'附件缺少第 {missing_days} 天的记录。'
             result['note'] = detail+' 无法据此判断预热末两天的趋势。'
-        if not days or (blocked and checks is not None):
+        if not days or status.get('unbound') or (blocked and checks is not None):
             return result if blocked else dict(result, note='尚无完整预热日记录。')
         first, last = days[0], days[-1]
         step = 60 / last['steps']
@@ -93,7 +94,7 @@ def screen(folder, checks=None, *, retained=None, finished=False):
         if has_loads and not (math.isfinite(load_tolerance) and load_tolerance>0):
             raise ValueError('无效的负荷限值')
         result.update(first=first['day'], last=last['day'], step=step, ended=ended, loads=has_loads, daily_means=settings.get('schema') == 3,
-                      minimum_days=settings.get('minimum_days', 6), maximum_days=settings.get('maximum_days'))
+                      minimum_days=settings.get('minimum_days', 1), maximum_days=settings.get('maximum_days'))
         if checks is None:
             result['series'] = []
         candidates = checks if checks is not None else (

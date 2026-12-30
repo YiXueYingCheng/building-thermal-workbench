@@ -1,4 +1,5 @@
 @echo off
+title Building Thermal Environment Workbench - Upgrade
 setlocal
 cd /d "%~dp0"
 if exist ".venv\Scripts\python.exe" (

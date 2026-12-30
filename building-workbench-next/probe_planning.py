@@ -106,7 +106,7 @@ def _existing_intent(root, identity, variables):
     for key in reversed(updates):
         if key == first:
             break
-        codes = {str(ex.ROOT/name): h for name, h in updates[key]['from'].items()}
+        codes = ex.installed_paths(updates[key]['from'], identity['executor'])
         previous = digest(dict(identity, executor=codes))
         if _existing(root, previous):
             return previous
@@ -182,6 +182,8 @@ def _publish(root, store, source, case, old, spec, draft, bookmark, *, retention
                                    executor=codes, engine=files, requirements=spec['requirements']))
             child = dict(case, index=0, identity=identity, weather=rebound[case['weather']],
                          dependencies=dependencies, model_file='000.epJSON', model_sha256=h)
+            # This derivation writes a new, single-row input bundle.
+            child.pop('bundle_index', None)
             if 'variable_profile' in spec:
                 child['variable_profile'] = spec['variable_profile']
             else:

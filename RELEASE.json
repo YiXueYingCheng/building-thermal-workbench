@@ -1,20 +1,20 @@
 {
   "schema": 1,
-  "version": "0.73.21",
-  "build_revision": 2,
+  "version": "0.73.22",
+  "build_revision": 1,
   "channel": "public_preview",
   "published": false,
   "publication_ready": true,
-  "base_public_version": "0.73.20",
+  "base_public_version": "0.73.21",
   "user_reference_authorization": "Public common configuration, schedules and distributed examples, including the C18 phase-change and PE spectral material demonstration parameters. Private workspace records are excluded.",
   "blocking_items": [],
-  "upgrade_guide": "docs/UPGRADE_TO_0_73_21.md",
+  "upgrade_guide": "docs/UPGRADE_TO_0_73_22.md",
   "release_notes": "docs/RELEASE_NOTES.md",
   "reference_review": "docs/REFERENCE_DISTRIBUTION_REVIEW.md",
   "repaired_example": "examples/drawing26-repaired/README.md",
   "reference_scope_resolved": true,
   "distribution_selection": "resources/reference-library/DISTRIBUTION.json",
-  "prepared_on": "2026-12-28",
+  "prepared_on": "2026-12-31",
   "distribution_state": "public_preview",
   "upgrade_tool": "scripts/upgrade_workbench.py",
   "upgrade_entry": "Upgrade Workbench.cmd",
@@ -38,11 +38,12 @@
     "0.73.17",
     "0.73.18",
     "0.73.19",
-    "0.73.20"
+    "0.73.20",
+    "0.73.21"
   ],
   "repository_url": "https://github.com/YiXueYingCheng/building-thermal-workbench",
   "integration_base": {
-    "public": "0.73.20"
+    "public": "0.73.21"
   },
-  "release_url": "https://github.com/YiXueYingCheng/building-thermal-workbench/releases/tag/v0.73.21"
+  "release_url": "https://github.com/YiXueYingCheng/building-thermal-workbench/releases/tag/v0.73.22"
 }

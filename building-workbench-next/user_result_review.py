@@ -12,7 +12,7 @@ import output_storage
 KIND='user_review_with_notes_v1'
 CONTRACT='public_result_integrity_v1'
 
-def inspect(root,job):
+def inspect(root,job,*,native_audit=None):
     from result_review import target,binding,require,load_review
     from execution_results import verify,verify_artifacts
     root=Path(root);b,j,raw=target(root,job['batch'],job['index']);checks=[]
@@ -28,7 +28,9 @@ def inspect(root,job):
     execution=read_json(run/'execution.json')
     # The daily verifier writes a derived CSV: isolate that branch so even its
     # deterministic output cannot replace any original research artifact.
-    def verify_at(path):return verify(path,case,execution['returncode'],raw['elapsed_seconds'])
+    def verify_at(path):
+        opts={'compare_index': True} if case.get('variable_profile') else {}
+        return verify(path,case,execution['returncode'],raw['elapsed_seconds'],**opts)
     if case.get('output_contract')=='daily_sensible_reference_v1':
         with tempfile.TemporaryDirectory(prefix='review-check-') as tmp:
             work=Path(tmp)
@@ -52,6 +54,23 @@ def inspect(root,job):
         check_timestep_receipt(fresh.get('time_detail'), raw.get('time_detail'))
     else:
         fields+=('time_detail',)
+    if case.get('native_output_scope') or 'native_outputs' in raw:
+        from native_adoption import inspect_native
+        audit = inspect_native(root,j,case,raw,fresh,run)
+        if native_audit is not None:
+            native_audit.update(audit)
+        # Native reclassification is validated separately and never edits the
+        # original pending list. Every other field must still match exactly.
+        fields = tuple(k for k in fields if k!='pending_warnings')
+        x=audit['native_outputs']
+        if audit['reclassification']:
+            check('核对天然气设备、表计明细与原始警告',True,
+                  f"已证实 {x['not_applicable']} 项不适用。保留首次待核 {len(raw['pending_warnings'])} 条，复核后需审阅 {len(fresh['pending_warnings'])} 条。")
+        check('设计日和正式时段分开核对',True,
+              f"保留 {x['scope']['design_days']} 个设计日。正式时段 {x['series']} 条序列，共 {x['readings']:,} 个读数。")
+        if audit['warmup']:
+            check('正式时段的预热记录完整',True,
+                  f"引擎和逐日记录均为 {audit['warmup']['engine_days']} 天。")
     check('重新读取的数值和警告与原汇总一致',all(fresh.get(k)==raw.get(k) for k in fields))
     check('确有待用户判断的警告',bool(raw['pending_warnings']))
     _,current,_=target(root,j['batch'],j['idx']);verify_artifacts(raw,root)
@@ -70,14 +89,20 @@ def analyse(root,ident):
     from result_review import folder
     root=Path(root);p=folder(root,ident);job=read_json(p/'job.json')
     try:
-        b,j,raw,checks,excerpts,truncated=inspect(root,job)
+        audit={}
+        b,j,raw,checks,excerpts,truncated=inspect(root,job,native_audit=audit)
         report=dict(created=now(),contract=CONTRACT,recommendation='user_decision',
             title='完整性检查通过，警告由你判断',
             explanation='本次输出完整并与冻结输入一致。平台没有证明这些警告无害，也不会替你采用结果。',
             checks=checks,pending_warnings=raw['pending_warnings'],warning_excerpt=excerpts,excerpt_truncated=truncated,
             scope=f"{raw['city']}；{raw['period'][0]}/{raw['period'][1]}—{raw['period'][2]}/{raw['period'][3]}；{raw['step_minutes']} min；"+('温控显热需求' if raw['mode']=='controlled' else '自然室温'),
-            next_step='查看警告与原日志后，可填写理由和用途，登记为“用户审阅后采用”；也可保持待复核。',
+            next_step='查看警告与原日志后，可填写理由和用途，登记为“附说明采用”。也可保持待复核。',
             limits=['采用只绑定这个冻结结果，不会自动放行同名警告。','原始数值、日志和警告保留；采用标记随比较与导出保留。','采用后的结果可进入匹配条件的比较和参考；适用性仍以你填写的用途说明为准。'])
+        if audit:
+            report['native_audit']=audit
+            if audit['reclassification']:
+                report['pending_warnings']=audit['reclassification']['pending_warnings']
+                report['explanation']='原件与数值核对通过。天然气表已确认不适用，首次提示仍完整保留。请按实际用途审阅其余警告。'
     except (OSError,ValueError,KeyError,IndexError,TypeError) as exc:
         report=dict(created=now(),contract=CONTRACT,recommendation='repair_required',title='完整性检查未通过',
             explanation=str(exc),checks=[],next_step='请根据具体原因核对缺失文件或计算输出。修复后重新检查；已有结果保留。',
@@ -126,7 +151,16 @@ def prepare_decision(root,ident,report,job,decision):
             check(sha(input_path(root,ref['path'],ref['sha256']))==ref['sha256'],'复核来源已变化。')
         checks=report['checks']
     else:
-        b,j,raw,checks,_,_=inspect(root,job)
+        audit={}
+        b,j,raw,checks,_,_=inspect(root,job,native_audit=audit)
+        if audit or report.get('native_audit'):
+            reuse = decision.get('reuse_same_input',False)
+            require(type(reuse) is bool, '请确认是否允许同条件直接复用。')
+            clean['reuse_same_input'] = reuse
+            fresh_pending=(audit.get('reclassification') or {}).get('pending_warnings',raw['pending_warnings'])
+            require(audit and report.get('native_audit')==audit and report.get('checks')==checks
+                    and report.get('pending_warnings')==fresh_pending,
+                    '复核期间原生资料或判断依据有变，请重新核对。')
     clean['reviewed_at']=now()
     conclusion=dict(batch=j['batch'],index=j['idx'],identity=j['identity'],site_id=raw['site_id'],attempt=j['attempt'],
         original_result=j['result'],original_result_sha256=j['result_sha256'],decision='accepted_with_notes',
@@ -135,6 +169,10 @@ def prepare_decision(root,ident,report,job,decision):
         review_conclusions=[conclusion],checks=checks,building_simulations=0,
         verified_sources=[dict(path=str(p/'report.json'),sha256=sha(p/'report.json'))],
         original_warnings=raw['pending_warnings'])
+    if not scoped and audit:
+        run=output_storage.result_folder(raw,root)
+        evidence['native_audit']=dict(schema=1,receipt=audit,report_sha256=sha(p/'report.json'))
+        evidence['verified_sources'].extend(dict(path=str(run/k),sha256=h) for k,h in audit['files'].items())
     if scoped:
         evidence['verified_sources'].extend(report['verified_sources'])
         evidence['warmup_windows']=report['warmup_windows']

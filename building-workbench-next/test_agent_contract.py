@@ -146,7 +146,8 @@ class AgentContractTests(unittest.TestCase):
             return {'id': 'fixture-input'}
         def record(ident, revision):
             return dict(id=ident, revision=revision, name=ident, factors={
-                'scope': {'site_ids': ['fixture']}, 'condition': {'operation': {'mode': 'controlled'}}})
+                'scope': {'site_ids': ['fixture']}, 'condition': {'operation': {'mode': 'controlled'}},
+                'building': {'id': 'fixture'}})
         request = dict(id='example', revision=1, kind='generate')
         with patch('server.Store.get', side_effect=record), patch('input_pipeline.build_bundle', side_effect=generate):
             try:
@@ -185,10 +186,11 @@ class AgentContractTests(unittest.TestCase):
         self.assertIn('服务已重启', result['error'])
 
     def assert_registered_once(self, workers, code):
+        from test_site_recalculation import frozen_review
+        review,checksum = frozen_review(self.root)
         self.start(workers)
-        request = dict(review_id='fixture-review', plan_sha256='fixture-hash')
-        plan = {'case_count': 1, 'cases': [dict(index=0, identity='fixture', mode='controlled')]}
-        with patch('execution_queue.load_review', return_value=plan), patch('server.ensure_worker',
+        request = dict(review_id=review, plan_sha256=checksum)
+        with patch('server.ensure_worker',
                    return_value={'ready': False, 'error': '后台未就绪'}) as worker:
             status, first = self.call('execution/submit', request)
             self.assertEqual(status, 201)

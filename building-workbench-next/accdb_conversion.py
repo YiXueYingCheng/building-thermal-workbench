@@ -5,6 +5,31 @@ from foundation import read_json,write_json,sha,digest,now,config,owned
 from accdb_import import ref,verify_inspection,validate_request,backend,table_data,index,schedules,pair,source_rule,run_command,check_cancel,inspect_doors,door_mapper,folder,import_weather_mode,WEATHER_STORAGE_LABELS,CHANNELS,TEMPS
 
 
+def verify_exterior_order(models,tables,audit):
+ """Check both assembled models, including the converter's physical face bindings."""
+ from layer_audit import RULE,inspect_models
+ if audit.get('layer_order_rule')!=RULE:
+  raise ValueError('当前 DeST 转换器缺少外墙、屋面层序修正。请核对转换程序后重新导入。')
+ checked=inspect_models(models,tables,audit)
+ if checked['status']!='corrected':
+  raise ValueError('外墙或屋面的实际层序未通过源表核对，未加入建筑列表。')
+ constructions=index(audit['constructions'],'name')
+ enclosures=index(tables['MAIN_ENCLOSURE'],'ID')
+ kinds={'Wall':'SYS_OUTWALL','Roof':'SYS_ROOF'}
+ for item in checked['details']:
+  construction=constructions[item['construction']]
+  source=enclosures[item['enclosure']]
+  side=item['side']
+  if (construction.get('direction')!='outdoor_to_room' or
+      construction.get('source_table')!=kinds[item['type']] or
+      construction.get('source_structure')!=source['CONSTRUCTION'] or
+      construction.get('first_surface_id')!=source[f'SIDE{3-side}'] or
+      construction.get('last_surface_id')!=source[f'SIDE{side}'] or
+      [v['source_layer'] for v in construction['layers_outside_to_inside']]!=[v['layer'] for v in item['after']]):
+   raise ValueError(item['id']+' 的室外端与房间端记录不符，未加入建筑列表。')
+ return dict(rule=RULE,walls=checked['walls'],roofs=checked['roofs'])
+
+
 def validation_workspace(root,p):
  """Keep unpublished import checks isolated without repeating deep directory trees."""
  root=Path(root).resolve();p=Path(p).resolve()
@@ -108,7 +133,7 @@ def convert(p,request,catalog,root):
  weather_basis=WEATHER_STORAGE_LABELS[weather_mode]
  write_json(p/'choices.json',dict(request=request,door_models=door_models,donor_snapshots=donors,weather=site['weather'],weather_storage_mode=weather_mode),root)
  # Preserve the scripts used without copying or mutating their external source tree.
- tool_files=[x for x in code.glob('*.py') if x.is_file()]
+ tool_files=sorted(x for x in code.glob('*.py') if x.is_file())
  tool_refs=[ref(x) for x in tool_files]
  with zipfile.ZipFile(p/'converter-source.zip','x',zipfile.ZIP_DEFLATED) as z:
   for x in tool_files:z.write(x,x.name)
@@ -133,6 +158,8 @@ def convert(p,request,catalog,root):
  for m in models.values():
   for item in m['Schedule:File'].values():item['file_name']=str((model/item['file_name']).resolve())
  profiles,sources,verified=normalise(models,d,request,donors,model,checkpoint=lambda:check_cancel(p))
+ mapped=model/'source-mapped/conversion-audit.json'
+ order=verify_exterior_order(models,d,read_json(mapped))
  from building_configuration import extract,validate_content
  from model_adapter import VerifiedReader,build_bundle
  from ordinary_envelope import inventory
@@ -149,16 +176,18 @@ def convert(p,request,catalog,root):
  numerics=import_numerics(catalog)
  building=dict(id=ident,name=request['name'].strip(),zones=review['rooms'],floors=review['storeys'],area_m2=review['area_m2'],conditioned_area_m2=sum(r['area_m2'] for r in usage['rooms'] if r['conditioned']),definition_status='checked_accdb_import',source_project_id=ident,model_snapshot=model_refs['controlled'],input_snapshot=ref(p/'choices.json'))
  registered_site=building_weather_site(ident,site,weather)
- audits=[p/'inspection.json',p/'door-mappings.json',p/'choices.json',p/'extraction.json',p/'converter-source.zip',model/'conversion/physical-opening-check.json',model/'conversion/model-audit.json',model/'source-mapped/conversion-audit.json',model/'source-mapped/orientation-verification.json']
+ audits=[p/'inspection.json',p/'door-mappings.json',p/'choices.json',p/'extraction.json',p/'converter-source.zip',model/'conversion/physical-opening-check.json',model/'conversion/model-audit.json',mapped,model/'source-mapped/source-manifest.json',model/'source-mapped/orientation-verification.json']
  refs=[review['snapshot'],*review['table_refs'],*[ref(x) for x in audits]]
  audit=read_json(model/'conversion/model-audit.json')
+ if audit['source_table_hashes']!={Path(r['path']).name:r['sha256'] for r in review['table_refs']}:raise ValueError('转换使用的表与检查时的数据库快照不一致，请重新检查。')
  if audit['weather']['sha256']!=registered_site['weather']['sha256']:raise ValueError('转换使用的气象与登记内容不一致。')
  notes=['ACCDB 来源快照和转换输入已核对；尚未进行本建筑的 EnergyPlus 试算。',f"保留源 {review['conditioned']} 间空调房、{review['rooms']-review['conditioned']} 间非空调房。",
+  f"已按室外至室内核对 {order['walls']} 面外墙、{order['roofs']} 面屋面的层序。重新导入会保留原建筑和历史结果。",
   '当前使用 '+site['name']+'、5 min、周一元旦日历、直接接地 Kiva 和已确认默认土壤。',
   '配置来源按房间类型明确选择；借用配置按其已声明单位换算到目标面积，人员潜热保持源库。',
   '动态材料、其他气象地点及更多层位需另行适配。']
  payload=dict(building=building,usage=usage,models=model_refs,dependencies=deps,source_refs=refs,weather=registered_site['weather'],numerics=numerics,site=registered_site,envelope=envelope,usage_sources=sources,notes=notes,
-  source_limitations=audit['assumptions'],evidence=dict(source_annual_values_checked=verified,engine_run=False,geometric_checks=True,source_sha256=review['source']['sha256'],conversion_programs=tool_refs))
+  source_limitations=audit['assumptions'],evidence=dict(source_annual_values_checked=verified,engine_run=False,geometric_checks=True,source_sha256=review['source']['sha256'],conversion_programs=tool_refs,layer_order_rule=order['rule'],exterior_order=order))
  payload['snapshot_id']=digest(payload)
  from legacy_import import base_record
  record=base_record(ident+'_reference',building['name']+' · 导入原配置',payload['snapshot_id'],'ordinary_building_v1')
@@ -177,6 +206,7 @@ def convert(p,request,catalog,root):
  write_json(p/'input-validation.json',validation,root)
  write_json(p/'source-record.json',payload,root)
  acceptance=dict(passed=True,created=now(),sha256=digest(payload),building=building,source_sha256=review['source']['sha256'],
+  layer_order_rule=order['rule'],exterior_order=order,
   rooms=review['rooms'],conditioned=review['conditioned'],area_m2=review['area_m2'],surfaces=len(envelope),source_annual_values_checked=verified,
   geometry=dict(openings_outside=0,orientation=read_json(model/'source-mapped/orientation-verification.json')),bundle_id=bundle['id'],input_cases=2,
   choices=request,weather_binding=dict(label=weather_basis,**registered_site['weather']),door_models=door_models,input_validation=validation,notes=notes,engine_run=False,new_simulations=0)

@@ -56,4 +56,4 @@
 
 导出或复制给 AI 前，复核所选对象、指标、时间与两侧来源。图表导出和整批数据包各有范围。向外部服务提供资料前，请确认分享范围。
 
-[用中文查询结果](ASK_RESULTS.md) · [数据来源与导出](RESULT_SOURCES.md) · [升级与回退](UPGRADE_TO_0_73_21.md)
+[用中文查询结果](ASK_RESULTS.md) · [数据来源与导出](RESULT_SOURCES.md) · [升级与回退](UPGRADE_TO_0_73_22.md)

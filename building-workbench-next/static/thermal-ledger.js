@@ -26,7 +26,8 @@ const ThermalLedger=(()=>{
    const best=data.best;
    const tested=!!best&&data.state!=='unknown';
    const can=!!best&&data.can_skip;
-   const titleText=title[data.state]||'需要再核对';
+   const native=S.boot?.external_reuse&&S.saved?.factors?.building?.definition_status==='checked_energyplus_import';
+   const titleText=(native?'本地批次 · ':'')+(title[data.state]||'需要再核对');
    const missing=best&&data.missing?[...new Set(data.groups.flatMap(g=>g.fields.filter(f=>f.missing).map(f=>f.label)))]:[];
    const list=missing.length?`<p class="tl-lack">缺少${missing.slice(0,5).map(e).join('、')}${missing.length>5?'等 '+missing.length+' 项':''}。${tested?'其他同工况原件也缺少时，再按需补算。':''}</p>`:'';
    const deferred=data.deferred||[];
@@ -35,24 +36,46 @@ const ThermalLedger=(()=>{
      ${best?`<span>原有 ${n(data.direct)} 条 · 可汇总 ${n(data.derived)} 条${data.missing?` · 本批缺 ${n(data.missing)} 条`:''}</span>`:''}
     </div>${best&&data.direct+data.derived?link(best.href,can?'直接查看已有结果':'查看已有部分',true):''}</div>
     <p>${can?'所选研究指标都能从这一批查看，不用重新计算。另行生成新输入时，预算会按整份输入核对。':e(data.reason)}</p>
+    ${native?`<div class="ar-x-entry"><span>本地整份算例在准备预算时核对。这里只查外部已有指标。</span>${action('external-reuse','查外部历史文件')}</div>`:''}
     ${list}
     ${best?.not_applicable?`<p>${n(best.not_applicable)} 间采用双设定点，原启停指令不适用。</p>`:''}
-    ${best?`<p class="tl-src">${where(best)}</p>`:''}
+    ${best?LayerHistory.render(best)+`<p class="tl-src">${where(best)}</p>`:''}
     ${deferred.length?`<div class="tl-more">${deferred.map(d=>`<p>${e(d.reason)} ${link(d.href,'核对原结果')}</p>`).join('')}
      ${deferred.some(d=>d.bytes>0)?action('stock-large','包含大库再核对'):''}</div>`:''}
     <div class="tl-foot">${best||data.issues?.length?`<details ${entry.visible?'open':''} data-stock-detail><summary>逐项看来源和缺项</summary>
      ${best?table(data):''}
-     ${data.sources.filter(s=>s.batch!==best?.batch||s.index!==best?.index).map(s=>`<p>${where(s)} · ${n(s.direct+s.derived)}/${n(s.total)} 条可读 ${s.direct+s.derived?link(s.href,'打开该批次'):''}</p>`).join('')}
+     ${data.sources.filter(s=>s.batch!==best?.batch||s.index!==best?.index).map(s=>`<p>${where(s)}${LayerHistory.badge(s)} · ${n(s.direct+s.derived)}/${n(s.total)} 条可读 ${s.direct+s.derived?link(s.href,'打开该批次'):''}</p>`).join('')}
      ${(data.issues||[]).map(issue=>`<p>${e(issue)}</p>`).join('')}
      <small>同一来源内核对，不拼接不同批次。汇总只从较细记录生成。只核查本工作区已登记的结果。</small></details>`:''}
      ${action('stock','重新核对','th-link')}</div>
    </aside>`;
  }
+ function paired(p,d,info){
+   const data=info.paired,control=data.controls;
+   const thermostat=control?e(ThermalFlow.describe(control))+(control.zones?.length?' · '+e(control.zones.join('、')):''):'按保存的启停温控';
+   const period=data.schedule==='always'?'全天可用':data.schedule==='custom'?'按已保存的分时作息':'沿用房间作息';
+   function side(key,name,condition){
+     const row=data[key],jobs=d.cases.filter(c=>c.mode===key&&!c.reusable).length;
+     const state=!jobs?'复用原结果':jobs===row.cases?'待算 '+n(jobs)+' 份':'复用 '+n(row.cases-jobs)+' 份 · 待算 '+n(jobs)+' 份';
+     const items=Object.entries(row.frequencies).map(([k,f])=>`${e(group[k])} · ${e(freq[f])}`);
+     return `<div class="ar-side"><div><strong>${name}</strong><span>${state}</span></div>
+       <p>${condition}</p>
+       ${items.length?`<p>${items.join('　')}</p>`:''}
+       ${row.zones.length?`<p>所选房间　${e(row.zones.join('、'))}</p>`:''}
+       ${row.surfaces.length?`<p>所选表面　${e(row.surfaces.join('、'))}</p>`:''}
+       <small>${row.count?`本次加选涉及 ${n(row.count)} 条序列 · ${n(row.points)} 个读数`:'使用主结果与原有测点，未加选其他指标'}</small>
+     </div>`;
+   }
+   return `<section class="tl-budget"><h4>温控和自然室温分别记录什么 · v${e(p.revision)}</h4>
+    <div class="ar-sides">${side('controlled','温控',thermostat+' · '+period)}
+    ${side('natural','自然室温','关闭主动供暖、制冷与除湿，保留其余建筑和气象条件。')}</div></section>`;
+ }
  function summary(p,d){
    const info=d?.thermal_summary;
    if(!info)return '';
+   if(info.paired&&d.reuse_review)return paired(p,d,info);
    const record=info.recording,mode=info.control;
-   const control=info.natural?'自然室温':mode?`双设定点 ${e(mode.heating)}–${e(mode.cooling)} ℃ · ${mode.zones?.length?e(mode.zones.join('、')):'全部空调房'} · ${mode.humidity?'湿度目标 '+e(mode.humidity)+'%':'未启用主动控湿'}`:'按保存的启停温控';
+   const control=info.natural?'自然室温':mode?`${e(ThermalFlow.describe(mode))} · ${mode.zones?.length?e(mode.zones.join('、')):'全部空调房'}`:'按保存的启停温控';
    const period=info.schedule==='always'?'全天可用':info.schedule==='custom'?'按已保存的分时作息':'沿用房间作息';
    const spec=info.plan;
    return `<section class="tl-budget">

@@ -241,32 +241,49 @@ test('adopted result links retain both case indices and stop on superseded evide
     assert.equal(matches({...row,evidence:{...ref,...edit}}),false);
 });
 
+test('reading an existing batch never shares a submission estimate and checks its binding',async()=>{
+ const p={id:'review-b',plan_sha256:'frozen'},request={...p,existing_batch:{id:'batch-a'}};
+ const sent=[];
+ const c=budgetFixture(async(route,body)=>{
+   assert.equal(route,'/api/calculation-budget');
+   sent.push(body.submitted_batch);
+   return body.submitted_batch?{...p,read_only:true,submitted_batch:sent.length===2?'other':'batch-a'}:p;
+ });
+ assert.equal(await c.readCalculationBudget(p),p);
+ await assert.rejects(c.readCalculationBudget(request),/已提交批次/);
+ assert.equal((await c.readCalculationBudget(request)).submitted_batch,'batch-a');
+ assert.equal((await c.readCalculationBudget(request)).read_only,true);
+ assert.equal(await c.readCalculationBudget(p),p);
+ assert.deepEqual(sent,[undefined,'batch-a','batch-a']);
+});
+
 test('desktop budgets keep their saved revision and stop on the confirmation page',async()=>{
   for (const daily of [false,true]) {
-    const revision=daily?'source_version_1':2;
+    const revision=daily?'source_aaaaaaaaaaaaaaaa':2;
+    const review='review_'+'a'.repeat(32),checksum='e'.repeat(64),frozen='d'.repeat(64);
     const pin={id:'draft',revision};
     let estimates=0;
     const {context,scrolled}=panelFixture([], (route,data)=>{
       if(route==='/api/calculation-budget'){
         estimates++;
-        assert.equal(data.review_id,'review_A');assert.equal(data.plan_sha256,'hash');
+        assert.equal(data.review_id,review);assert.equal(data.plan_sha256,checksum);
         return {id:data.review_id,plan_sha256:data.plan_sha256};
       }
       assert.equal(data.id,pin.id); assert.equal(data.revision,pin.revision);
       if(route==='/api/plan-workflow')
-        return {preparations:[{id:'review_A',valid:true}],preparation_history:[]};
+        return {id:pin.id,revision,preparations:[{id:review,valid:true,plan_sha256:checksum}],preparation_history:[]};
       assert.equal(route,daily?'/api/reference-readiness/daily-restore':'/api/plan-workflow/preparation');
-      assert.equal(daily?data.review_id:data.review,'review_A');
-      if(daily)assert.equal(data.record_sha256,'frozen-record');
-      return {id:'review_A',record_id:pin.id,revision,plan_sha256:'hash'};
+      assert.equal(daily?data.review_id:data.review,review);
+      if(daily)assert.equal(data.record_sha256,frozen);
+      return {id:review,record_id:pin.id,revision,plan_sha256:checksum};
     });
     await context.openPanelDestination(new URLSearchParams({panel:'budget',record:pin.id,
-      revision:JSON.stringify(revision),review:'review_A',sha:'hash', ...(daily?{daily:'frozen-record'}:{})}));
+      revision:JSON.stringify(revision),review:review,sha:checksum, ...(daily?{daily:frozen}:{})}));
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(estimates,1);
     assert.equal(context.S.executionReview.revision,revision);
     assert.ok(scrolled.includes('execution-review'));
-    assert.equal(context.S.calculationBudget.id,'review_A');
+    assert.equal(context.S.calculationBudget.id,review);
   }
 });
 

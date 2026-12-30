@@ -1,7 +1,8 @@
 """Drawing26 DeST snapshot conversion; intermediate source mapping before Kiva/control assembly.
 
-Middle-plane, layer-order, azimuth and schedule decoding rules were checked
-against hongyuanjia/destep (MIT). This is a separate Python implementation.
+Middle-plane, azimuth and schedule decoding were checked against
+hongyuanjia/destep (MIT). Envelope order follows DeST physical boundaries
+as checked against native room responses. This is a separate implementation.
 No R package was executed. Source databases are never modified.
 """
 import base64
@@ -148,13 +149,29 @@ for rid,r in ROOM.items():
 
 kinds={1:'SYS_OUTWALL',2:'SYS_INWALL',3:'SYS_ROOF',4:'SYS_GROUNDFLOOR',5:'SYS_MIDDLEFLOOR',6:'SYS_AIRFLOOR'}
 material_names={}
+LAYER_RULE='dest26-exterior-physical-v1'
+
+def ordered_material_layers(e,side,peer,records):
+    """EnergyPlus starts on the far side and ends at the current zone.
+
+    DeST OUTWALL and ROOF start outdoors. SIDE1/SIDE2 encode drawing
+    direction, so swapping the ends of an exterior wall cannot move its
+    insulation. Paired room boundaries still require opposite layer lists.
+    """
+    rows=sorted((r for r in records if r['STRUCT_ID']==e['CONSTRUCTION']),key=lambda r:r['LAYER_NO'])
+    if not rows or len({r['LAYER_NO'] for r in rows})!=len(rows):
+        raise ValueError(f'E{e["ID"]} 构造 {e["CONSTRUCTION"]} 缺少材料或层号重复，无法确定层序。')
+    if peer['TYPE']==1 and e['KIND'] in (1,3):
+        return rows,'outdoor_to_room'
+    if side==1:
+        return rows[::-1],'opposite_side_to_room_reversed'
+    return rows,'opposite_side_to_room'
+
 def make_construction(e,side,s,peer):
     table=kinds[e['KIND']]
-    rows=sorted([x for x in D[table+'_MATERIAL'] if x['STRUCT_ID']==e['CONSTRUCTION']],key=lambda x:x['LAYER_NO'])
-    assert rows
+    rows,direction=ordered_material_layers(e,side,peer,D[table+'_MATERIAL'])
     if len(rows)==1 and any(s[k]!=peer[k] for k in ('ABSORB_COEF','BLACKNESS')):
         raise ValueError(f'E{e["ID"]}: 单层构造两面光学参数不同，当前无法无损转换；请先明确真实多层构造。')
-    if side==1:rows.reverse()
     cname=f"Construction_E{e['ID']}_Side{side}";names=[]
     layers=[]
     for i,row in enumerate(rows):
@@ -168,7 +185,10 @@ def make_construction(e,side,s,peer):
         names.append(mn)
         layers.append({'source_material_id':row['MATERIAL_ID'],'source_name':m['CNAME'],'source_layer':row['LAYER_NO'],**props})
     add('Construction',cname,**{('outside_layer' if i==0 else f'layer_{i+1}'):v for i,v in enumerate(names)})
-    construction_map.append({'name':cname,'source_enclosure':e['ID'],'side':side,'layers_outside_to_inside':layers})
+    construction_map.append({'name':cname,'source_enclosure':e['ID'],'side':side,
+        'source_table':table,'source_structure':e['CONSTRUCTION'],'direction':direction,
+        'first_surface_id':peer['SURFACE_ID'],'last_surface_id':s['SURFACE_ID'],
+        'layers_outside_to_inside':layers})
     return cname
 
 for eid,e in ENC.items():
@@ -323,7 +343,7 @@ if args.ignore_shading:
     save('shading-omission.json',{'authorized':True,'source_shading_records':D['SHADING'],
         'affected_windows':[{'id':w['ID'],'shading_id':w['SHADINGID'],'curtain':w['CURTAIN']} for w in D['WINDOW'] if w['CURTAIN'] or w['SHADINGID']],
         'additional_shading_objects_emitted':0,'building_self_shading_retained':True,'source_modified':False})
-save('conversion-audit.json',{'rooms':summary_rooms,'storeys':D['STOREY'],'surfaces':surface_map,'constructions':construction_map,'windows':window_map,'doors':door_map,'schedules':schedule_map,'internal_gains':gain_map,'issues':issues,'object_counts':{k:len(v) for k,v in model.items()},'source_enclosure_count':len(ENC),'source_subsurface_counts':{'windows':len(D['WINDOW']),'doors':len(D['DOOR'])}})
+save('conversion-audit.json',{'layer_order_rule':LAYER_RULE,'rooms':summary_rooms,'storeys':D['STOREY'],'surfaces':surface_map,'constructions':construction_map,'windows':window_map,'doors':door_map,'schedules':schedule_map,'internal_gains':gain_map,'issues':issues,'object_counts':{k:len(v) for k,v in model.items()},'source_enclosure_count':len(ENC),'source_subsurface_counts':{'windows':len(D['WINDOW']),'doors':len(D['DOOR'])}})
 if not args.model_only:
     save('dest-natural-temperature.json',{'source':'TEST_Result.accdb / RESULT_ROOM_GROUP','hour_index':'0 through 743; January; exact within-hour timestamp convention not yet independently confirmed','records':R['RESULT_ROOM_GROUP'],'log':R['LOG'],'result_state':R['RESULT_STATE']})
 print(json.dumps({'rooms':summary_rooms,'object_counts':{k:len(v) for k,v in model.items()}},ensure_ascii=False))

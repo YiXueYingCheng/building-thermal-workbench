@@ -15,6 +15,20 @@ def step_label(steps):
     return '、'.join(f'{step} min × {count}' for step, count in sorted(counts.items())) or '—'
 
 
+def single_case_plan(parent, case, **fields):
+    """Detach one job while retaining its row in the *same* frozen input bundle."""
+    child = dict(case, index=0)
+    if 'bundle_index' in case or case['index'] != 0:
+        child['bundle_index'] = case.get('bundle_index', case['index'])
+    plan = dict(parent, cases=[child], case_count=1, **fields)
+    # A rerun is not another two-sided budget. The source plan and its reuse
+    # evidence stay immutable and are reached through the child's lineage.
+    plan.pop('comparison', None)
+    plan.pop('dispatch_basis', None)
+    plan.pop('include_natural', None)
+    return plan
+
+
 BEIJING_PROFILE = 'five_storey_condfd_1min_v1'
 BEIJING_STEP_NOTE = '北京五层专用工况的求解步长固定为 1 分钟。'
 
@@ -141,7 +155,7 @@ def submit(q, parent, index, attempt, step, purpose='recovery'):
             physical = {k:v for k,v in model.items() if not k.startswith('Output')}
             inputs = digest(dict(site_id=case['site_id'],mode=case['mode'],period=case['period'],model=digest(model), dependencies=case['dependencies'],
                                  engine_files=original['engine_files'], output_contract=original['output_contract']))
-            child = dict(case, index=0, model_file=name, model_sha256=sha(stage/name),
+            child = dict(case, model_file=name, model_sha256=sha(stage/name),
                          step_minutes=step, physical_digest=digest(physical), identity=digest(dict(inputs=inputs, executor=codes)))
             if sharing:
                 child['schedule_sharing'] = sharing
@@ -149,8 +163,9 @@ def submit(q, parent, index, attempt, step, purpose='recovery'):
             if child.get('warmup_observer'):
                 stage_observer(stage, codes)
             label='对照加算' if purpose=='comparison' else '补算'
-            plan = dict(original, id=ident, created=now(), cases=[child], case_count=1, code_hashes=codes,
-                        record_name=f"{record['name']} · {case['city']}{label}（{step} min）", site_recalculation=lineage)
+            plan = single_case_plan(original, child, id=ident, created=now(), code_hashes=codes,
+                                    record_name=f"{record['name']} · {case['city']}{label}（{step} min）",
+                                    site_recalculation=lineage)
             write_json(stage/'record.json', record, q.root)
             write_json(stage/'plan.json', plan, q.root)
             try:

@@ -77,7 +77,8 @@ function wallCrossSection(ui){
 }
 function probeTiming(ui){
  const {config,layers}=probeSettings(),points=config.points,frequency=points.length?config.frequency:ui.frequency||config.frequency;
- const days=stackDates(S.record.factors.scope.period).length,step=S.record.numerics.step_minutes;
+ const days=stackDates(S.record.factors.scope.period).length;
+ const step=typeof ThermalFlow!=='undefined'&&typeof inputFlowWindow!=='undefined'?ThermalFlow.stepMinutes(inputFlowWindow?.model):S.record.numerics.step_minutes;
  const zones=new Map(probeSurfaces(ui.geometry).map(w=>[w.id,w.zone]));
  const count=new Set(points.flatMap(p=>p.fields.map(f=>f+'|'+(f==='air'?(zones.get(p.wall)||p.zone||p.wall):p.wall)))).size;
  const hasBoth=points.some(p=>layers.some(l=>l.wall===p.wall));

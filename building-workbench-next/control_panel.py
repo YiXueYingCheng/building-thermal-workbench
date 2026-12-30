@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from queue import Empty, SimpleQueue
 import os
+from pathlib import Path
 import re
 import sqlite3
 import threading
@@ -302,7 +303,16 @@ class Panel:
         if prefs.get('root') == str(workspace.root):
             self.last = prefs.get('last',{})
         self.restore_expanded = set(prefs.get('expanded',[])) if prefs.get('root')==str(workspace.root) else set()
-        window.title(f'工作台控制面板 · {workspace.port}')
+        window.title(f'筑候 · 工作台控制面板 · {workspace.port}')
+        brand_dir = Path(__file__).resolve().parent / 'static' / 'brand'
+        self.brand_image = None
+        try:
+            self.brand_image = tk.PhotoImage(master=window, file=str(brand_dir / 'icon-32.png'))
+            window.iconphoto(True, self.brand_image)
+            if os.name == 'nt':
+                window.iconbitmap(default=str(brand_dir / 'zhuhou.ico'))
+        except (OSError, tk.TclError):
+            pass  # An absent optional image must never disable queue controls.
         geometry = prefs.get('geometry','') if prefs.get('root')==str(workspace.root) else ''
         if geometry:
             window.geometry(geometry)
@@ -356,7 +366,10 @@ class Panel:
         mast=ttk.Frame(page)
         mast.grid(row=0,columnspan=2,sticky='ew',pady=(0,8))
         mast.columnconfigure(0,weight=1)
-        ttk.Label(mast,text='工作台控制面板',style='Muted.TLabel').grid(row=0,column=0,sticky='w')
+        mast_title = ttk.Label(mast, text='筑候  ·  工作台控制面板', style='Section.TLabel')
+        if self.brand_image is not None:
+            mast_title.configure(image=self.brand_image, compound='left', padding=(0,0,6,0))
+        mast_title.grid(row=0,column=0,sticky='w')
         self.location = ttk.Label(mast,text=f'端口 {workspace.port}',style='Muted.TLabel')
         self.location.grid(row=0,column=1,sticky='e')
         tk.Frame(mast,bg=rule,height=1).grid(row=1,columnspan=2,sticky='ew',pady=(5,0))

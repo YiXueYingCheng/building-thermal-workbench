@@ -24,12 +24,14 @@ const SavedStudy=(()=>{
    return `<button type="button" class="${tab==='saved'?'primary':''}" data-study-tab="${e(tab)}"${r?' data-study-ref="'+e(JSON.stringify(fixed(r)))+'"':''}>${e(name||views.get(tab)?.name||'核对已存数据')}</button>`;
  }
  function control(ctrl){
-   if(ctrl?.mode!=='dual')return '';
-   return ctrl.heating+'–'+ctrl.cooling+' ℃ · '+(ctrl.humidity==null?'不主动控湿':'控湿目标 '+ctrl.humidity+'%');
+   if(!ctrl)return '';
+   if(ctrl.mode!=='dual')return ThermalFlow.describe(ctrl);
+   return ctrl.heating+'–'+ctrl.cooling+' ℃ · '+ThermalFlow.humidityText(ctrl.humidity);
  }
  function short(c){
-   const name=control(c.control)||c.name;
-   return `${name} · v${c.revision} · ${c.city} · ${showPeriod(c.period)} · ${c.step} min · ${c.ref.batch.slice(-8)} / ${c.ref.index+1}${c.replacement?' · 已采用补算':''}${c.state==='reused'?' · 复用':''}`;
+   const order=LayerHistory.title(c);
+   const name=c.mode==='natural'?'自然室温 · 关闭空调':control(c.control)||c.name;
+   return `${name} · v${c.revision} · ${c.city} · ${showPeriod(c.period)} · ${c.step} min · ${c.ref.batch.slice(-8)} / ${c.ref.index+1}${c.replacement?' · 已采用补算':''}${c.state==='reused'?' · 复用':''}${order?' · '+order:''}`;
  }
  function picker(sel,label='选择结果',id='pick'){
    const opts=roster.rows.map((r,i)=>choice(i,short(r),sel&&refKey(r.ref)===refKey(sel.ref)?i:-1)).join('');
@@ -128,14 +130,14 @@ const SavedStudy=(()=>{
      if(!same(d,req)||d.column!==g.column||src.sql_sha256!==d.sql_sha256||src.model_sha256!==d.model_sha256||
         src.plan_sha256!==d.plan_sha256||src.step_minutes!==d.step_minutes||d.frequency!==req.frequency||
         !checked(d,binding))throw Error('本次读数来源发生变化。请重新核对。');
-     body.innerHTML=`<div class="sx-chart"></div>${info(src,st.sel)}`;body.scrollTop=0;
+     body.innerHTML=LayerHistory.render(src)+`<div class="sx-chart"></div>${info(src,st.sel)}`;body.scrollTop=0;
      const view=SavedPlot.single(d,desc,g.extra);
      if(g.pin!=null){
        if(g.pin>=d.points.length)throw Error('指定时间点超出原记录范围。请返回清单重新选择。');
        g.plot={key:JSON.stringify(view.scope),point:g.pin,fixed:true};g.pin=null;
      }
      view.onPoint=i=>{view.link=link('saved',st.sel.ref,{column:g.column,rate:g.frequency,point:i});};
-     st.dispose=SavedPlot.mount(body.firstElementChild,view,g.plot);
+     st.dispose=SavedPlot.mount(body.querySelector('.sx-chart'),view,g.plot);
      if(g.open)body.querySelector('.sx-info').open=true;
      body.scrollTop=g.scroll||0;
    }).catch(err=>{if(current(st)&&readKey===serial)body.innerHTML=failure(err,'retry-curve');});
@@ -261,6 +263,19 @@ const SavedStudy=(()=>{
  }
  function activate(id,sel,opts={},notice='',explicit=false){
    if(!views.has(id))return;
+   // A natural-only completion can point at an earlier controlled job. Never
+   // infer that relation from names, site labels, timestamps or list order.
+   if(id==='compare'&&sel?.paired_control&&!notice&&!explicit&&!opts.legacyArchive&&
+      !opts.other&&!opts.otherSha&&!String(opts.otherIndex??'')){
+     const peer=listed(sel.paired_control);
+     if(peer?.mode==='controlled'){
+       opts={...opts,other:sel.ref.batch,otherIndex:String(sel.ref.index),otherSha:sel.ref.sha};
+       sel=peer;
+     }else{
+       notice='<p class="sx-alert">本次引用的温控原件尚未找到。请刷新批次或核对来源，未改用其他温控结果。</p>';
+       sel=null;
+     }
+   }
    if(dialog.open&&active)leave();
    lastPanel=id;
    const view=views.get(id),key=JSON.stringify([id,sel?.ref,opts]);
@@ -449,7 +464,7 @@ const SavedStudy=(()=>{
    rows.forEach(r=>{counts[section(r)]++;if(isIssue(r))counts.issues++;});
    const groups=Array.from(new Set(rows.filter(r=>f.key==='all'||section(r)===f.key||f.key==='issues'&&isIssue(r)).map(r=>r.group)));
    const tabs=[['picked',focusName(d)],['na','不适用'],['issues',rows.some(r=>r.pending)?'需核对':'缺项或不全'],['main','其他原始记录'],['all','全部核对项']];
-   el.innerHTML=summary(d,st.sel)+`<div class="sx-tabs">${tabs.filter(([k])=>counts[k]).map(([k,name])=>btn('section',name+'　'+fmt(counts[k]),`data-key="${k}" aria-pressed="${f.key===k}"`)).join('')}</div>
+   el.innerHTML=LayerHistory.render(d.source)+summary(d,st.sel)+`<div class="sx-tabs">${tabs.filter(([k])=>counts[k]).map(([k,name])=>btn('section',name+'　'+fmt(counts[k]),`data-key="${k}" aria-pressed="${f.key===k}"`)).join('')}</div>
      <div class="sx-filter">
       <label><span>搜索当前分组</span><input type="search" value="${e(f.q)}" data-sx="find" placeholder="房间、墙号、指标或变量编号"></label>
       <label><span>指标类别</span><select data-sx="group">${choice('','所有类别',f.group)}${groups.map(k=>choice(k,sectionLabels[k]||scopeLabel[k]||k,f.group)).join('')}</select></label>

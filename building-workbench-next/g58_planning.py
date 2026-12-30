@@ -7,6 +7,8 @@ import math
 from pathlib import Path
 
 from foundation import canonical, digest, sha
+from g58_control import dual_count, validate_humidity
+from usage_schedules import DAYS, NATIVE_DAYS
 
 FIELD = 'thermal_control'
 FREQUENCIES = {'Monthly', 'Daily', 'Hourly', 'Timestep'}
@@ -33,6 +35,22 @@ def physical(op):
     return op.get(FIELD)
 
 
+def effective_control(record):
+    """Read the frozen, effective strategy without changing earlier record identity."""
+    factors = record['factors']
+    op = factors['condition']['operation']
+    if op.get('mode') == 'natural':
+        return None
+    native = factors.get('building', {}).get('native_control')
+    value = physical(op)
+    if value is None:
+        return copy.deepcopy(native)
+    effective = copy.deepcopy(value)
+    if native and ('humidity' not in value or value['humidity'] == {'mode':'inherit'}):
+        effective['humidity'] = copy.deepcopy(native.get('humidity', {'mode':'inherit'}))
+    return effective
+
+
 def base_record(record):
     if FIELD not in record['factors']['condition']['operation']:
         return record
@@ -45,15 +63,29 @@ def validate_control(op):
     if FIELD not in op:
         return
     t = op[FIELD]
+    if isinstance(t,dict) and t.get('mode') == 'legacy':
+        require(set(t)-{'humidity'} == {'mode','zones'} and op.get('mode') in ('controlled','both'),
+                '启停设置需明确运行模式及房间。')
+        if 'humidity' in t:
+            validate_humidity(t['humidity'])
+            require(t['humidity'] != {'mode':'inherit'}, '沿用启停原除湿设置时请勿指定其他参数。')
+        objects(t['zones'])
+        return
     require(isinstance(t, dict) and set(t) == {'mode', 'heating', 'cooling', 'humidity', 'availability', 'zones'}
             and t['mode'] == 'dual' and op.get('mode') in ('controlled', 'both'),
             '双设定点需明确上下限、时段、房间和控湿方式。')
     require(number(t['heating']) and number(t['cooling']) and t['heating'] < t['cooling'],
             '供暖下限必须低于制冷上限。')
-    require(t['humidity'] is None or (number(t['humidity']) and 0 < t['humidity'] <= 100),
-            '相对湿度目标应大于 0 且不超过 100%。')
+    validate_humidity(t['humidity'])
     require(t['availability'] in ('inherit', 'always'), '请选择沿用可用时段或全天可用。')
     objects(t['zones'])
+
+
+def _availability_days(value, native):
+    """Old two-day templates use 'weekend' for both days. Copy before editing."""
+    if native and isinstance(value, dict) and 'weekend' in value and 'sunday' not in value:
+        return dict(value, sunday=copy.deepcopy(value['weekend']))
+    return value
 
 
 def room_defaults(record, catalog):
@@ -63,18 +95,20 @@ def room_defaults(record, catalog):
     if not raw and catalog.get('global_bundle', {}).get('building_source'):
         from building_configuration import baseline
         raw = baseline(catalog)[0]
+    native = bool((src or {}).get('native_control') or (raw or {}).get('calendar_basis') == 'native_source')
+    days = NATIVE_DAYS if native else DAYS
     rows = []
     op = record['factors']['condition']['operation']
     for room in (raw or {}).get('rooms', []):
         z = room['zone']
         setpoints = dict(room.get('hvac') or {})
         setpoints.update((op.get('overrides') or {}).get(room['id'], {}))
-        available = setpoints.get('available') or {}
-        hours = [v for key in ('weekday', 'weekend') for v in available.get(key, [])]
+        available = _availability_days(setpoints.get('available') or {}, native)
+        hours = [v for key in days for v in available.get(key, [])]
         rows.append(dict(zone=z, id=room['id'], controlled=bool(room.get('conditioned') and setpoints),
                          active=bool(room.get('conditioned') and setpoints and (not hours or any(hours))),
                          thresholds=[setpoints.get(k) for k in ('low','heat','cool','high')],
-                         hours={k:available[k] for k in ('weekday','weekend')} if len(hours)==48 else None,
+                         hours={k:list(available[k]) for k in days} if all(len(available.get(k, [])) == 24 for k in days) else None,
                          always=bool(hours and all(hours))))
     return rows
 
@@ -85,6 +119,9 @@ def compatible(record, catalog):
     validate_control(op)
     if not physical(op):
         return
+    src = catalog.get('ordinary_buildings', {}).get(record['factors']['building']['id'], {})
+    if 'humidity' not in physical(op) or physical(op).get('humidity')=={'mode':'inherit'}:
+        require(src.get('native_control'), '此选项需要原生建筑模型的温控设置。')
     if any(x.get('mode') == 'calendar' for x in cond.get('controls', [])):
         raise ValueError('改温控后需要重新核对光学日历的参考工况，原日历没有自动移用。')
     rows = room_defaults(record, catalog)
@@ -108,13 +145,16 @@ def options(record,catalog):
         for k,v in (view.get('envelope') or {}).items():
             if v.get('type') in ('Wall','Roof') and v.get('boundary') == 'Outdoors':
                 faces.append(dict(name=k, zone=v['zone'], type=v['type']))
-    return dict(rooms=rooms, faces=sorted(faces,key=lambda f:(f['type']!='Roof',f['name'])),
-                record_sha256=digest(record), id=record['id'], revision=record['revision'])
+    result = dict(rooms=rooms, faces=sorted(faces,key=lambda f:(f['type']!='Roof',f['name'])),
+                  record_sha256=digest(record), id=record['id'], revision=record['revision'])
+    if src.get('native_control'):
+        result['native_control'] = copy.deepcopy(src['native_control'])
+    return result
 
 
 def changed(record, catalog, selection):
     """Version physical changes only. The selection must not carry any unrelated editor changes."""
-    require(isinstance(selection,dict) and set(selection)-{'schedule'}=={'mode','thermal','thresholds','zones','availability'},
+    require(isinstance(selection,dict) and set(selection)-{'schedule','legacy_humidity'}=={'mode','thermal','thresholds','zones','availability'},
             '请核对本次温控选择。')
     factors = copy.deepcopy(record['factors'])
     op = factors['condition']['operation']
@@ -122,39 +162,70 @@ def changed(record, catalog, selection):
     require(mode in ('controlled','natural','both'), '运行模式不支持。')
     op['mode'] = mode
     op.pop(FIELD, None)
+    native = catalog.get('ordinary_buildings', {}).get(factors['building']['id'], {}).get('native_control')
+    if native:
+        # This full selection replaces the previous native run overrides. A user
+        # returning to the source must not retain a hidden custom availability.
+        op.pop('overrides', None)
+    selection_source = dict(record, factors=factors) if native else record
     thermal, thresholds = selection['thermal'], selection['thresholds']
+    wet_override = 'legacy_humidity' in selection
+    if wet_override:
+        require(thermal is None and mode!='natural','启停除湿不能与双设定点或自然室温重复指定。')
+        validate_humidity(selection['legacy_humidity'])
     if thermal:
         require(thresholds is None and not selection['zones'] and selection['availability']=='inherit','不能重复指定空调控制。')
         op[FIELD] = copy.deepcopy(thermal)
-    elif thresholds is not None or selection['availability']=='always' or 'schedule' in selection:
+        validate_control(op)
+        require(thermal['mode']=='dual','启停控制请提供四个启停温度。')
+        if (native and native.get('mode')=='dual' and 'schedule' not in selection and
+            not thermal['zones'] and thermal['availability']=='inherit' and
+            all(thermal[k]==native.get(k) for k in ('heating','cooling')) and
+            thermal['humidity'] in ({'mode':'inherit'},native.get('humidity'))):
+            op.pop(FIELD)
+    elif thresholds is not None or selection['availability']=='always' or 'schedule' in selection or wet_override:
         require(thermal is None and mode!='natural' and (thresholds is None or
                 isinstance(thresholds,list) and len(thresholds)==4 and all(number(t) for t in thresholds)
                 and thresholds[0] <= thresholds[1] < thresholds[2] <= thresholds[3]),
                 '启停温度应按供暖启动、供暖停止、制冷停止、制冷启动排序。')
         require(selection['availability'] in ('inherit','always'), '空调时段不明确。')
-        rows = [r for r in room_defaults(record,catalog) if r['active']]
+        rows = [r for r in room_defaults(selection_source,catalog) if r['active']]
         zones = objects(selection['zones']) or [r['zone'] for r in rows]
         require(zones and set(zones)<={r['zone'] for r in rows}, '所选房间没有可用温控。')
+        if native:
+            require(thresholds is not None, '切换为启停温控时请确定四个启停温度。')
+            op[FIELD] = dict(mode='legacy',zones=objects(selection['zones']))
+        if wet_override and (native or selection['legacy_humidity'] is not None):
+            op[FIELD] = dict(mode='legacy',zones=objects(selection['zones']),
+                             humidity=copy.deepcopy(selection['legacy_humidity']))
         for room in rows:
             if room['zone'] not in zones:
                 continue
             updates = {}
-            if thresholds is not None and thresholds != room['thresholds']:
+            if thresholds is not None and (native or thresholds != room['thresholds']):
                 updates.update(zip(('low','heat','cool','high'),thresholds))
             if selection['availability']=='always' and not room['always']:
-                updates['available']=dict(weekday=[1]*24,weekend=[1]*24)
+                updates['available']={k:[1]*24 for k in (NATIVE_DAYS if native else DAYS)}
             if updates:
                 op.setdefault('overrides',{}).setdefault(room['id'],{}).update(updates)
     else:
         require(thermal is None and not selection['zones'] and selection['availability']=='inherit','温控方式与附加设置不一致。')
     if 'schedule' in selection:
-        day=selection['schedule']
+        day=_availability_days(selection['schedule'],native)
+        days=NATIVE_DAYS if native else DAYS
+        labels='工作日、周六和周日' if native else '工作日、周末'
         require(mode!='natural' and selection['availability']=='inherit' and
                 (not thermal or thermal['availability']=='inherit') and
-                isinstance(day,dict) and set(day)=={'weekday','weekend'} and
-                all(isinstance(v,list) and len(v)==24 and all(type(x) is int and x in (0,1) for x in v) for v in day.values())
-                and any(any(v) for v in day.values()),'自定义作息需分别选择工作日、周末的可用小时。全天关闭请使用自然室温。')
-        src=[r for r in room_defaults(record,catalog) if r['active']]
+                isinstance(day,dict) and set(day)==set(days) and
+                all(isinstance(v,list) and len(v)==24 and
+                    all((number(x) if native else type(x) is int) and x in (0,1) for x in v)
+                    for v in day.values())
+                and any(any(v) for v in day.values()),f'自定义作息需分别选择{labels}的可用小时。全天关闭请使用自然室温。')
+        if native:
+            # Imported schedules read as floating-point 0.0 / 1.0. Keep the
+            # override identical to the browser's integer JSON representation.
+            day={k:[int(x) for x in day[k]] for k in days}
+        src=[r for r in room_defaults(selection_source,catalog) if r['active']]
         targets=objects(thermal['zones'] if thermal else selection['zones']) or [r['zone'] for r in src]
         require(targets and set(targets)<={r['zone'] for r in src},'指定房间没有可用空调。')
         for room in src:
@@ -198,16 +269,31 @@ def validate_model_control(record,catalog):
 
 def apply_model(model,report,record,catalog,operation_mode):
     op=record['factors']['condition']['operation']
-    if not physical(op) or (operation_mode or report.get('mode') or op['mode'])=='natural':
+    if (operation_mode or report.get('mode') or op['mode'])=='natural':
+        return model,report
+    src=catalog.get('ordinary_buildings',{}).get(record['factors']['building']['id'],{})
+    native=src.get('native_control')
+    if not physical(op):
+        if native:
+            report['thermal_control']=copy.deepcopy(native)
         return model,report
     compatible(record,catalog)
-    from g58_control import apply_control
+    from g58_control import apply_control,apply_native_control,apply_legacy_humidity
     params=copy.deepcopy(physical(op))
     available=[r['zone'] for r in room_defaults(record,catalog) if r['active']]
     if not params['zones'] and available:
         params['zones']=available
+    if native and params['mode']=='legacy':
+        from external_models.native_operations import apply_native_legacy
+        model,report=apply_native_legacy(model,report,record,catalog,params)
+        if 'humidity' not in params:
+            report.setdefault('thermal_control',{}).update(dict(effective_control(record),zones=params['zones']))
+            return model,report
     before=copy.deepcopy(model)
-    details=apply_control(model,params)
+    if params['mode']=='legacy':
+        details=apply_legacy_humidity(model,params,native=bool(native))
+    else:
+        details=apply_native_control(model,params) if native else apply_control(model,params)
     retired={t.casefold() for t in details.get('retired_output_names',[])}
     if retired:
         for name, row in list(model.get('Output:Variable',{}).items()):
@@ -217,6 +303,11 @@ def apply_model(model,report,record,catalog,operation_mode):
     verify_control(model,details)
     from model_adapter import changes
     report.setdefault('differences',[]).extend(changes(before,model))
+    if native and details.get('humidity')=={'mode':'inherit'}:
+        # Retain a verifiable receipt, but display the inherited effective
+        # value in the generated inputs, budget and future results.
+        details.update(inherited_humidity=True,humidity=effective_control(record)['humidity'])
+        verify_control(model,details)
     report.update(thermal_control=details,generated_model_digest=digest(model),exact_input_match=False)
     return model,report
 
@@ -346,10 +437,12 @@ def review_use(store,catalog,body):
         reader=VerifiedReader(catalog)
         model,report=compile_case(r,sites[0],catalog,reader,operation_mode=which)
         reader.unchanged()
+        native_original=model
         if contract in ex.output_resolution.CONTRACTS:
             model=ex.output_resolution.prepare(model,contract)
         else:
             model=ex.compact_model(model)
+        ex.retain_native(model,native_original,r)
         attach(model,r,contract)
         row=dict(mode=which,period=r['factors']['scope']['period'],step_minutes=r['numerics']['step_minutes'])
         ex.add_envelope(model,row,r,contract)
@@ -363,7 +456,7 @@ def review_use(store,catalog,body):
         results.append(dict(mode=which,count=data.get('count',0),points=data.get('points',0),added=data.get('added',0),
                             warnings=data.get('warnings',[]),groups=counts,
                             humidistats=len(model.get('ZoneControl:Humidistat',{})),
-                            dual=len(model.get('ThermostatSetpoint:DualSetpoint',{}))))
+                            dual=dual_count(model)))
     return dict(cases=results,site=sites[0],locations=len(sites),new_simulations=0)
 
 

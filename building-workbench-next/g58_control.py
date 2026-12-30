@@ -1,6 +1,6 @@
 """G58: change controls on a generated Workbench epJSON model, entirely in memory.
 
-Only the room-scoped R<n> EMS + single IdealLoads template is converted.
+Keep the room-scoped R<n> EMS path separate from the native dual-template path.
 No files are read, no calculation is started, and Output:* requests are left to
 the output planner. Run on a fresh generated model before schedule sharing.
 """
@@ -72,6 +72,37 @@ def _num(x):
     return type(x) in (int, float) and math.isfinite(x)
 
 
+def validate_humidity(value):
+    """Keep null and RH percentages unchanged for existing frozen records."""
+    if value is None:
+        return
+    if isinstance(value, dict):
+        if value == {"mode": "inherit"}:
+            return
+        mode = value.get("mode")
+        _check(set(value) == {"mode", "ratio"} and mode in ("shr", "supply"),
+               "请选择原有除湿、显热比、送风含湿量或湿度上限，参数不能混用。")
+        ratio = value["ratio"]
+        if mode == "shr":
+            _check(_num(ratio) and 0 < ratio <= 1, "固定显热比须大于 0 且不超过 1。")
+        else:
+            _check(_num(ratio) and ratio > 0, "制冷送风含湿量须大于 0，输入模型的单位为 kg/kg 干空气。")
+        return
+    _check(_num(value) and 0 < value <= 100, "相对湿度上限须大于 0 且不超过 100%。")
+
+
+def humidity_label(value):
+    if value is None:
+        return "未设主动控湿目标"
+    if not isinstance(value, dict):
+        return f"湿度目标上限 {value}% RH"
+    if value.get("mode") == "shr":
+        return f"固定显热比 {value['ratio']:.10g}"
+    if value.get("mode") == "supply":
+        return f"制冷送风含湿量 {value['ratio'] * 1000:.10g} g/kg 干空气"
+    return "沿用原模型除湿"
+
+
 def _options(opts):
     _check(isinstance(opts, dict), "控制选项须为字典。")
     extra = set(opts) - {"mode", "heating", "cooling", "humidity", "availability",
@@ -84,14 +115,14 @@ def _options(opts):
     _check(gate in ("inherit", "always"), "可用时段必须为 inherit 或 always。")
     if mode == "dual":
         _check(_num(heat) and _num(cool) and heat < cool, "供暖下限须低于制冷上限。")
-        _check(rh is None or (_num(rh) and 0 < rh <= 100), "相对湿度上限须大于 0 且不超过 100%。")
+        validate_humidity(rh)
     else:
         _check(rh is None and heat in (16, None) and cool in (26, None),
                "自定义设定点或主动控湿请选 dual，原启停沿用原阈值。")
         heat = cool = None
     if mode == "natural":
         _check(gate == "inherit" and opts.get("zones", []) == [], "自然室温请从原流程整栋生成。")
-    return dict(mode=mode, availability=gate, heating=heat, cooling=cool, humidity=rh)
+    return dict(mode=mode, availability=gate, heating=heat, cooling=cool, humidity=deepcopy(rh))
 
 
 def _index(objects):
@@ -141,7 +172,7 @@ def _availability(m, p, name):
     return kind, obj
 
 
-def _scope(m, opts, mode):
+def _scope(m, opts, mode, *, native=False):
     zones = _index(m["Zone"])
     _check(zones, "模型没有热区。")
     requested = _names(opts.get("zones", []), zones)
@@ -159,6 +190,10 @@ def _scope(m, opts, mode):
         _check(z and z not in tmap, "热区列表、重复温控器或热区引用不明确 " + name)
         tmap[z] = name
     connected = [zones.get(_key(c["zone_name"])) for c in m.get(CONN, {}).values()]
+    if native:
+        # A loaded building may still carry a thermostat for a room which has
+        # no equipment. Preserve that room, do not treat it as a system.
+        tmap = {z:t for z,t in tmap.items() if z in connected}
     _check(len(connected) == len(set(connected)) and set(connected) == set(tmap),
            "温控房与设备连接不一一对应。")
     _check(enabled is None or enabled <= set(tmap), "方案标为有空调的房间缺少温控器。")
@@ -168,7 +203,7 @@ def _scope(m, opts, mode):
         t = m[THERM][tmap[z]]
         prefix = t["control_type_schedule_name"].removesuffix("_control")
         s = m.get(SENSOR, {}).get(prefix + "_available")
-        if s and _off(*_availability(m, prefix, s[SKEY])):
+        if s and (schedule_is(m, s[SKEY], 0) if native else _off(*_availability(m, prefix, s[SKEY]))):
             off.append(z)
     eligible = sorted(live - set(off))
     selected = requested or eligible
@@ -401,12 +436,40 @@ def _wire(m, r, plan):
              control_1_object_type=DUAL, control_1_name=r["dual_setpoint"])
     eq["availability_schedule_name"] = avail
     eq["humidification_control_type"] = "None"
-    eq["dehumidification_control_type"] = "None"
+    _wire_humidity(m, r, plan["humidity"], p)
+
+
+_RATIO_FIELDS = {
+    "shr": ("ConstantSensibleHeatRatio", "cooling_sensible_heat_ratio"),
+    "supply": ("ConstantSupplyHumidityRatio", "minimum_cooling_supply_air_humidity_ratio"),
+}
+
+
+def _wire_humidity(m, r, value, p):
+    """Set only the requested IdealLoads cooling behaviour; no forced humidification."""
+    eq = m[IDEAL][r["system"]]
     r["humidistat"] = None
-    if plan["humidity"] is not None:
+    if value == {"mode": "inherit"}:
+        # For a native model the thermostat and its schedule can be substantially
+        # more detailed than a constant RH target. Keep the whole control graph.
+        r["inherited_dehumidification"] = eq.get("dehumidification_control_type") or "ConstantSensibleHeatRatio"
+        return
+    existing = [name for name, row in m.get(HUM, {}).items() if _key(row["zone_name"]) == _key(r["zone"])]
+    _check(len(existing) <= 1, r["zone"] + " 的湿度控制器不唯一。")
+    _check((eq.get("humidification_control_type") or "None") == "None",
+           r["zone"] + " 已有加湿控制，请沿用原模型湿控以保留加湿。")
+    for name in existing:
+        del m[HUM][name]
+    if isinstance(value, dict):
+        kind, field = _RATIO_FIELDS[value["mode"]]
+        eq["dehumidification_control_type"] = kind
+        eq[field] = value["ratio"]
+    elif value is None:
+        eq["dehumidification_control_type"] = "None"
+    else:
         r["rh_lower_schedule"] = _constant(m, p + "NoHumidification", 0)
-        r["rh_upper_schedule"] = _constant(m, p + "MaxRH", plan["humidity"])
-        r["humidistat"] = _insert(m, HUM, p + "Humidity", dict(
+        r["rh_upper_schedule"] = _constant(m, p + "MaxRH", value)
+        r["humidistat"] = _insert(m, HUM, existing[0] if existing else p + "Humidity", dict(
             zone_name=r["zone"], control_variable="RelativeHumidity",
             humidifying_setpoint_schedule_name=r["rh_lower_schedule"],
             dehumidifying_setpoint_schedule_name=r["rh_upper_schedule"]))
@@ -495,9 +558,25 @@ def _verify_room(m, r, plan):
            and all(p + suffix not in m.get(ACT, {}) for suffix in ("_control_act", "_enable_act"))
            and all(r[key] not in m.get(CONST, {}) for key in ("original_control", "original_enable")),
            z + " 原启停没有完全脱离。")
-    humid = plan["humidity"] is not None
+    _verify_humidity(m, r, plan["humidity"])
+
+
+def _verify_humidity(m, r, value):
+    eq, z = m[IDEAL][r["system"]], r["zone"]
+    validate_humidity(value)
+    if value == {"mode": "inherit"}:
+        _check((eq.get("dehumidification_control_type") or "ConstantSensibleHeatRatio")
+               == r["inherited_dehumidification"], z + " 未沿用原除湿方式。")
+        return
+    if isinstance(value, dict):
+        kind, field = _RATIO_FIELDS[value["mode"]]
+        _check(eq["dehumidification_control_type"] == kind and _num(eq.get(field))
+               and eq[field] == value["ratio"] and (eq.get("humidification_control_type") or "None") == "None",
+               z + " 除湿方式或输入值与方案不符。")
+        return
+    humid = value is not None
     _check(eq["dehumidification_control_type"] == ("Humidistat" if humid else "None") and
-           eq["humidification_control_type"] == "None", z + " 湿控方式与方案不符。")
+           (eq.get("humidification_control_type") or "None") == "None", z + " 湿控方式与方案不符。")
     if humid:
         h = m[HUM][r["humidistat"]]
         _check(h["zone_name"] == z and h["control_variable"] == "RelativeHumidity" and
@@ -505,7 +584,7 @@ def _verify_room(m, r, plan):
                h["dehumidifying_setpoint_schedule_name"] == r["rh_upper_schedule"],
                z + " 湿控器未接入对应热区和上下限。")
         _constant_is(m, r["rh_lower_schedule"], 0)
-        _constant_is(m, r["rh_upper_schedule"], plan["humidity"])
+        _constant_is(m, r["rh_upper_schedule"], value)
 
 
 def _control_hash(m):
@@ -516,6 +595,8 @@ def _control_hash(m):
 def verify_control(model, receipt):
     """Read back the control graph. Does not attest to engine behaviour or file contents."""
     try:
+        if receipt.get("schema") == 2:
+            return _verify_native(model, receipt)
         _check(receipt["schema"] == 1, "未知的控制核对格式。")
         _check([r["zone"] for r in receipt["rooms"]] == receipt["zones"], "温控范围与对象不符。")
         if receipt["mode"] == "natural":
@@ -588,7 +669,7 @@ def apply_control(model, options):
     """Update a generated model atomically; return a JSON-safe control receipt.
 
     options: mode=legacy|dual|natural, heating=16, cooling=26, humidity=None
-    or an RH percent, availability=inherit|always, zones=[] for all eligible.
+    or an RH percent or a typed ratio, availability=inherit|always, zones=[] for all eligible.
     Pass conditioned_zones from the effective room configuration when available;
     file-backed schedules are never opened here. Natural uses the upstream model.
     """
@@ -596,3 +677,198 @@ def apply_control(model, options):
         return _convert(model, options)
     except (TypeError, KeyError, AttributeError, IndexError, OverflowError) as exc:
         raise ValueError("模型连接或选项不完整 " + str(exc)) from exc
+
+
+def schedule_is(m, name, value):
+    """Check a constant setting on native schedules without expanding 8760 values.
+
+    An exception day is part of the check. An unknown schedule cannot prove a
+    constant value. File contents and declared paths are never opened.
+    """
+    def same(v):
+        if isinstance(v, str):
+            try:
+                v = float(v)
+            except ValueError:
+                return False
+        return _num(v) and v == value
+
+    def full(values):
+        values = list(values)
+        return bool(values) and all(same(v) for v in values)
+
+    def day(n):
+        spec = m.get("Schedule:Day:Interval", {}).get(n, {})
+        if spec:
+            return full(x.get("value_until_time") for x in spec.get("data", []))
+        spec = m.get("Schedule:Day:Hourly", {}).get(n, {})
+        return all(same(spec.get("hour_" + str(h))) for h in range(1, 25))
+
+    if name in m.get(CONST, {}):
+        return same(m[CONST][name].get("hourly_value"))
+    if name in m.get("Schedule:Compact", {}):
+        spec = m["Schedule:Compact"][name]
+        return full(x.get("field") for x in spec.get("data", []) if ":" not in str(x.get("field")))
+    weeks = m.get("Schedule:Year", {}).get(name, {}).get("schedule_weeks", [])
+    if not weeks:
+        return False
+    for key in {row.get("schedule_week_name") for row in weeks}:
+        days = m.get("Schedule:Week:Daily", {}).get(key, {})
+        if not days or not all(day(n) for n in set(days.values())):
+            return False
+    return True
+
+
+def _native_hash(m):
+    return _hash({k: v for k, v in m.items() if v and
+                  (k in ("Zone", CONN, EQUIP, "ScheduleTypeLimits", *EDIT) or
+                   k.startswith(("Schedule:", "ZoneControl:", EMS, "ExternalInterface")))})
+
+
+def _verify_native(m, plan):
+    _check(plan["mode"] in ("dual", "legacy") and plan["rooms"] and
+           [r["zone"] for r in plan["rooms"]] == plan["zones"], "导入模型的控制范围不一致。")
+    for r in plan["rooms"]:
+        z = r["zone"]
+        _check(_equipment(m, z) == (r["connection"], r["equipment_list"], r["system"]),
+               z + " 热区与设备不再对应。")
+        t = m[THERM][r["thermostat"]]
+        if plan["mode"] == "legacy":
+            _check(_key(t[ZKEY]) == _key(z) and
+                   [t.get(f"control_{i}_object_type") for i in (1,2)] == list(SINGLE)
+                   and m[IDEAL][r["system"]].get("availability_schedule_name") == r["original_availability"],
+                   z + " 启停温控或设备可用开关发生变化。")
+            _verify_humidity(m, r, plan["humidity"])
+            continue
+        _check(_key(t[ZKEY]) == _key(z) and t["control_1_object_type"] == DUAL and
+               schedule_is(m, t["control_type_schedule_name"], 4), z + " 双设定点模式不匹配。")
+        band = m[DUAL][t["control_1_name"]]
+        for side in ("heating", "cooling"):
+            _check(schedule_is(m, band[side + "_setpoint_temperature_schedule_name"], plan[side]),
+                   z + " 温度设定与方案不符。")
+        eq = m[IDEAL][r["system"]]
+        avail = eq.get("availability_schedule_name")
+        if plan["availability"] == "always":
+            _check(not avail or schedule_is(m, avail, 1), z + " 设备未设置为全天可用。")
+        else:
+            _check(avail == r["original_availability"], z + " 设备未继承原有可用时段。")
+        if plan.get("inherited_humidity"):
+            _verify_humidity(m, r, {"mode":"inherit"})
+            declared = plan["humidity"]
+            if declared != {"mode":"inherit"}:
+                from external_models.native_operations import dehum
+                _check(dehum(eq) == declared, z + " 原生除湿参数与登记摘要不同。")
+        else:
+            _verify_humidity(m, r, plan["humidity"])
+    _check(_native_hash(m) == plan["control_sha256"], "控制对象或日程在转换后有变化。")
+    return True
+
+
+def _native_wire(m, zone, thermostat, plan, prefix):
+    cn, el, device = _equipment(m, zone)
+    t, eq = m[THERM][thermostat], m[IDEAL][device]
+    avail = eq.get("availability_schedule_name")
+    r = dict(zone=zone, connection=cn, equipment_list=el, system=device,
+             thermostat=thermostat, original_availability=avail)
+    old = m.get(DUAL, {}).get(t.get("control_1_name"), {})
+    targets = {zone, thermostat, device, avail, t["control_type_schedule_name"],
+               t.get("control_1_name"), *old.values()}
+    guarded = {_key(v) for v in targets if isinstance(v, str) and v}
+    for name, a in m.get(ACT, {}).items():
+        _check(_key(a[TARGET]) not in guarded, zone + " 另有程序调节设备或设定点 " + name)
+    _check(not t.get("temperature_difference_between_cutout_and_setpoint"),
+           zone + " 原有启停温差会改变双设定点控制，请先核对。")
+    if plan["availability"] == "always":
+        _check(not any(eq.get(k) for k in ("heating_availability_schedule_name",
+                                            "cooling_availability_schedule_name",
+                                            "availability_manager_list_name")),
+               zone + " 供暖或制冷另有限制，请沿用原设备可用时间。")
+        if avail and not schedule_is(m, avail, 1):
+            eq["availability_schedule_name"] = _constant(m, prefix + "Available", 1)
+    # If only humidity changes, retain the full original heating and cooling
+    # schedule graph (including all original weekday and exception-day tables).
+    dual = t.get("control_1_object_type") == DUAL and bool(old)
+    if not dual or not schedule_is(m, t["control_type_schedule_name"], 4):
+        t["control_type_schedule_name"] = _constant(m, prefix + "Mode", 4)
+    band = {}
+    for side in ("heating", "cooling"):
+        key = side + "_setpoint_temperature_schedule_name"
+        if dual and schedule_is(m, old.get(key), plan[side]):
+            band[key] = old[key]
+        else:
+            band[key] = _constant(m, prefix + side, plan[side])
+    if not dual or band != old:
+        for n in range(2, 5):
+            for suffix in ("name", "object_type"):
+                t.pop(f"control_{n}_{suffix}", None)
+        t["control_1_object_type"] = DUAL
+        t["control_1_name"] = _insert(m, DUAL, prefix + "Band", band)
+    _wire_humidity(m, r, plan["humidity"], prefix)
+    return r
+
+
+def _legacy_wire(m, zone, thermostat, plan, prefix):
+    cn, el, device = _equipment(m, zone)
+    r = dict(zone=zone, thermostat=thermostat, system=device, connection=cn, equipment_list=el,
+             original_availability=m[IDEAL][device].get("availability_schedule_name"))
+    sensitive = {_key(device), _key(zone)}
+    sensitive.update(_key(name) for name, h in m.get(HUM, {}).items() if _key(h["zone_name"]) == _key(zone))
+    _check(not any(_key(a[TARGET]) in sensitive for a in m.get(ACT, {}).values()),
+           zone + " 有程序调节送风设备或湿控器，不能直接覆盖。")
+    _wire_humidity(m, r, plan["humidity"], prefix)
+    return r
+
+
+def _apply_selected(model, options, *, native, legacy):
+    """Use one atomic edit/verification path for directly linked IdealLoads rooms."""
+    try:
+        if legacy:
+            value = options["humidity"]
+            validate_humidity(value)
+            _check(options.get("mode") == "legacy" and value != {"mode":"inherit"},
+                   "启停模式未指定需要改变的除湿方式。")
+            plan = dict(mode="legacy", humidity=deepcopy(value))
+            wire, prefix, edit = _legacy_wire, "G59_L", (CONST, HUM, IDEAL)
+        else:
+            plan = _options(options)
+            _check(plan["mode"] == "dual", "原生双设定点接入仅适用于温控算例。")
+            wire, prefix, edit = _native_wire, "G59_N", (THERM, DUAL, CONST, HUM, IDEAL)
+        selected, eligible, unconditioned, off = _scope(model, options, plan["mode"], native=native)
+        m = model.copy()
+        for k in edit:
+            if k in model:
+                _index(model[k])
+                m[k] = deepcopy(model[k])
+        rooms = [wire(m, z, key, plan, f"{prefix}{i}_") for i, (z,key) in enumerate(selected,1)]
+        plan.update(schema=2, rooms=rooms, zones=[r["zone"] for r in rooms],
+                    eligible_zones=eligible, unconditioned_zones=unconditioned, disabled_by_schedule=off,
+                    untouched_zones=sorted(set(m["Zone"]) - {r["zone"] for r in rooms}),
+                    retired_output_names=[], retired_schedule_names=[], control_sha256=_native_hash(m))
+        verify_control(m, plan)
+        for k in edit:
+            if m.get(k) != model.get(k):
+                if m.get(k):
+                    model[k] = m[k]
+                else:
+                    model.pop(k, None)
+        return plan
+    except (TypeError, KeyError, AttributeError, IndexError, OverflowError) as exc:
+        raise ValueError("温控或设备连接不完整 " + str(exc)) from exc
+
+
+def apply_native_control(model, options):
+    """Edit selected native IdealLoads rooms atomically, never synthesize EMS."""
+    return _apply_selected(model, options, native=True, legacy=False)
+
+
+def apply_legacy_humidity(model, options, *, native=False):
+    """Leave EMS in charge of availability, including during an RH excursion."""
+    return _apply_selected(model, options, native=native, legacy=True)
+
+
+def dual_count(model):
+    """Count linked dual thermostats, not unreferenced or shared setpoint tables."""
+    connected = {v.get("zone_name") for v in model.get(CONN, {}).values()}
+    return len({t[ZKEY] for t in model.get(THERM, {}).values()
+                if t.get(ZKEY) in model.get("Zone", {}) and t.get(ZKEY) in connected and
+                t.get("control_1_object_type") == DUAL and t.get("control_1_name") in model.get(DUAL, {})})

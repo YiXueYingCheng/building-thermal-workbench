@@ -195,6 +195,7 @@ function commonMonthView(d){
  const adopted=changes.length?'<div class="cm-adopted"><b>取值依据</b><div>'+changes.map(esc).join('<br>')+'</div></div>':'';
  const records=['left','right'].map(side=>`<p><b>${side==='left'?'参考':'研究'}</b> · ${esc(d.records[side].name)} v${esc(d.records[side].revision)}<small>${esc(evidence?.[side+'_evidence']?.batch_id||evidence?.[side+'_evidence']?.job_id||d[side].id)}</small></p>`).join('');
  return `<section class="cm-panel cm-report" id="selected-common-month">${header}
+ ${LayerHistory.site(evidence)}
  <div class="cm-title"><h4><span>${picker}</span> ${month.month} 月负荷对照</h4><span>${month.month} 月 1 日 — ${month.month} 月 ${month.days} 日 · ${month.paired_sites} / ${month.sites.length} 个地点配对</span></div>
  <div class="cm-overview"><div class="cm-change" data-direction="${change.direction}"><span>${change.label}</span><strong>${change.value}<small>${change.unit}</small></strong><p>${change.note}</p></div><div class="cm-pair">${amounts}</div></div>
  ${adopted}

@@ -1,25 +1,19 @@
-# 建筑热环境工作台 v0.73.21
+# 筑候 · 建筑热环境工作台 v0.73.22
 
-## 计算前选好温控和要保存的量
+筑候（Building Thermal Environment Workbench）在工作台、浏览器标签和控制面板使用统一标志。需要桌面图标时，在安装目录双击 `Create Desktop Shortcut.cmd`。已有快捷方式保留，原启动命令和工作区位置不变。
 
-- 普通建筑可按模型条件选用启停温控、双设定点或自然室温。双设定点可以单独设置相对湿度上限目标。
-- 温控与固定测点随方案版本保存。室内温湿度、出力、送风显热与潜热等附加记录按本次计算选择。保存除湿数据不会自动启用控湿。
-- 从平面图选择房间、外墙或屋面，在生成输入前核对原有、新增和共用的记录。
+## 从自己的 EnergyPlus 模型开始
 
-## 计算后从平面图读结果
+打开 IDF 或 epJSON，先看建筑、构造和已有结果。对能接入的模型，核对转换与保留明细后导入工作台，在同一套方案编辑和计算安排里继续。外部记录可按来源、频率和覆盖情况核对，缺少、不适用与实际零值分开显示。
 
-- 在结果索引核对计划与实存频率、数量和缺项。按楼层选对象，查看曲线、数值分布与时段变化。
-- 结果首页可切换地点。两批对照可以查看共同范围和房间差值，点房间能分清实际零值、不适用、未保存和待核对。
-- 分别核对房间冷热、送风显热、潜热和总量。保留气象、温控与来源差异，帮助判断两个结果能否比较。
+## 查清旧构造，再决定是否重算
 
-## 查已有数据
+修正部分 DeST 围护构造导入时内外层次颠倒的问题。旧方案可逐面核对并另存修正版。历史结果沿用实际计算时的输入，提示旧层序与依据不足的情况。升级保留原始结果，不会自动重算。用旧版导入的建筑做研究时，请先复核构造。
 
-中文查询可以带上已选对象和来源，先用已保存的记录。核对不同保存档位的可用记录，区分原始值和汇总值。月图对照可追溯实际版本、失败来源和已采用的补算。
+## 只准备本次缺少的算例
 
-[温控与平面图指南](https://github.com/YiXueYingCheng/building-thermal-workbench/blob/v0.73.21/docs/THERMAL_RESULTS.md) · [中文查询](https://github.com/YiXueYingCheng/building-thermal-workbench/blob/v0.73.21/docs/ASK_RESULTS.md) · [升级与回退](https://github.com/YiXueYingCheng/building-thermal-workbench/blob/v0.73.21/docs/UPGRADE_TO_0_73_21.md)
+计算安排中直接选择步长、温控与除湿。另算一份自然室温可以随本次安排选择。逐地点检查既有结果能否覆盖本次需求，在预算中区分可复用与仍需计算的算例。原有结果与复核记录保留。
 
-## 安装与升级
+已有工作区请先留足备份空间、接好外置结果盘，从单独解压的新包打开升级助手。恢复时保留升级后的现场，避免混用不同版本的数据。
 
-修正了 Windows 工作区使用短路径时，Drawing26 可能把本地控制规则误判为迁入资料的问题。仍会核对文件位置和内容，防止误用其他来源。
-
-请将新包解压到独立目录。使用已有工作区时，先保存编辑、等计算结束并接好结果盘，再从新包启动升级助手。升级前的资料与恢复时保留的新版现场需分开使用。[安装说明](https://github.com/YiXueYingCheng/building-thermal-workbench/blob/v0.73.21/docs/INSTALL.md) · [校验方法](https://github.com/YiXueYingCheng/building-thermal-workbench/blob/v0.73.21/docs/VERIFY_DOWNLOAD.md)
+[使用说明](https://github.com/YiXueYingCheng/building-thermal-workbench/blob/v0.73.22/docs/EXTERNAL_MODELS.md) · [升级与恢复](https://github.com/YiXueYingCheng/building-thermal-workbench/blob/v0.73.22/docs/UPGRADE_TO_0_73_22.md)

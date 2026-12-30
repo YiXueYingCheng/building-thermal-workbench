@@ -1,4 +1,5 @@
 @echo off
+title Building Thermal Environment Workbench
 setlocal
 cd /d "%~dp0"
 if not exist ".venv\Scripts\python.exe" (

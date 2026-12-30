@@ -18,9 +18,9 @@ class SingleDispatchTests(unittest.TestCase):
         temp=tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.q=Queue(Path(temp.name))
-        plan={'case_count':3,'cases':[{'index':i,'identity':str(i),'mode':'controlled'} for i in range(3)]}
-        with patch('execution_queue.load_review',return_value=plan):
-            self.a,self.b=[self.q.submit(review,'digest')['id'] for review in ('a','b')]
+        from test_site_recalculation import frozen_review
+        self.a,self.b=[self.q.submit(*frozen_review(self.q.root,3,bundle_id='inputs_'+key*32))['id']
+                       for key in ('a','b')]
 
     def test_single_wins_concurrent_requests_and_is_exclusive_across_batches(self):
         q=self.q

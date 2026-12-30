@@ -38,6 +38,9 @@
 #thermal-output-list .ol-tabs button[aria-pressed=true] span{background:#e0f1e7;color:#18513d}
 #thermal-output-list .ol-pane{padding:18px var(--ol-pad) 14px;overflow:auto;overscroll-behavior:contain;min-height:0;flex:auto;scrollbar-gutter:stable}
 #thermal-output-list .ol-pane:focus-visible{outline:2px solid #7f9e8d;outline-offset:-3px}
+#thermal-output-list .ol-file{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;padding:8px 14px;margin-top:10px;border-left:3px solid #51836f;border-radius:6px;background:#eff6f2;color:#315949;font-size:14px}
+#thermal-output-list .ol-file button{min-height:34px;padding:5px 12px;font-size:14px}
+#thermal-output-list .ol-file button[aria-pressed=true]{background:var(--ol-accent);color:#fff}
 #thermal-output-list .ol-filters{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
 #thermal-output-list .ol-filters button{display:flex;align-items:center;justify-content:space-between;padding:11px 16px;font-size:15px;gap:6px;color:#3c5a4c}
 #thermal-output-list .ol-filters button[data-filter=shared]{background:#eff6f9;border-color:#b5cfda;color:#26566e}

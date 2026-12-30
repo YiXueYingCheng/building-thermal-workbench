@@ -73,11 +73,15 @@ def _binding(root, job, raw, model_sha):
             and case['model_sha256'] == model_sha
             and case.get('output_contract', OUTPUT_CONTRACT) == plan['output_contract']
             == raw.get('output_contract', OUTPUT_CONTRACT), '原模型、保存频率约定或算例条件不符。')
-    op = record['factors']['condition']['operation']
-    control = op.get('thermal_control') if case['mode'] == 'controlled' else None
-    return dict(thermal_control=control, source_batch=owner['batch'], source_index=owner['idx'], source_attempt=owner['attempt'],
-                record_id=plan['record_id'], revision=plan['revision'], plan_sha256=row['checksum'],
-                site_id=raw['site_id'], days=raw['days'], model_sha256=model_sha)
+    from g58_planning import effective_control
+    control = effective_control(record) if case['mode'] == 'controlled' else None
+    binding = dict(thermal_control=control, source_batch=owner['batch'], source_index=owner['idx'], source_attempt=owner['attempt'],
+                   record_id=plan['record_id'], revision=plan['revision'], plan_sha256=row['checksum'],
+                   site_id=raw['site_id'], days=raw['days'], model_sha256=model_sha)
+    original = record['factors'].get('building', {}).get('native_control')
+    if original and control and control.get('zones'):
+        binding['native_control'] = original
+    return binding
 
 
 @contextmanager
@@ -97,6 +101,8 @@ def _source(root, batch, index, sha):
         dates, _ = tl.derived._calendar(model, raw)
         with tl.source(root, batch, index, registered=registered) as (db, raw, env, meta):
             meta.update(binding)
+            import layer_history
+            meta['layer_history'] = layer_history.verified(root,expected,model)
             rows = _canonical_rows(tl.dictionary(db, raw))
             yield db, env, raw, meta, model, dates, rows
             require(tl.stamp(path) == before and _binding(root, job, raw, expected) == binding,
@@ -199,27 +205,35 @@ def _source_label(grain, original, step):
     return '原生' + text if grain == original else '由' + text + '汇总为' + _DISPLAY[grain]
 
 
+def _room_control(meta, zone):
+    """Scope partial edits to their rooms. Other imported rooms retain the source control."""
+    scope = meta.get('thermal_control') or {}
+    targets = {_norm(z) for z in scope.get('zones', [])}
+    return (meta.get('native_control') or {}) if targets and _norm(zone) not in targets else scope
+
+
 def dual_rooms(model, meta):
     """Only treat the retired EMS command as not applicable for bound dual thermostats."""
-    scope = meta.get('thermal_control') or {}
-    if scope.get('mode') != 'dual':
+    if not any((meta.get(k) or {}).get('mode') == 'dual' for k in ('thermal_control','native_control')):
         return set()
-    targets = {_norm(z) for z in scope.get('zones', [])}
-    constants = model.get('Schedule:Constant', {})
+    from g58_control import schedule_is
     dual = model.get('ThermostatSetpoint:DualSetpoint', {})
+    connected = {_norm(row.get('zone_name')) for row in model.get('ZoneHVAC:EquipmentConnections', {}).values()}
     commands = _commands(model)
     found = set()
     for node in model.get('ZoneControl:Thermostat', {}).values():
         zone = node.get('zone_or_zonelist_name')
-        if not zone or zone not in model.get('Zone', {}) or (targets and _norm(zone) not in targets):
+        if not zone or zone not in model.get('Zone', {}) or (connected and _norm(zone) not in connected):
+            continue
+        scope = _room_control(meta, zone)
+        if scope.get('mode') != 'dual':
             continue
         band = dual.get(node.get('control_1_name'))
-        sched = constants.get(node.get('control_type_schedule_name'), {})
         if (node.get('control_1_object_type') != 'ThermostatSetpoint:DualSetpoint' or not band
-                or sched.get('hourly_value') != 4 or _norm(zone) in commands):
+                or not schedule_is(model, node.get('control_type_schedule_name'), 4) or _norm(zone) in commands):
             continue
-        if all(constants.get(band.get(k+'_setpoint_temperature_schedule_name'), {}).get('hourly_value')
-               == scope[k] for k in ('heating', 'cooling')):
+        if all(schedule_is(model, band.get(k+'_setpoint_temperature_schedule_name'), scope[k])
+               for k in ('heating', 'cooling')):
             found.add(zone)
     return found
 
@@ -227,7 +241,19 @@ def dual_rooms(model, meta):
 def _inventory(raw, meta, model, rows):
     fields, observed = _fields(rows, model)
     zones, equipment = _objects(model, raw, fields)
-    meta['dual_rooms'] = sorted(_zone_id(z) for z in dual_rooms(model, meta))
+    equipment_rooms = {ident for ident, _, _ in equipment}
+    meta['dual_rooms'] = sorted(_zone_id(z) for z in dual_rooms(model, meta)
+                                if _zone_id(z) in equipment_rooms)
+    if (meta.get('thermal_control') or {}).get('mode') == 'legacy':
+        # A building-wide request may include naturally ventilated rooms.
+        # Only claim an actual on/off control where the EMS wiring and HVAC agree.
+        try:
+            commands = _commands(model)
+        except ValueError:
+            commands = {}
+        meta['legacy_rooms'] = sorted(_zone_id(z) for z in zones
+                                     if _norm(z) in commands and _zone_id(z) in equipment_rooms
+                                     and _room_control(meta, z).get('mode') == 'legacy')
     metrics = []
     choices = {}
     for key, label in _LABELS.items():
@@ -601,11 +627,18 @@ def _room_day(db, env, raw, meta, rows, metrics, choices, zone, day, grain, choi
               for i in range(0, len(values), width)]
     linked = dict(minutes=minutes, fields=fields, missing=missing,
                   note='同一热区和时刻。冷热量除以原始区间时长得到平均热功率，房间与送风分列。指令不代表设备运行时长。')
+    from g58_control import humidity_label
+    c = _room_control(meta, zone.removeprefix('zone:'))
     if zone in meta.get('dual_rooms', []):
-        c = meta['thermal_control']
-        humid = f"相对湿度上限目标 {c['humidity']}%。" if c.get('humidity') is not None else '未开启主动控湿。'
+        rh = c.get('humidity')
+        humid = (humidity_label(rh) + '。' if isinstance(rh, dict) else
+                 f"相对湿度上限目标 {rh}%。" if rh is not None else '未开启主动控湿。')
         linked['note'] = (f"双设定点 {c['heating']}–{c['cooling']} ℃。"+humid+
                           '原启停指令不适用。热功率按原区间热量除以时长换算。')
+    elif c.get('mode') == 'legacy' and zone in meta.get('legacy_rooms', []):
+        linked['note'] += '启停温控，' + humidity_label(c.get('humidity', {'mode':'inherit'})) + '。'
+        if isinstance(c.get('humidity'), (int,float)):
+            linked['note'] += '湿度上限只在空调启用时生效。'
     return points, linked
 
 

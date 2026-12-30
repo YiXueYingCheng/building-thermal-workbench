@@ -378,6 +378,8 @@ class ResultControlSelection(TestCase):
             options = saved.choices(root)
             self.assertEqual(options['skipped'], 0)
             self.assertEqual([r['control'] for r in options['rows']], [control, None, control, None])
+            self.assertTrue(all(r['layer_history']['status']=='unknown' and 'paired_control' not in r
+                                for r in options['rows']))
 
     def test_changed_frozen_record_is_not_presented_as_an_ordinary_thermostat(self):
         from pathlib import Path

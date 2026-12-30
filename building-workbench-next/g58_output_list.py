@@ -207,12 +207,53 @@ def _inventory(model, base, stages, stack, fixed, envelope, spec, report, case, 
                 step=step, period=period, meters=sum(len(v) for v in meters.values()))
 
 
-def _side(base, record, catalog, contract, site, mode, spec):
+def _source_requests(inventory, original):
+    """Tag source-file requests by identity, even when a platform wildcard already covers one."""
+    def norm(value): return (value or '').strip().casefold()
+    rows = inventory['declarations']
+    buckets = defaultdict(dict)
+    for row in rows:
+        bucket = row['object'] if row['stage']=='meter' else 'Output:Variable'
+        obj = '*' if row['stage']=='meter' else norm(row['object']) or '*'
+        key = (bucket, norm(row['variable']), norm(row['frequency']), norm(row['schedule']))
+        buckets[key].setdefault(obj, row)
+    variables = meters = missing = 0
+    for kind, values in original.items():
+        is_meter = kind.startswith('Output:Meter')
+        if kind != 'Output:Variable' and not is_meter: continue
+        for uid, item in values.items():
+            if is_meter: meters += 1
+            else: variables += 1
+            obj = '*' if is_meter else norm(item.get('key_value')) or '*'
+            name = item.get('key_name',uid) if is_meter else item['variable_name']
+            key = (kind, norm(name), norm(item.get('reporting_frequency') or 'Hourly'), norm(item.get('schedule_name')))
+            matches = buckets.get(key,{})
+            found = matches.get(obj) or matches.get('*')
+            if found is None: missing += 1
+            else: found['from_file'] = True
+    inventory['from_file'] = dict(variables=variables, meters=meters, missing=missing)
+
+
+def _side(base, record, catalog, contract, site, mode, spec, *, on_model=None):
     reader = VerifiedReader(catalog)
     model, audit = compile_case(record, site, catalog, reader, operation_mode=mode)
+    # Some old fixed templates cannot take an operation override. A controlled
+    # model must never acquire a natural-temperature label merely by request.
+    if mode == 'natural':
+        require(audit.get('mode') == 'natural', '此模型尚未确认能关闭空调，不能作为自然室温算例。')
+    step = record['numerics']['step_minutes']
+    if step != base['numerics']['step_minutes']:
+        values = list(model.get('Timestep', {}).values())
+        require(len(values) == 1 and values[0].get('number_of_timesteps_per_hour') == 60 // step,
+                '生成输入的求解步长与本次选择不一致，请核对模型。')
+        ex.check_condfd_step(audit, ex.condfd_step_scope(model))
+    building = record['factors']['building']
+    native_source = None
+    if building.get('definition_status') == 'checked_energyplus_import':
+        ref = catalog['ordinary_buildings'][building['id']]['models']['controlled']
+        native_source = reader.json(ref)
     reader.unchanged()
     period = record['factors']['scope']['period']
-    step = record['numerics']['step_minutes']
     # Mirror input_pipeline.primary / compact_write and the readback performed by
     # execution_inputs.bundle. Its ordered iteration assigns the NX_Output_* ids.
     # File relocations and spectral forcing do not change the output declarations.
@@ -221,6 +262,7 @@ def _side(base, record, catalog, contract, site, mode, spec):
     if spec:
         row['thermal_recording'] = plan.primary(model, audit, spec, record)
     model = plan.base_model(json.loads(canonical(model)), row)
+    native_original = model
     if contract == ex.DAILY_CONTRACT:
         from daily_reference import prepare_model
         model = prepare_model(model)
@@ -228,6 +270,7 @@ def _side(base, record, catalog, contract, site, mode, spec):
         model = ex.output_resolution.prepare(model, contract)
     else:
         model = ex.compact_model(model)
+    ex.retain_native(model, native_original, record)
     stages, assigned = {}, set()
     def mark(stage):
         stages[stage] = set(model.get('Output:Variable', {})) - assigned
@@ -252,7 +295,14 @@ def _side(base, record, catalog, contract, site, mode, spec):
     else:
         notes.append('缺少唯一的引擎绑定，暂时不能确认预热核验附加项。')
     mark('warmup')
+    if on_model is not None:
+        # Internal evidence check against the exact preview, never serialized to the browser.
+        on_model(model)
     inventory = _inventory(model,base,stages,stack,fixed,envelope,spec,report,row,contract)
+    if native_source is not None:
+        _source_requests(inventory,native_source)
+        unmatched = inventory['from_file']['missing']
+        if unmatched: notes.append(f'原文件有 {unmatched} 项请求未在本侧找到等效项，请先核对。')
     groups = []
     for key in plan.GROUPS:
         part = [r for r in report.get('requests', []) if r['group'] == key]
@@ -262,21 +312,24 @@ def _side(base, record, catalog, contract, site, mode, spec):
     return dict(mode=mode, count=report.get('count',0), points=report.get('points',0),
                 added=report.get('added',0), groups=groups, warnings=report.get('warnings',[])+notes,
                 humidistats=len(model.get('ZoneControl:Humidistat',{})),
-                dual=len(model.get('ThermostatSetpoint:DualSetpoint',{})), inventory=inventory)
+                dual=plan.dual_count(model), inventory=inventory)
 
 
-def review(base, record, catalog, body):
+def review(base, record, catalog, body, *, modes=None):
     sites = record['factors']['scope']['site_ids']
     site = body.get('preview_site', sites[0])
     require(site in sites, '地点不属于当前方案，请重新选择。')
     contract = body['contract']
     ex.validate_output(record, contract)
     spec = plan.params(body.get('thermal'))
-    mode = record['factors']['condition']['operation']['mode']
-    require(not spec or mode != 'natural' or not set(spec['frequencies']).intersection(plan.LOADS),
+    if modes is None:
+        from g58_arrangement import run_modes
+        modes = run_modes(record, body.get('include_natural'))
+    require(contract != ex.DAILY_CONTRACT or modes == ['controlled'],
+            '逐日参考只适用于温控算例，请在普通计算安排中追加自然室温。')
+    require(not spec or modes != ['natural'] or not set(spec['frequencies']).intersection(plan.LOADS),
             '自然室温不能记录主动空调出力。')
-    cases = [_side(base,record,catalog,contract,site,side,spec)
-             for side in (['controlled','natural'] if mode=='both' else [mode])]
+    cases = [_side(base,record,catalog,contract,site,side,spec) for side in modes]
     names = [dict(id=s,name=catalog['sites'][s].get('name') or s) for s in sites]
     return dict(cases=cases, site=site, locations=len(sites), sites=names, new_simulations=0,
                 revision=base['revision'], contract=contract)

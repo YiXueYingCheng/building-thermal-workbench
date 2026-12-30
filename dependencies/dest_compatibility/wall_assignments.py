@@ -243,6 +243,8 @@ def resolve_order(w,c,selection):
     source_match = any(o.get('source_id')==w.get('source_id','DEST-06') and o.get('table')==w['source_table'] and
                        str(o.get('original_id'))==str(w['source_construction_id']) for o in c.get('origins',[]))
     if c['orientation']=='DeST原层号顺序；应用面方向需核对' and source_match:
+        if w['source_table'] in ('SYS_OUTWALL','SYS_ROOF') and w.get('neighbor')=='室外':
+            return False,'匹配原室外构造，材料从室外至室内排列，与绘图方向无关'
         return w['source_side']==1,'匹配本建筑原DeST构造，按来源表面方向转换'
     raise ValueError(f'{w["id"]} / {c["name"]}：无法自动确定层序。请核对层列表，再选择按库正序或按库倒序。')
 

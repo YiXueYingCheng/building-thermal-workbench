@@ -123,7 +123,7 @@ def comparison_response(catalog,root,body):
     from comparison_steps import apply
     rel,recs,sources=read_sources(body['id'],body['left_source'],body['right_source'],body['mode'],catalog,root)
     sid=body['site_id']
-    issues=compatible(*recs,body['mode'],rel['metric'])
+    issues=compatible(*recs,body['mode'],rel['metric'],sources=sources)
     if issues:raise ValueError('；'.join(issues))
     _,waivers=apply(rel,recs,sources,body['mode'],catalog,root,False)
     cases=[s['cases'].get(sid) for s in sources]

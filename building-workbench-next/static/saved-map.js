@@ -264,7 +264,7 @@ SavedStudy.register('map', t=>{
    if(!st.f)init(st);
    const {f,data:{source:d}}=st,r=row(st);
    if(!f.problem&&!d.calendar.includes(f.date))f.date='';
-   el.innerHTML=`<div class="sx-map-block">${mapPane(st)}<section class="sx-map-right">${controls(st)}
+   el.innerHTML=LayerHistory.render(d)+`<div class="sx-map-block">${mapPane(st)}<section class="sx-map-right">${controls(st)}
      ${f.kind==='room'?'<div class="sx-room-status" hidden></div>':''}
      <div class="sx-at-map" aria-live="polite"></div></section></div>${t.info(d,st.sel)}`;
    const holder=el.querySelector('.sx-at-map');

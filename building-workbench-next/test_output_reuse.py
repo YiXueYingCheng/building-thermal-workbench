@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 from foundation import sha, digest
+from execution_inputs import code_hashes
 from output_reuse import reuse, candidates, _same
 from output_tiers import prepare
 from test_output_tiers import populate, sample
@@ -34,7 +35,7 @@ class ReuseTests(unittest.TestCase):
         plan = dict(bundle_id=bundle, bundle_sha256=save(root/'data/model-inputs'/bundle/'manifest.json', {}),
                     record_sha256=digest(record),record_id=record['id'],revision=1,
                     engine=engine, engine_files={engine:save(Path(engine),'engine')},
-                    code_hashes={'example.py':'1'*64}, case_count=1)
+                    code_hashes=code_hashes(), case_count=1)
         case.update(site_id='s', index=0, weather=weather,dependencies={weather:save(Path(weather),'weather')},
                     physical_digest=digest({k:v for k,v in model.items() if not k.startswith('Output')}),
                     model_file='000.epJSON')

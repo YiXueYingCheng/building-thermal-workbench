@@ -11,6 +11,7 @@ from execution_results import COOL, HEAT
 from foundation import digest, now, owned, read_json, sha, write_json
 from history_locations import engine_location, input_path
 from result_timeline import require, source
+from site_recalculation import single_case_plan
 from spectral_response import frozen_model, registered_input, step_series, zone_ideal_systems
 from wall_observations import METRICS
 import wall_switches
@@ -106,10 +107,10 @@ def prepare(root,body,detail,folder,record,original,case,fields,specs):
         with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
             stage=Path(temp)/'ready'
             write_json(stage/'000.epJSON',model,root)
-            child=dict(case,index=0,model_file='000.epJSON',model_sha256=sha(stage/'000.epJSON'),identity=identity,
+            child=dict(case,model_file='000.epJSON',model_sha256=sha(stage/'000.epJSON'),identity=identity,
                        weather=rebound[case['weather']],dependencies={rebound[p]:h for p,h in case['dependencies'].items()})
-            plan=dict(original,id=token,created=now(),engine=engine,engine_files=files,cases=[child],case_count=1,
-                      code_hashes=codes,observation_followup=bookmark)
+            plan=single_case_plan(original,child,id=token,created=now(),engine=engine,engine_files=files,
+                                  code_hashes=codes,observation_followup=bookmark)
             plan.pop('site_recalculation',None)
             write_json(stage/'record.json',record,root)
             write_json(stage/'plan.json',plan,root)
